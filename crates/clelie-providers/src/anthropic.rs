@@ -14,8 +14,12 @@ pub struct AnthropicProvider {
 
 impl AnthropicProvider {
     pub fn new(api_key: String, base_url: Option<String>) -> Self {
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(300))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
         Self {
-            client: reqwest::Client::new(),
+            client,
             api_key,
             base_url: base_url.unwrap_or_else(|| "https://api.anthropic.com".to_string()),
         }
@@ -76,6 +80,7 @@ impl ModelProvider for AnthropicProvider {
                             tool_use_id,
                             content,
                             is_error,
+                            ..
                         } => Some(json!({
                             "type": "tool_result",
                             "tool_use_id": tool_use_id,
@@ -225,6 +230,7 @@ impl ModelProvider for AnthropicProvider {
                             tool_use_id,
                             content,
                             is_error,
+                            ..
                         } => Some(json!({
                             "type": "tool_result",
                             "tool_use_id": tool_use_id,
@@ -266,17 +272,17 @@ impl ModelProvider for AnthropicProvider {
             });
         }
 
-        let mut sse_buf = String::new();
+        let mut sse_bytes: Vec<u8> = Vec::new();
         let mut thinking_acc = String::new();
         let mut text_acc = String::new();
         let mut tool_acc: BTreeMap<usize, (String, String, String)> = BTreeMap::new();
         let mut usage = TokenUsage::default();
 
         while let Some(chunk) = resp.chunk().await? {
-            sse_buf.push_str(&String::from_utf8_lossy(&chunk));
-            while let Some(nl_pos) = sse_buf.find('\n') {
-                let raw_line = sse_buf[..nl_pos].trim().to_string();
-                sse_buf.drain(..=nl_pos);
+            sse_bytes.extend_from_slice(&chunk);
+            while let Some(nl_pos) = sse_bytes.iter().position(|&b| b == b'\n') {
+                let line_bytes: Vec<u8> = sse_bytes.drain(..=nl_pos).collect();
+                let raw_line = String::from_utf8_lossy(&line_bytes).trim().to_string();
 
                 let Some(payload) = raw_line.strip_prefix("data:") else {
                     continue;

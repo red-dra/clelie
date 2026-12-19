@@ -39,6 +39,11 @@ pub async fn run_relay(
     stages: &[RelayStage],
     final_sensors: &SensorSuite,
 ) -> Result<RelayOutcome, RouterError> {
+    if stages.is_empty() {
+        return Err(RouterError::SecurityPolicy(
+            "relay requires at least one stage".to_string(),
+        ));
+    }
     let empty_sensors = SensorSuite::new();
     let mut baton = String::new();
     let mut stages_completed = Vec::new();
@@ -83,7 +88,7 @@ pub struct ProofRaceWinner {
     pub attempted_cards: Vec<String>,
 }
 
-/// Copies a small workspace directory cleanly for an isolated race lane.
+/// Copies a small workspace directory cleanly for an isolated race lane (skipping symlinks).
 fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
     fs::create_dir_all(dst)?;
     for entry in fs::read_dir(src)? {
@@ -92,11 +97,15 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
         if name == "target" || name == ".git" || name == "traces" {
             continue;
         }
+        let ft = entry.file_type()?;
+        if ft.is_symlink() {
+            continue;
+        }
         let src_path = entry.path();
         let dst_path = dst.join(&name);
-        if src_path.is_dir() {
+        if ft.is_dir() {
             copy_dir_recursive(&src_path, &dst_path)?;
-        } else {
+        } else if ft.is_file() {
             fs::copy(&src_path, &dst_path)?;
         }
     }
@@ -122,7 +131,9 @@ pub async fn run_proof_race(
     for &card_id in candidate_cards {
         attempted.push(card_id.to_string());
         let lane_ws: PathBuf = race_dir.join(card_id);
-        let _ = copy_dir_recursive(workspace_root, &lane_ws);
+        copy_dir_recursive(workspace_root, &lane_ws).map_err(|e| {
+            RouterError::SecurityPolicy(format!("failed to clone workspace for race lane '{card_id}': {e}"))
+        })?;
 
         let mut engine = PolymorphicInnerLoop::new(
             registry.clone(),
@@ -137,7 +148,9 @@ pub async fn run_proof_race(
         let outcome = engine.run(card_id, task, sensors).await?;
         if let Some(proof) = outcome.proved {
             // Copy winning verified workspace back to the real shared workbench.
-            let _ = copy_dir_recursive(&lane_ws, workspace_root);
+            copy_dir_recursive(&lane_ws, workspace_root).map_err(|e| {
+                RouterError::SecurityPolicy(format!("failed to sync winning race workspace: {e}"))
+            })?;
             let _ = fs::remove_dir_all(&race_dir);
             return Ok(Some(ProofRaceWinner {
                 winner_card_id: card_id.to_string(),

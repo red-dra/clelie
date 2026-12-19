@@ -10,10 +10,11 @@ pub struct GeminiProvider {
 
 impl GeminiProvider {
     pub fn new(api_key: String) -> Self {
-        Self {
-            client: reqwest::Client::new(),
-            api_key,
-        }
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(300))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
+        Self { client, api_key }
     }
 }
 
@@ -46,12 +47,12 @@ impl ModelProvider for GeminiProvider {
                             "functionCall": { "name": name, "args": input }
                         })),
                         ContentBlock::ToolResult {
-                            tool_use_id,
+                            tool_name,
                             content,
                             ..
                         } => Some(json!({
                             "functionResponse": {
-                                "name": tool_use_id,
+                                "name": tool_name,
                                 "response": { "output": content }
                             }
                         })),

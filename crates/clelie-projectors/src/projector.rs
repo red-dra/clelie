@@ -1,12 +1,25 @@
 use crate::hashline::{annotate, apply_hashline_replace};
 use crate::str_replace::apply_str_replace;
-use clelie_core::capability::Provenance;
+use clelie_core::capability::{AuthorizedToolCall, Provenance};
 use clelie_core::card::{ActionParadigm, EditGrammar};
 use clelie_core::ir::{CanonicalTool, ProjectedToolSpec, ToolExecutionResult, ToolInvocation};
 use serde_json::json;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// Compiled-proof witness guaranteeing a path resides strictly inside `workspace_root`
+/// (free of `..` traversal AND verified against symlink escapes).
+#[derive(Debug, Clone)]
+pub struct VerifiedWorkspacePath(PathBuf);
+
+impl VerifiedWorkspacePath {
+    pub fn as_path(&self) -> &Path {
+        &self.0
+    }
+}
 
 /// Compiles CanonicalTool IR into model-adapted tool surfaces and executes them
 /// within a workspace root.
@@ -204,29 +217,79 @@ impl ToolProjector {
         }
     }
 
-    /// Resolves a workspace-relative path safely (preventing path traversal outside root).
-    fn safe_resolve(&self, rel: &str) -> Result<PathBuf, String> {
-        let candidate = Path::new(rel);
+    /// Proves a workspace-relative path stays strictly inside `workspace_root`,
+    /// defeating `..` traversal, non-existent intermediate `a/../../` tricks, and symlinks
+    /// pointing outside the workspace.
+    pub fn prove_workspace_path(&self, rel: &str) -> Result<VerifiedWorkspacePath, String> {
+        let trimmed = rel.trim();
+        let candidate = Path::new(if trimmed.is_empty() { "." } else { trimmed });
         if candidate.is_absolute() {
             return Err("absolute paths are forbidden; use workspace-relative paths".to_string());
         }
-        let joined = self.workspace_root.join(candidate);
+
+        // 1. Lexical proof: forbid any `..`, root, or prefix components anywhere in the path.
+        let mut clean_rel = PathBuf::new();
+        for comp in candidate.components() {
+            match comp {
+                Component::CurDir => {}
+                Component::Normal(part) => clean_rel.push(part),
+                Component::ParentDir => {
+                    return Err(format!("parent traversal ('..') is forbidden in '{rel}'"));
+                }
+                Component::RootDir | Component::Prefix(_) => {
+                    return Err(format!("root/prefix path is forbidden in '{rel}'"));
+                }
+            }
+        }
+
         let canonical_root = self
             .workspace_root
             .canonicalize()
             .map_err(|e| format!("workspace root error: {e}"))?;
-        let canonical_parent = joined
-            .parent()
-            .unwrap_or(&self.workspace_root)
-            .canonicalize()
-            .map_err(|e| format!("invalid path parent for '{rel}': {e}"))?;
-        if !canonical_parent.starts_with(&canonical_root) {
-            return Err(format!("path '{rel}' escapes workspace root"));
+        let joined = canonical_root.join(&clean_rel);
+
+        // 2. Symlink & target resolution check: verify deepest existing ancestor AND target itself.
+        let mut cursor: &Path = &joined;
+        let deepest_existing = loop {
+            if cursor.exists() {
+                break cursor
+                    .canonicalize()
+                    .map_err(|e| format!("failed to canonicalize '{rel}': {e}"))?;
+            }
+            match cursor.parent() {
+                Some(p) => cursor = p,
+                None => return Err(format!("invalid path '{rel}'")),
+            }
+        };
+
+        if !deepest_existing.starts_with(&canonical_root) {
+            return Err(format!(
+                "symlink or path '{rel}' escapes workspace root"
+            ));
         }
-        Ok(joined)
+
+        // Also refuse writing through a dangling symlink inside the workspace.
+        if let Ok(meta) = fs::symlink_metadata(&joined) {
+            if meta.file_type().is_symlink() {
+                let target_canon = joined
+                    .canonicalize()
+                    .map_err(|_| format!("dangling symlink '{rel}' is forbidden"))?;
+                if !target_canon.starts_with(&canonical_root) {
+                    return Err(format!("symlink '{rel}' escapes workspace root"));
+                }
+            }
+        }
+
+        Ok(VerifiedWorkspacePath(joined))
     }
 
-    pub fn execute(&self, invocation: &ToolInvocation) -> ToolExecutionResult {
+    /// Executes a projected tool call. Requires an unforgeable [`AuthorizedToolCall`] witness
+    /// so unauthorized or tainted calls fail to compile if bypassed.
+    pub fn execute(
+        &self,
+        invocation: &ToolInvocation,
+        _auth: &AuthorizedToolCall,
+    ) -> ToolExecutionResult {
         match invocation.tool_name.as_str() {
             "read_file" => self.exec_read(invocation),
             "edit_file_hashline" => self.exec_edit_hashline(invocation),
@@ -252,8 +315,8 @@ impl ToolProjector {
             .get("path")
             .and_then(|v| v.as_str())
             .unwrap_or("");
-        match self.safe_resolve(rel).and_then(|p| {
-            fs::read_to_string(&p).map_err(|e| format!("failed to read '{rel}': {e}"))
+        match self.prove_workspace_path(rel).and_then(|p| {
+            fs::read_to_string(p.as_path()).map_err(|e| format!("failed to read '{rel}': {e}"))
         }) {
             Ok(content) => {
                 let output = match self.edit_grammar {
@@ -304,7 +367,7 @@ impl ToolProjector {
             .and_then(|v| v.as_str())
             .unwrap_or("");
 
-        let resolved = match self.safe_resolve(rel) {
+        let resolved = match self.prove_workspace_path(rel) {
             Ok(p) => p,
             Err(err) => {
                 return ToolExecutionResult {
@@ -318,7 +381,7 @@ impl ToolProjector {
             }
         };
 
-        let content = match fs::read_to_string(&resolved) {
+        let content = match fs::read_to_string(resolved.as_path()) {
             Ok(c) => c,
             Err(e) => {
                 return ToolExecutionResult {
@@ -333,7 +396,7 @@ impl ToolProjector {
         };
 
         match apply_hashline_replace(&content, start, end, replacement) {
-            Ok(updated) => match fs::write(&resolved, &updated) {
+            Ok(updated) => match fs::write(resolved.as_path(), &updated) {
                 Ok(()) => ToolExecutionResult {
                     call_id: inv.call_id.clone(),
                     tool_name: inv.tool_name.clone(),
@@ -381,7 +444,7 @@ impl ToolProjector {
             .and_then(|v| v.as_str())
             .unwrap_or("");
 
-        let resolved = match self.safe_resolve(rel) {
+        let resolved = match self.prove_workspace_path(rel) {
             Ok(p) => p,
             Err(err) => {
                 return ToolExecutionResult {
@@ -395,7 +458,7 @@ impl ToolProjector {
             }
         };
 
-        let content = match fs::read_to_string(&resolved) {
+        let content = match fs::read_to_string(resolved.as_path()) {
             Ok(c) => c,
             Err(e) => {
                 return ToolExecutionResult {
@@ -410,7 +473,7 @@ impl ToolProjector {
         };
 
         match apply_str_replace(&content, old_text, new_text) {
-            Ok(updated) => match fs::write(&resolved, &updated) {
+            Ok(updated) => match fs::write(resolved.as_path(), &updated) {
                 Ok(()) => ToolExecutionResult {
                     call_id: inv.call_id.clone(),
                     tool_name: inv.tool_name.clone(),
@@ -447,9 +510,11 @@ impl ToolProjector {
             .get("dir")
             .and_then(|v| v.as_str())
             .unwrap_or(".");
-        match self.safe_resolve(rel).and_then(|p| {
+        match self.prove_workspace_path(rel).and_then(|p| {
             let mut names = Vec::new();
-            for entry in fs::read_dir(&p).map_err(|e| format!("failed to list '{rel}': {e}"))? {
+            for entry in
+                fs::read_dir(p.as_path()).map_err(|e| format!("failed to list '{rel}': {e}"))?
+            {
                 let entry = entry.map_err(|e| format!("dir entry error: {e}"))?;
                 names.push(entry.file_name().to_string_lossy().to_string());
             }
@@ -483,39 +548,88 @@ impl ToolProjector {
             .get("command")
             .and_then(|v| v.as_str())
             .unwrap_or("");
-        match Command::new("sh")
+        let mut child = match Command::new("sh")
             .arg("-c")
             .arg(cmd)
             .current_dir(&self.workspace_root)
-            .output()
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
         {
-            Ok(out) => {
-                let stdout = String::from_utf8_lossy(&out.stdout);
-                let stderr = String::from_utf8_lossy(&out.stderr);
-                let combined = if stderr.is_empty() {
-                    stdout.to_string()
-                } else {
-                    format!("{stdout}\n[stderr]\n{stderr}")
-                };
-                ToolExecutionResult {
+            Ok(c) => c,
+            Err(e) => {
+                return ToolExecutionResult {
                     call_id: inv.call_id.clone(),
                     tool_name: inv.tool_name.clone(),
-                    ok: out.status.success(),
-                    output: combined,
-                    provenance: Provenance::WorkspaceFile {
-                        path: format!("cmd:{cmd}"),
-                    },
+                    ok: false,
+                    output: format!("failed to spawn command: {e}"),
+                    provenance: Provenance::TrustedUser,
                     is_edit_format_failure: false,
+                };
+            }
+        };
+
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => match child.wait_with_output() {
+                    Ok(out) => {
+                        let stdout = String::from_utf8_lossy(&out.stdout);
+                        let stderr = String::from_utf8_lossy(&out.stderr);
+                        let combined = if stderr.is_empty() {
+                            stdout.to_string()
+                        } else {
+                            format!("{stdout}\n[stderr]\n{stderr}")
+                        };
+                        return ToolExecutionResult {
+                            call_id: inv.call_id.clone(),
+                            tool_name: inv.tool_name.clone(),
+                            ok: out.status.success(),
+                            output: combined,
+                            provenance: Provenance::WorkspaceFile {
+                                path: format!("cmd:{cmd}"),
+                            },
+                            is_edit_format_failure: false,
+                        };
+                    }
+                    Err(e) => {
+                        return ToolExecutionResult {
+                            call_id: inv.call_id.clone(),
+                            tool_name: inv.tool_name.clone(),
+                            ok: false,
+                            output: format!("command wait error: {e}"),
+                            provenance: Provenance::TrustedUser,
+                            is_edit_format_failure: false,
+                        };
+                    }
+                },
+                Ok(None) => {
+                    if Instant::now() >= deadline {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return ToolExecutionResult {
+                            call_id: inv.call_id.clone(),
+                            tool_name: inv.tool_name.clone(),
+                            ok: false,
+                            output: "command timed out after 30s and was terminated".to_string(),
+                            provenance: Provenance::TrustedUser,
+                            is_edit_format_failure: false,
+                        };
+                    }
+                    thread::sleep(Duration::from_millis(20));
+                }
+                Err(e) => {
+                    return ToolExecutionResult {
+                        call_id: inv.call_id.clone(),
+                        tool_name: inv.tool_name.clone(),
+                        ok: false,
+                        output: format!("command status error: {e}"),
+                        provenance: Provenance::TrustedUser,
+                        is_edit_format_failure: false,
+                    };
                 }
             }
-            Err(e) => ToolExecutionResult {
-                call_id: inv.call_id.clone(),
-                tool_name: inv.tool_name.clone(),
-                ok: false,
-                output: format!("failed to spawn command: {e}"),
-                provenance: Provenance::TrustedUser,
-                is_edit_format_failure: false,
-            },
         }
     }
 }

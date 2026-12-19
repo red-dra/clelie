@@ -25,6 +25,7 @@ pub enum ContentBlock {
     },
     ToolResult {
         tool_use_id: String,
+        tool_name: String,
         content: String,
         is_error: bool,
     },
@@ -53,6 +54,7 @@ impl Message {
 
     pub fn tool_result(
         tool_use_id: impl Into<String>,
+        tool_name: impl Into<String>,
         content: impl Into<String>,
         is_error: bool,
     ) -> Self {
@@ -60,6 +62,7 @@ impl Message {
             role: Role::Tool,
             content: vec![ContentBlock::ToolResult {
                 tool_use_id: tool_use_id.into(),
+                tool_name: tool_name.into(),
                 content: content.into(),
                 is_error,
             }],

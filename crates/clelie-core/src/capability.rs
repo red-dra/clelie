@@ -36,6 +36,15 @@ pub enum CapabilityError {
     NonMonotonicAttenuation { capability: String },
 }
 
+/// Unforgeable compile-time witness proving a tool call passed [`CapabilitySet::authorize_proof`].
+/// Required by `ToolProjector::execute`, making unauthorized tool execution a compile error.
+#[derive(Debug, Clone, Copy)]
+pub struct AuthorizedToolCall(());
+
+const _: () = {
+    assert!(std::mem::size_of::<AuthorizedToolCall>() == 0);
+};
+
 /// Deterministic capability grant with strict monotonic attenuation.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CapabilitySet {
@@ -105,5 +114,18 @@ impl CapabilitySet {
         }
 
         Ok(())
+    }
+
+    /// Proof-producing authorization gate: mints an unforgeable [`AuthorizedToolCall`] witness
+    /// ONLY when capability grant, privilege tier, and CaMeL taint rules all hold.
+    pub fn authorize_proof(
+        &self,
+        capability: &str,
+        is_side_effecting: bool,
+        tier: PrivilegeTier,
+        context_taint: Option<&Provenance>,
+    ) -> Result<AuthorizedToolCall, CapabilityError> {
+        self.authorize(capability, is_side_effecting, tier, context_taint)?;
+        Ok(AuthorizedToolCall(()))
     }
 }

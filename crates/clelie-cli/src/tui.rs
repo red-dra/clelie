@@ -163,6 +163,15 @@ impl CockpitState {
     }
 }
 
+/// RAII guard guaranteeing raw-mode / alternate-screen restoration even on panic or early return.
+struct TerminalRestoreGuard;
+
+impl Drop for TerminalRestoreGuard {
+    fn drop(&mut self) {
+        ratatui::restore();
+    }
+}
+
 fn spawn_boot_coalesce(effects: &mut EffectManager<()>) {
     let boot = fx::coalesce((650, Interpolation::CubicOut)).with_pattern(RadialPattern::center());
     effects.add_effect(boot);
@@ -248,6 +257,7 @@ pub async fn run_mycelium_cockpit(
 
     let (tx, mut rx) = mpsc::unbounded_channel::<UiMsg>();
     let mut terminal = ratatui::init();
+    let _restore_guard = TerminalRestoreGuard;
     let mut effects: EffectManager<()> = EffectManager::default();
     spawn_boot_coalesce(&mut effects);
 
@@ -383,7 +393,6 @@ pub async fn run_mycelium_cockpit(
     }
     .await;
 
-    ratatui::restore();
     loop_res
 }
 

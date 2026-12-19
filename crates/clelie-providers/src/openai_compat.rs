@@ -29,14 +29,9 @@ impl OpenAiCompatProvider {
 
     fn build_request_body(&self, request: &CompletionRequest, stream: bool) -> Value {
         let mut messages = Vec::new();
-        let combined_system = if request.dynamic_suffix.is_empty() {
-            request.system_prefix.clone()
-        } else {
-            format!("{}\n\n{}", request.dynamic_suffix, request.system_prefix)
-        };
         // Keep system_prefix FIRST for KV-cache prefix locality:
         let ordered_system = if request.dynamic_suffix.is_empty() {
-            combined_system
+            request.system_prefix.clone()
         } else {
             format!("{}\n\n{}", request.system_prefix, request.dynamic_suffix)
         };
@@ -231,7 +226,7 @@ impl ModelProvider for OpenAiCompatProvider {
             });
         }
 
-        let mut sse_buf = String::new();
+        let mut sse_bytes: Vec<u8> = Vec::new();
         let mut thinking_acc = String::new();
         let mut text_acc = String::new();
         // index -> (id, name, args_json)
@@ -239,10 +234,10 @@ impl ModelProvider for OpenAiCompatProvider {
         let mut usage = TokenUsage::default();
 
         while let Some(chunk) = resp.chunk().await? {
-            sse_buf.push_str(&String::from_utf8_lossy(&chunk));
-            while let Some(nl_pos) = sse_buf.find('\n') {
-                let raw_line = sse_buf[..nl_pos].trim().to_string();
-                sse_buf.drain(..=nl_pos);
+            sse_bytes.extend_from_slice(&chunk);
+            while let Some(nl_pos) = sse_bytes.iter().position(|&b| b == b'\n') {
+                let line_bytes: Vec<u8> = sse_bytes.drain(..=nl_pos).collect();
+                let raw_line = String::from_utf8_lossy(&line_bytes).trim().to_string();
 
                 if raw_line.is_empty() {
                     continue;

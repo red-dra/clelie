@@ -1,7 +1,9 @@
 use crate::goal::{OpenGoal, Sensor, SensorVerdict};
 use std::fs;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 /// Verifies a workspace file satisfies a deterministic substring/invariant contract.
 pub struct FileContainsSensor {
@@ -108,41 +110,93 @@ impl Sensor for CommandSensor {
     }
 
     fn verify(&self, workspace_root: &Path, _final_response: &str) -> SensorVerdict {
-        match Command::new("sh")
+        let mut child = match Command::new("sh")
             .arg("-c")
             .arg(&self.command)
             .current_dir(workspace_root)
-            .output()
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
         {
-            Ok(out) if out.status.success() => SensorVerdict::pass(),
-            Ok(out) => {
-                let stderr = String::from_utf8_lossy(&out.stderr);
-                let stdout = String::from_utf8_lossy(&out.stdout);
-                let snippet = format!("{stdout}\n{stderr}")
-                    .lines()
-                    .take(20)
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                SensorVerdict::fail(vec![OpenGoal {
-                    id: format!("{}:exit_zero", self.name),
+            Ok(c) => c,
+            Err(e) => {
+                return SensorVerdict::fail(vec![OpenGoal {
+                    id: format!("{}:spawn", self.name),
                     sensor_name: self.name.clone(),
-                    summary: format!("Command `{}` must exit with code 0", self.command),
-                    facts: vec![
-                        format!("exit_code: {:?}", out.status.code()),
-                        format!("output_head:\n{snippet}"),
-                    ],
-                    forbidden_shortcuts: vec![
-                        "Never skip, delete, or weaken tests to satisfy this command.".to_string(),
-                    ],
-                }])
+                    summary: format!("Command `{}` failed to launch", self.command),
+                    facts: vec![format!("spawn error: {e}")],
+                    forbidden_shortcuts: vec![],
+                }]);
             }
-            Err(e) => SensorVerdict::fail(vec![OpenGoal {
-                id: format!("{}:spawn", self.name),
+        };
+
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let out = loop {
+            match child.try_wait() {
+                Ok(Some(_)) => match child.wait_with_output() {
+                    Ok(o) => break o,
+                    Err(e) => {
+                        return SensorVerdict::fail(vec![OpenGoal {
+                            id: format!("{}:wait", self.name),
+                            sensor_name: self.name.clone(),
+                            summary: format!("Command `{}` wait failed", self.command),
+                            facts: vec![format!("wait error: {e}")],
+                            forbidden_shortcuts: vec![],
+                        }]);
+                    }
+                },
+                Ok(None) => {
+                    if Instant::now() >= deadline {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return SensorVerdict::fail(vec![OpenGoal {
+                            id: format!("{}:timeout", self.name),
+                            sensor_name: self.name.clone(),
+                            summary: format!("Command `{}` must finish within 60s", self.command),
+                            facts: vec!["timed out after 60s (possible infinite loop)".to_string()],
+                            forbidden_shortcuts: vec![
+                                "Fix the non-terminating loop instead of disabling the test."
+                                    .to_string(),
+                            ],
+                        }]);
+                    }
+                    thread::sleep(Duration::from_millis(20));
+                }
+                Err(e) => {
+                    return SensorVerdict::fail(vec![OpenGoal {
+                        id: format!("{}:status", self.name),
+                        sensor_name: self.name.clone(),
+                        summary: format!("Command `{}` status failed", self.command),
+                        facts: vec![format!("error: {e}")],
+                        forbidden_shortcuts: vec![],
+                    }]);
+                }
+            }
+        };
+
+        if out.status.success() {
+            SensorVerdict::pass()
+        } else {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let snippet = format!("{stdout}\n{stderr}")
+                .lines()
+                .take(20)
+                .collect::<Vec<_>>()
+                .join("\n");
+            SensorVerdict::fail(vec![OpenGoal {
+                id: format!("{}:exit_zero", self.name),
                 sensor_name: self.name.clone(),
-                summary: format!("Command `{}` failed to launch", self.command),
-                facts: vec![format!("spawn error: {e}")],
-                forbidden_shortcuts: vec![],
-            }]),
+                summary: format!("Command `{}` must exit with code 0", self.command),
+                facts: vec![
+                    format!("exit_code: {:?}", out.status.code()),
+                    format!("output_head:\n{snippet}"),
+                ],
+                forbidden_shortcuts: vec![
+                    "Never skip, delete, or weaken tests to satisfy this command.".to_string(),
+                ],
+            }])
         }
     }
 }

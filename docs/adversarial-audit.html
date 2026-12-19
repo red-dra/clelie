@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Clelie — Adversarial Red-Team Audit</title>
+<style>
+  :root {
+    --bg: #070a0e;
+    --card: #0e141c;
+    --border: #23575a;
+    --text: #e4f7f5;
+    --muted: #7aa3a1;
+    --cyan: #66fcf1;
+    --teal: #45a29e;
+    --pink: #ff2e93;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    max-width: 880px;
+    margin: 0 auto;
+    padding: 28px 18px 60px;
+  }
+  h1 { font-size: 1.95rem; margin-bottom: 6px; color: var(--cyan); }
+  .sub { color: var(--muted); font-size: 1.02rem; margin-bottom: 20px; }
+
+  .score {
+    background: linear-gradient(135deg, rgba(102,252,241,0.12), rgba(255,46,147,0.12));
+    border: 2px solid var(--cyan);
+    border-radius: 16px;
+    padding: 16px 18px;
+    margin-bottom: 18px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .score b { font-size: 1.1rem; }
+  .cmd {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    background: #05070a;
+    border: 1px solid var(--border);
+    padding: 7px 12px;
+    border-radius: 10px;
+    color: var(--cyan);
+    font-size: 0.86rem;
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 12px;
+  }
+  .item {
+    background: var(--card);
+    border: 1.5px solid var(--border);
+    border-radius: 15px;
+    padding: 15px;
+  }
+  .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+  .sev {
+    font-size: 0.68rem; font-weight: 800; padding: 3px 8px; border-radius: 999px;
+    text-transform: uppercase;
+  }
+  .sev.crit { background: rgba(255,46,147,0.2); color: var(--pink); }
+  .sev.high { background: rgba(102,252,241,0.16); color: var(--cyan); }
+  .fixed { font-size: 0.75rem; color: var(--cyan); font-weight: 800; }
+  .t { font-weight: 800; font-size: 0.96rem; margin-bottom: 5px; }
+  .bad { color: #fca5a5; font-size: 0.82rem; margin-bottom: 5px; }
+  .good { color: var(--muted); font-size: 0.82rem; }
+  .good b { color: var(--cyan); }
+</style>
+</head>
+<body>
+
+  <h1>🛡️ Clelie Red-Team Audit (9 Bugs Found &amp; Crushed)</h1>
+  <p class="sub">We attacked our own code like a hacker—and locked every hole with compiled proofs.</p>
+
+  <div class="score">
+    <b>✦ 9 / 9 Holes Fixed &amp; Verified Live</b>
+    <span class="cmd">clelie verify</span>
+  </div>
+
+  <div class="grid">
+    <div class="item">
+      <div class="top"><span class="sev crit">Critical</span><span class="fixed">✦ Fixed</span></div>
+      <div class="t">1. Symlink &amp; `..` Escape</div>
+      <div class="bad">Attack: `dir: ".."` or a sneaky symlink could peek outside the project folder.</div>
+      <div class="good"><b>Lock:</b> Added <code>VerifiedWorkspacePath</code> proof—blocks all <code>..</code> &amp; external symlinks.</div>
+    </div>
+
+    <div class="item">
+      <div class="top"><span class="sev crit">Critical</span><span class="fixed">✦ Fixed</span></div>
+      <div class="t">2. Unknown Tool Bypass</div>
+      <div class="bad">Attack: Unrecognized tool names skipped the security check (fail-open).</div>
+      <div class="good"><b>Lock:</b> Fail-closed + <code>AuthorizedToolCall</code> proof required to compile <code>execute()</code>.</div>
+    </div>
+
+    <div class="item">
+      <div class="top"><span class="sev crit">Critical</span><span class="fixed">✦ Fixed</span></div>
+      <div class="t">3. Fake Prompt Walls (PPA)</div>
+      <div class="bad">Attack: System prompt mentioned random tags, but tool outputs weren't wrapped!</div>
+      <div class="good"><b>Lock:</b> <code>PpaBoundary</code> now wraps every tool output &amp; scrubs forged closing tags.</div>
+    </div>
+
+    <div class="item">
+      <div class="top"><span class="sev high">High</span><span class="fixed">✦ Fixed</span></div>
+      <div class="t">4. Memory Cleanup Crash</div>
+      <div class="bad">Bug: Compaction could chop a tool result away from its tool call (HTTP 400 crash).</div>
+      <div class="good"><b>Lock:</b> Walks backward to a clean turn boundary—never orphans tool results.</div>
+    </div>
+
+    <div class="item">
+      <div class="top"><span class="sev high">High</span><span class="fixed">✦ Fixed</span></div>
+      <div class="t">5. Gemini Tool Name Bug</div>
+      <div class="bad">Bug: Sent call ID instead of function name back to Gemini on tool turns.</div>
+      <div class="good"><b>Lock:</b> Added <code>tool_name</code> to <code>ToolResult</code> so Gemini gets the exact name.</div>
+    </div>
+
+    <div class="item">
+      <div class="top"><span class="sev high">High</span><span class="fixed">✦ Fixed</span></div>
+      <div class="t">6. Split Emoji Stream Glitch</div>
+      <div class="bad">Bug: A 4-byte emoji split across 2 network packets turned into ``.</div>
+      <div class="good"><b>Lock:</b> Raw byte-line framing in SSE streams + UTF-8 char-boundary truncation.</div>
+    </div>
+
+    <div class="item">
+      <div class="top"><span class="sev high">High</span><span class="fixed">✦ Fixed</span></div>
+      <div class="t">7. Infinite Command Freeze</div>
+      <div class="bad">Bug: A stuck command or `stdin` prompt could freeze Clelie forever.</div>
+      <div class="good"><b>Lock:</b> Closed `stdin` + hard 30s/60s timeout that auto-kills runaway commands.</div>
+    </div>
+
+    <div class="item">
+      <div class="top"><span class="sev high">High</span><span class="fixed">✦ Fixed</span></div>
+      <div class="t">8. Ping-Pong Escalation Loop</div>
+      <div class="bad">Bug: Model A → Model B → Model A could loop forever on backup escalation.</div>
+      <div class="good"><b>Lock:</b> Tracks visited minds per run + skips symlinks during Proof Race clones.</div>
+    </div>
+
+    <div class="item">
+      <div class="top"><span class="sev high">High</span><span class="fixed">✦ Fixed</span></div>
+      <div class="t">9. Broken Terminal on Crash</div>
+      <div class="bad">Bug: An unexpected crash inside the TUI could leave your terminal stuck in raw mode.</div>
+      <div class="good"><b>Lock:</b> Added RAII <code>TerminalRestoreGuard</code> (`Drop`) that always restores your screen.</div>
+    </div>
+  </div>
+
+</body>
+</html>

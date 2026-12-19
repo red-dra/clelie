@@ -7,7 +7,7 @@ use clelie_projectors::projector::ToolProjector;
 use clelie_providers::traits::{CompletionRequest, ModelProvider, ProviderError, StreamDelta};
 use clelie_sensors::goal::{ProvedGate, SensorSuite, SensorVerdict};
 use clelie_trace::{EventSink, TraceError, TraceEvent, TraceRecorder};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use thiserror::Error;
@@ -40,6 +40,18 @@ pub struct RunOutcome {
     pub grammar_morphs: usize,
     pub model_escalations: usize,
     pub last_verdict: SensorVerdict,
+}
+
+/// Safe UTF-8 byte boundary truncation helper (never panics on multi-byte characters).
+fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
 }
 
 /// Inner-loop polymorphic model harness engine.
@@ -112,6 +124,8 @@ impl PolymorphicInnerLoop {
         sensors: &SensorSuite,
     ) -> Result<RunOutcome, RouterError> {
         let mut active_card = self.registry.get(initial_card_id)?.clone();
+        let mut visited_cards: HashSet<String> = HashSet::from([active_card.id.clone()]);
+
         let mut projector = ToolProjector::new(
             &self.workspace_root,
             active_card.tool_projection.primary_edit_grammar,
@@ -129,7 +143,8 @@ impl PolymorphicInnerLoop {
             task: task.to_string(),
         })?;
 
-        let mut system_prefix = ContextEngine::build_immutable_prefix(&active_card);
+        let (mut system_prefix, mut ppa_boundary) =
+            ContextEngine::build_immutable_prefix(&active_card);
         let mut messages = vec![Message::user(task)];
         let mut consecutive_edit_failures: usize = 0;
         let mut consecutive_sensor_failures: usize = 0;
@@ -206,15 +221,33 @@ impl PolymorphicInnerLoop {
 
             if !tool_calls.is_empty() {
                 for call in tool_calls {
-                    // Deterministic CaMeL capability & taint gate before executing any tool.
-                    if let Some(canonical) = projector.resolve_canonical(&call.tool_name) {
-                        let cap_id = canonical.capability_id();
-                        if let Err(sec_err) = self.capabilities.authorize(
-                            &cap_id,
-                            canonical.is_side_effecting(),
-                            active_card.security.privilege_tier,
-                            active_taint.as_ref(),
-                        ) {
+                    // Fail-closed capability & taint proof gate: unknown tools are immediately blocked,
+                    // and `projector.execute` requires an unforgeable `AuthorizedToolCall` witness.
+                    let Some(canonical) = projector.resolve_canonical(&call.tool_name) else {
+                        let reason = format!("unrecognized tool '{}'", call.tool_name);
+                        tracer.record(TraceEvent::SecurityBlocked {
+                            turn,
+                            capability: "unknown".to_string(),
+                            reason: reason.clone(),
+                        })?;
+                        messages.push(Message::tool_result(
+                            call.call_id,
+                            call.tool_name,
+                            format!("SECURITY BLOCKED: {reason}"),
+                            true,
+                        ));
+                        continue;
+                    };
+
+                    let cap_id = canonical.capability_id();
+                    let auth_proof = match self.capabilities.authorize_proof(
+                        &cap_id,
+                        canonical.is_side_effecting(),
+                        active_card.security.privilege_tier,
+                        active_taint.as_ref(),
+                    ) {
+                        Ok(proof) => proof,
+                        Err(sec_err) => {
                             let reason = sec_err.to_string();
                             tracer.record(TraceEvent::SecurityBlocked {
                                 turn,
@@ -223,14 +256,15 @@ impl PolymorphicInnerLoop {
                             })?;
                             messages.push(Message::tool_result(
                                 call.call_id,
+                                call.tool_name,
                                 format!("SECURITY BLOCKED: {reason}"),
                                 true,
                             ));
                             continue;
                         }
-                    }
+                    };
 
-                    let result = projector.execute(&call);
+                    let result = projector.execute(&call, &auth_proof);
                     if result.provenance.is_tainted() {
                         active_taint = Some(result.provenance.clone());
                     }
@@ -243,20 +277,22 @@ impl PolymorphicInnerLoop {
                         output_bytes: result.output.len(),
                     })?;
 
-                    // Offload oversized tool output to prevent context rot.
+                    // UTF-8 byte-safe truncation + real PPA delimiter wrapping.
                     let max_bytes = active_card.context_budget.offload_tool_output_gt_bytes;
-                    let delivered_output = if result.output.len() > max_bytes {
-                        let clipped: String = result.output.chars().take(max_bytes).collect();
+                    let bounded = if result.output.len() > max_bytes {
+                        let clipped = truncate_utf8_bytes(&result.output, max_bytes);
+                        let omitted = result.output.len().saturating_sub(clipped.len());
                         format!(
-                            "{clipped}\n...[truncated {} bytes to protect attention budget]",
-                            result.output.len() - max_bytes
+                            "{clipped}\n...[truncated {omitted} bytes to protect attention budget]"
                         )
                     } else {
                         result.output.clone()
                     };
+                    let delivered_output = ppa_boundary.wrap_untrusted_output(&bounded);
 
                     messages.push(Message::tool_result(
                         result.call_id,
+                        result.tool_name,
                         delivered_output,
                         !result.ok,
                     ));
@@ -332,7 +368,6 @@ impl PolymorphicInnerLoop {
                     })?;
                     last_verdict = verdict.clone();
 
-                    // Sensor failed -> feed structured Open Goals back or escalate to a stronger model!
                     consecutive_sensor_failures += 1;
                     let goals_formatted = verdict.format_open_goals();
                     last_open_goals_text = Some(goals_formatted.clone());
@@ -345,43 +380,52 @@ impl PolymorphicInnerLoop {
                         if let Some(target_card_id) =
                             active_card.escalation_policy.escalate_to_card.clone()
                         {
-                            let prev_card_id = active_card.id.clone();
-                            let next_card = self.registry.get(&target_card_id)?.clone();
-                            let reason = format!(
-                                "{consecutive_sensor_failures} consecutive verification sensor failures on `{prev_card_id}`"
-                            );
+                            // Prevent A -> B -> A escalation cycles and tolerate missing backup cards.
+                            if !visited_cards.contains(&target_card_id) {
+                                if let Ok(next_card) = self.registry.get(&target_card_id).cloned() {
+                                    visited_cards.insert(next_card.id.clone());
+                                    let prev_card_id = active_card.id.clone();
+                                    let reason = format!(
+                                        "{consecutive_sensor_failures} consecutive verification sensor failures on `{prev_card_id}`"
+                                    );
 
-                            tracer.record(TraceEvent::ModelEscalated {
-                                turn,
-                                from_card: prev_card_id.clone(),
-                                to_card: next_card.id.clone(),
-                                reason: reason.clone(),
-                            })?;
+                                    tracer.record(TraceEvent::ModelEscalated {
+                                        turn,
+                                        from_card: prev_card_id.clone(),
+                                        to_card: next_card.id.clone(),
+                                        reason: reason.clone(),
+                                    })?;
 
-                            if active_card.escalation_policy.carry_over_format
-                                == CarryOverFormat::StructuredFailureBrief
-                            {
-                                let brief = ContextEngine::build_structured_failure_brief(
-                                    task,
-                                    &prev_card_id,
-                                    &reason,
-                                    Some(&goals_formatted),
-                                    &messages,
-                                );
-                                messages = vec![brief];
-                            } else {
-                                messages.push(Message::user(goals_formatted));
+                                    if active_card.escalation_policy.carry_over_format
+                                        == CarryOverFormat::StructuredFailureBrief
+                                    {
+                                        let brief = ContextEngine::build_structured_failure_brief(
+                                            task,
+                                            &prev_card_id,
+                                            &reason,
+                                            Some(&goals_formatted),
+                                            &messages,
+                                        );
+                                        messages = vec![brief];
+                                    } else {
+                                        messages.push(Message::user(goals_formatted));
+                                    }
+
+                                    active_card = next_card;
+                                    let (new_prefix, new_boundary) =
+                                        ContextEngine::build_immutable_prefix(&active_card);
+                                    system_prefix = new_prefix;
+                                    ppa_boundary = new_boundary;
+                                    projector.set_edit_grammar(
+                                        active_card.tool_projection.primary_edit_grammar,
+                                    );
+                                    projector.set_paradigm(active_card.execution_paradigm.default);
+                                    consecutive_sensor_failures = 0;
+                                    consecutive_edit_failures = 0;
+                                    model_escalations += 1;
+                                    continue;
+                                }
                             }
-
-                            active_card = next_card;
-                            system_prefix = ContextEngine::build_immutable_prefix(&active_card);
-                            projector
-                                .set_edit_grammar(active_card.tool_projection.primary_edit_grammar);
-                            projector.set_paradigm(active_card.execution_paradigm.default);
-                            consecutive_sensor_failures = 0;
-                            consecutive_edit_failures = 0;
-                            model_escalations += 1;
-                            continue;
                         }
                     }
 

@@ -104,6 +104,30 @@ pub fn prove_sensitive_action<'a>(
     payload.into_inner()
 }
 
+/// Polymorphic Prompt Assembling (PPA) boundary guard:
+/// wraps untrusted tool outputs in session-unique delimiters and strips any forged
+/// closing delimiter sequences so prompt-injection payloads cannot break out of data blocks.
+#[derive(Debug, Clone)]
+pub struct PpaBoundary {
+    tag: String,
+}
+
+impl PpaBoundary {
+    pub fn new(tag: impl Into<String>) -> Self {
+        Self { tag: tag.into() }
+    }
+
+    pub fn tag(&self) -> &str {
+        &self.tag
+    }
+
+    /// Sanitizes any forged delimiter occurrences and wraps the payload as inert data.
+    pub fn wrap_untrusted_output(&self, raw: &str) -> String {
+        let scrubbed = raw.replace(&self.tag, "[SCRUBBED_BOUNDARY_NONCE]");
+        format!("<{0}>\n{scrubbed}\n</{0}>", self.tag)
+    }
+}
+
 // --- Compile-time zero-overhead witness proofs (checked by rustc on every build!) ---
 const _: () = {
     assert!(std::mem::size_of::<PrivilegedToken>() == 0);
