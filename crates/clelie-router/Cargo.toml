@@ -1,0 +1,17 @@
+[package]
+name = "clelie-router"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+clelie-core = { path = "../clelie-core" }
+clelie-projectors = { path = "../clelie-projectors" }
+clelie-providers = { path = "../clelie-providers" }
+clelie-sensors = { path = "../clelie-sensors" }
+clelie-trace = { path = "../clelie-trace" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+uuid.workspace = true

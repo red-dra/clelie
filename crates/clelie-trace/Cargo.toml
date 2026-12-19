@@ -1,0 +1,14 @@
+[package]
+name = "clelie-trace"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+chrono.workspace = true
+clelie-core = { path = "../clelie-core" }
+clelie-sensors = { path = "../clelie-sensors" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uuid.workspace = true

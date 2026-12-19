@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Hot-Swapping Models in Gracelyn</title>
+<title>Hot-Swapping Models in Clelie</title>
 <style>
   :root {
     --bg: #0f1117;
@@ -89,7 +89,7 @@
 <body>
 
   <h1>🎭 Movie Roles, Not Hardcoded Models</h1>
-  <p class="sub">Gracelyn asks for a <b>Role</b> (Planner / Builder). Swap any AI actor anytime—<b>0 Rust edits!</b></p>
+  <p class="sub">Clelie asks for a <b>Role</b> (Planner / Builder). Swap any AI actor anytime—<b>0 Rust edits!</b></p>
 
   <div class="box">
     <div class="roles">
@@ -155,7 +155,7 @@
     document.getElementById("k-info").textContent = meta[k];
     const esc = k === "none" ? "" : ` \\\n  --backup ${k}`;
     document.getElementById("cmd").textContent =
-`gracelyn relay \\
+`clelie relay \\
   --planner ${p} \\
   --builder ${b}${esc} \\
   --verify-cmd "cargo check" \\

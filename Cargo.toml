@@ -1,13 +1,13 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/gracelyn-core",
-    "crates/gracelyn-projectors",
-    "crates/gracelyn-providers",
-    "crates/gracelyn-sensors",
-    "crates/gracelyn-trace",
-    "crates/gracelyn-router",
-    "crates/gracelyn-cli",
+    "crates/clelie-core",
+    "crates/clelie-projectors",
+    "crates/clelie-providers",
+    "crates/clelie-sensors",
+    "crates/clelie-trace",
+    "crates/clelie-router",
+    "crates/clelie-cli",
 ]
 
 [workspace.package]

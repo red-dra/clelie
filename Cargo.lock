@@ -315,6 +315,95 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
+name = "clelie-cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "clelie-core",
+ "clelie-projectors",
+ "clelie-providers",
+ "clelie-router",
+ "clelie-sensors",
+ "clelie-trace",
+ "ratatui",
+ "serde_json",
+ "tachyonfx",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "clelie-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "toml",
+]
+
+[[package]]
+name = "clelie-projectors"
+version = "0.1.0"
+dependencies = [
+ "clelie-core",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "clelie-providers"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "clelie-core",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "clelie-router"
+version = "0.1.0"
+dependencies = [
+ "clelie-core",
+ "clelie-projectors",
+ "clelie-providers",
+ "clelie-sensors",
+ "clelie-trace",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "clelie-sensors"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "clelie-trace"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "clelie-core",
+ "clelie-sensors",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
 name = "colorchoice"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -702,95 +791,6 @@ dependencies = [
  "r-efi 7.2.0",
  "rand_core 0.10.1",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "gracelyn-cli"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "gracelyn-core",
- "gracelyn-projectors",
- "gracelyn-providers",
- "gracelyn-router",
- "gracelyn-sensors",
- "gracelyn-trace",
- "ratatui",
- "serde_json",
- "tachyonfx",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "gracelyn-core"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "toml",
-]
-
-[[package]]
-name = "gracelyn-projectors"
-version = "0.1.0"
-dependencies = [
- "gracelyn-core",
- "serde",
- "serde_json",
- "sha2",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "gracelyn-providers"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "gracelyn-core",
- "reqwest",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
-]
-
-[[package]]
-name = "gracelyn-router"
-version = "0.1.0"
-dependencies = [
- "gracelyn-core",
- "gracelyn-projectors",
- "gracelyn-providers",
- "gracelyn-sensors",
- "gracelyn-trace",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "uuid",
-]
-
-[[package]]
-name = "gracelyn-sensors"
-version = "0.1.0"
-dependencies = [
- "serde",
-]
-
-[[package]]
-name = "gracelyn-trace"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "gracelyn-core",
- "gracelyn-sensors",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "uuid",
 ]
 
 [[package]]

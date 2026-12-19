@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Add Any Model to Gracelyn</title>
+<title>Add Any Model to Clelie</title>
 <style>
   :root {
     --bg: #0f1117;
@@ -84,7 +84,7 @@
 <body>
 
   <h1>➕ Add Any Model in 10 Seconds</h1>
-  <p class="sub">Zero Rust code! Just drop 1 tiny <code>.toml</code> card into <code>~/.gracelyn/cards/</code>.</p>
+  <p class="sub">Zero Rust code! Just drop 1 tiny <code>.toml</code> card into <code>~/.clelie/cards/</code>.</p>
 
   <div class="steps">
     <div class="step">
@@ -95,12 +95,12 @@
     <div class="step">
       <span class="e">2️⃣</span>
       <b>Drop a .toml Card</b>
-      <span>Save it in <code>~/.gracelyn/cards/</code></span>
+      <span>Save it in <code>~/.clelie/cards/</code></span>
     </div>
     <div class="step">
       <span class="e">3️⃣</span>
       <b>Type /reload</b>
-      <span>Gracelyn loads it instantly!</span>
+      <span>Clelie loads it instantly!</span>
     </div>
   </div>
 
@@ -138,7 +138,7 @@
     <label>Save as: <span id="fname" style="color:#60a5fa"></span></label>
     <code id="out"></code>
 
-    <label style="margin-top:14px;">Then use it inside Gracelyn:</label>
+    <label style="margin-top:14px;">Then use it inside Clelie:</label>
     <code class="cmd" id="usecmd"></code>
   </div>
 
@@ -167,7 +167,7 @@
     const urlLine = p.url ? `base_url = "${p.url}"\n` : "";
     const keyLine = p.key ? `api_key_env = "${p.key}"\n` : "";
 
-    document.getElementById("fname").textContent = `~/.gracelyn/cards/${id}.toml`;
+    document.getElementById("fname").textContent = `~/.clelie/cards/${id}.toml`;
     document.getElementById("out").textContent =
 `id = "${id}"
 provider = "${p.p}"

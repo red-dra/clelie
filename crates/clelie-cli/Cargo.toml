@@ -1,0 +1,24 @@
+[package]
+name = "clelie-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "clelie"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+clelie-core = { path = "../clelie-core" }
+clelie-projectors = { path = "../clelie-projectors" }
+clelie-providers = { path = "../clelie-providers" }
+clelie-router = { path = "../clelie-router" }
+clelie-sensors = { path = "../clelie-sensors" }
+clelie-trace = { path = "../clelie-trace" }
+ratatui.workspace = true
+serde_json.workspace = true
+tachyonfx.workspace = true
+tokio.workspace = true
+uuid.workspace = true
