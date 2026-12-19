@@ -1,0 +1,21 @@
+[package]
+name = "gracelyn-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "gracelyn"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+gracelyn-core = { path = "../gracelyn-core" }
+gracelyn-projectors = { path = "../gracelyn-projectors" }
+gracelyn-providers = { path = "../gracelyn-providers" }
+gracelyn-router = { path = "../gracelyn-router" }
+gracelyn-sensors = { path = "../gracelyn-sensors" }
+serde_json.workspace = true
+tokio.workspace = true
+uuid.workspace = true

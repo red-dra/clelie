@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>What is a Harness Card?</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --card: #181c27;
+    --border: #2c3448;
+    --text: #f1f5ff;
+    --muted: #98a3bd;
+    --blue: #60a5fa;
+    --green: #34d399;
+    --amber: #fbbf24;
+    --purple: #a78bfa;
+    --red: #f87171;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    max-width: 820px;
+    margin: 0 auto;
+    padding: 28px 18px 60px;
+  }
+  h1 { font-size: 2rem; margin-bottom: 6px; }
+  .sub { color: var(--muted); font-size: 1.05rem; margin-bottom: 22px; }
+
+  .picker { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 20px; }
+  .pick-btn {
+    background: var(--card);
+    color: var(--text);
+    border: 2px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 16px;
+    font-weight: 700;
+    cursor: pointer;
+    font-size: 0.95rem;
+    transition: 0.15s;
+  }
+  .pick-btn.active {
+    border-color: var(--blue);
+    background: rgba(96,165,250,0.16);
+    transform: translateY(-2px);
+  }
+
+  .stage {
+    display: grid;
+    grid-template-columns: 310px 1fr;
+    gap: 18px;
+    align-items: start;
+  }
+  @media (max-width: 680px) { .stage { grid-template-columns: 1fr; } }
+
+  /* Trading Card */
+  .trading-card {
+    background: linear-gradient(155deg, #1e2436, #131722);
+    border: 3px solid var(--blue);
+    border-radius: 20px;
+    padding: 18px;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.45);
+  }
+  .tc-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+  .tc-name { font-size: 1.25rem; font-weight: 800; }
+  .tc-tier {
+    font-size: 0.72rem; font-weight: 800; padding: 4px 9px; border-radius: 999px;
+    text-transform: uppercase;
+  }
+  .tier-priv { background: rgba(52,211,153,0.18); color: var(--green); }
+  .tier-quar { background: rgba(251,191,36,0.18); color: var(--amber); }
+
+  .tc-art {
+    height: 110px;
+    border-radius: 14px;
+    background: #0d1018;
+    border: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 14px;
+  }
+  .tc-emoji { font-size: 3rem; }
+  .tc-tag { color: var(--muted); font-size: 0.82rem; margin-top: 4px; }
+
+  .stat {
+    background: #0e111a;
+    border: 1px solid #252d40;
+    border-radius: 12px;
+    padding: 10px 12px;
+    margin-bottom: 8px;
+  }
+  .stat-label { font-size: 0.75rem; color: var(--muted); text-transform: uppercase; font-weight: 700; }
+  .stat-val { font-size: 0.98rem; font-weight: 700; margin-top: 2px; }
+
+  /* Right Explanation */
+  .explain {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    padding: 20px;
+  }
+  .explain h2 { font-size: 1.15rem; margin-bottom: 12px; }
+  .row {
+    display: flex; gap: 12px; align-items: flex-start;
+    padding: 10px 0; border-bottom: 1px solid #242b3c;
+  }
+  .row:last-child { border-bottom: none; }
+  .row-ico { font-size: 1.4rem; width: 32px; text-align: center; }
+  .row-title { font-weight: 700; font-size: 0.96rem; }
+  .row-desc { color: var(--muted); font-size: 0.86rem; margin-top: 2px; }
+
+  .why {
+    margin-top: 18px;
+    background: rgba(52,211,153,0.1);
+    border: 1px solid rgba(52,211,153,0.35);
+    border-radius: 14px;
+    padding: 14px 16px;
+    font-size: 0.94rem;
+  }
+</style>
+</head>
+<body>
+
+  <h1>🃏 What is a Harness Card?</h1>
+  <p class="sub">It's a <b>Pokémon card</b> for an AI model. It tells Gracelyn how to handle that brain.</p>
+
+  <div class="picker">
+    <button class="pick-btn active" onclick="show('qwen', this)">⚡ Local Qwen</button>
+    <button class="pick-btn" onclick="show('claude', this)">🧠 Claude</button>
+    <button class="pick-btn" onclick="show('gpt', this)">🔧 GPT-5</button>
+    <button class="pick-btn" onclick="show('gemini', this)">💎 Gemini</button>
+  </div>
+
+  <div class="stage">
+    <div class="trading-card" id="tcard">
+      <div class="tc-top">
+        <div class="tc-name" id="c-name">Local Qwen</div>
+        <div class="tc-tier tier-quar" id="c-tier">Quarantined</div>
+      </div>
+      <div class="tc-art">
+        <div class="tc-emoji" id="c-emoji">⚡</div>
+        <div class="tc-tag" id="c-tag">Fast Scout on Your Mac</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">🦾 Favorite Hand (Edit Style)</div>
+        <div class="stat-val" id="c-hand">hashline (backup: str_replace)</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">🎒 Brain Backpack Limit</div>
+        <div class="stat-val" id="c-mem">32,000 tokens (auto-cleans early!)</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">📞 Call-for-Help Buddy</div>
+        <div class="stat-val" id="c-help">Tags in Claude if stuck twice</div>
+      </div>
+    </div>
+
+    <div class="explain">
+      <h2>The 4 Things on Every Card</h2>
+      <div class="row">
+        <div class="row-ico">🦾</div>
+        <div>
+          <div class="row-title">Favorite Hand</div>
+          <div class="row-desc">Different AIs edit code differently. If Hand #1 slips twice, Gracelyn swaps to Hand #2 live.</div>
+        </div>
+      </div>
+      <div class="row">
+        <div class="row-ico">🎒</div>
+        <div>
+          <div class="row-title">Brain Backpack</div>
+          <div class="row-desc">Stuff too much text in a small model and it gets dumb. The card sets when to clean up.</div>
+        </div>
+      </div>
+      <div class="row">
+        <div class="row-ico">🛡️</div>
+        <div>
+          <div class="row-title">Trust Badge</div>
+          <div class="row-desc"><b>Quarantined</b> = can read messy internet stuff, CANNOT run scary commands. <b>Privileged</b> = allowed to act.</div>
+        </div>
+      </div>
+      <div class="row">
+        <div class="row-ico">📞</div>
+        <div>
+          <div class="row-title">Call-for-Help Buddy</div>
+          <div class="row-desc">If this AI fails the proof check, Gracelyn hands the job to its stronger buddy automatically.</div>
+        </div>
+      </div>
+
+      <div class="why">
+        💡 <b>Why a Card instead of hardcoding?</b><br/>
+        Drop a new <code>.toml</code> card in <code>cards/</code> and Gracelyn instantly knows how to drive a brand-new AI model—zero Rust code changes!
+      </div>
+    </div>
+  </div>
+
+<script>
+  const cards = {
+    qwen: {
+      name: "Local Qwen", tier: "Quarantined", tierClass: "tier-quar", color: "#fbbf24",
+      emoji: "⚡", tag: "Fast Scout on Your Mac",
+      hand: "hashline → backup: str_replace",
+      mem: "32k tokens (cleans early so it stays sharp)",
+      help: "Calls Claude if stuck 2x"
+    },
+    claude: {
+      name: "Claude Sonnet", tier: "Privileged", tierClass: "tier-priv", color: "#a78bfa",
+      emoji: "🧠", tag: "Careful Planner & Fixer",
+      hand: "str_replace → backup: hashline",
+      mem: "80k tokens before compaction",
+      help: "Top tier (handles escalations)"
+    },
+    gpt: {
+      name: "GPT-5", tier: "Privileged", tierClass: "tier-priv", color: "#34d399",
+      emoji: "🔧", tag: "Patch & CodeAct Builder",
+      hand: "apply_patch → backup: hashline",
+      mem: "80k tokens before compaction",
+      help: "Top tier (handles escalations)"
+    },
+    gemini: {
+      name: "Gemini 2.5 Pro", tier: "Privileged", tierClass: "tier-priv", color: "#60a5fa",
+      emoji: "💎", tag: "Giant-Backpack Reader",
+      hand: "hashline → backup: str_replace",
+      mem: "120k tokens before compaction",
+      help: "Top tier (handles escalations)"
+    }
+  };
+
+  function show(id, btn) {
+    document.querySelectorAll(".pick-btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    const c = cards[id];
+    document.getElementById("tcard").style.borderColor = c.color;
+    document.getElementById("c-name").textContent = c.name;
+    const t = document.getElementById("c-tier");
+    t.textContent = c.tier;
+    t.className = "tc-tier " + c.tierClass;
+    document.getElementById("c-emoji").textContent = c.emoji;
+    document.getElementById("c-tag").textContent = c.tag;
+    document.getElementById("c-hand").textContent = c.hand;
+    document.getElementById("c-mem").textContent = c.mem;
+    document.getElementById("c-help").textContent = c.help;
+  }
+</script>
+</body>
+</html>

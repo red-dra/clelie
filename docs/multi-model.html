@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Multi-Model Teamwork in Gracelyn</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --card: #181c27;
+    --border: #2a3245;
+    --text: #f1f5ff;
+    --muted: #9aa5be;
+    --blue: #60a5fa;
+    --green: #34d399;
+    --amber: #fbbf24;
+    --purple: #a78bfa;
+    --red: #f87171;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    max-width: 860px;
+    margin: 0 auto;
+    padding: 28px 18px 60px;
+  }
+  h1 { font-size: 2rem; margin-bottom: 6px; }
+  .sub { color: var(--muted); font-size: 1.05rem; margin-bottom: 22px; }
+
+  .section {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    padding: 20px;
+    margin-bottom: 18px;
+  }
+  h2 { font-size: 1.2rem; margin-bottom: 14px; }
+
+  /* Compare */
+  .vs { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 640px) { .vs { grid-template-columns: 1fr; } }
+  .panel {
+    background: #111520;
+    border: 2px solid var(--border);
+    border-radius: 14px;
+    padding: 16px;
+  }
+  .panel.good { border-color: rgba(52,211,153,0.55); }
+  .panel.meh { border-color: rgba(251,191,36,0.4); }
+  .big-art {
+    font-size: 1.7rem;
+    text-align: center;
+    padding: 14px 8px;
+    margin: 10px 0;
+    background: #0a0d14;
+    border-radius: 12px;
+    letter-spacing: 2px;
+  }
+  .mini { color: var(--muted); font-size: 0.88rem; }
+
+  /* Mode Tabs */
+  .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+  .tab {
+    background: #111520;
+    color: var(--text);
+    border: 2px solid var(--border);
+    border-radius: 12px;
+    padding: 9px 14px;
+    font-weight: 700;
+    cursor: pointer;
+    font-size: 0.9rem;
+  }
+  .tab.active { border-color: var(--blue); background: rgba(96,165,250,0.16); }
+
+  /* Stage */
+  .desk {
+    background: #0d1018;
+    border: 2px dashed #323c54;
+    border-radius: 16px;
+    padding: 18px;
+  }
+  .desk-label {
+    text-align: center;
+    font-size: 0.78rem;
+    text-transform: uppercase;
+    color: var(--blue);
+    font-weight: 800;
+    letter-spacing: 1px;
+    margin-bottom: 14px;
+  }
+  .steps {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: 12px;
+  }
+  .node {
+    background: #171c29;
+    border: 2px solid var(--border);
+    border-radius: 14px;
+    padding: 14px;
+    text-align: center;
+  }
+  .node.win { border-color: var(--green); box-shadow: 0 0 16px rgba(52,211,153,0.2); }
+  .node .e { font-size: 2rem; display: block; margin-bottom: 6px; }
+  .node .t { font-weight: 800; font-size: 0.95rem; }
+  .node .d { color: var(--muted); font-size: 0.82rem; margin-top: 4px; }
+
+  .caption {
+    margin-top: 14px;
+    padding: 12px 14px;
+    background: rgba(96,165,250,0.1);
+    border: 1px solid rgba(96,165,250,0.3);
+    border-radius: 12px;
+    font-size: 0.92rem;
+  }
+</style>
+</head>
+<body>
+
+  <h1>🧩 Multi-Model (Not Multi-Agent!)</h1>
+  <p class="sub">YES! One shared workbench. Multiple brains swapping in like a pit crew.</p>
+
+  <!-- Multi-Agent vs Multi-Model -->
+  <div class="section">
+    <h2>What's the Difference?</h2>
+    <div class="vs">
+      <div class="panel meh">
+        <h3>🏢 Multi-Agent (Old Way)</h3>
+        <div class="big-art">🤖 ✉️ 🤖 ✉️ 🤖</div>
+        <p class="mini">3 separate robots in 3 rooms texting each other. Slow, noisy, lots of repeated info.</p>
+      </div>
+      <div class="panel good">
+        <h3>🏎️ Multi-Model (Gracelyn Way)</h3>
+        <div class="big-art">🧠 ⚡ 💎 ➜ 🛠️</div>
+        <p class="mini"><b>ONE</b> shared state &amp; proof checker. Brains swap in right on the same workbench—zero chatter!</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4 Interactive Team Modes -->
+  <div class="section">
+    <h2>Pick a Team Play 👇</h2>
+    <div class="tabs">
+      <button class="tab active" onclick="pick('relay', this)">🏃 1. Relay Race</button>
+      <button class="tab" onclick="pick('race', this)">🏁 2. Proof Race</button>
+      <button class="tab" onclick="pick('pair', this)">👯 3. Fast + Critic</button>
+      <button class="tab" onclick="pick('split', this)">🛡️ 4. Split-Brain</button>
+    </div>
+
+    <div class="desk">
+      <div class="desk-label" id="desk-label">ONE SHARED WORKBENCH (GRACELYN STATE)</div>
+      <div class="steps" id="steps"></div>
+      <div class="caption" id="caption"></div>
+    </div>
+  </div>
+
+<script>
+  const modes = {
+    relay: {
+      label: "🏃 RELAY: EACH BRAIN DOES ITS FAVORITE PART",
+      caption: "💡 <b>Best for:</b> Big tasks. Giant-memory brain reads, smart brain plans, cheap local brain edits, proof locks it in.",
+      nodes: [
+        { e: "💎", t: "1. Scout (Gemini)", d: "Reads giant repo & draws a tiny map" },
+        { e: "🧠", t: "2. Architect (Claude)", d: "Picks the exact clean plan" },
+        { e: "⚡", t: "3. Builder (Local Qwen)", d: "Applies fast hashline edits" },
+        { e: "⚖️", t: "4. Proof Gate", d: "Compiler proves it works!", win: true }
+      ]
+    },
+    race: {
+      label: "🏁 PROOF RACE: 3 BRAINS SOLVE AT ONCE, FIRST PROOF WINS",
+      caption: "💡 <b>Best for:</b> Hard bugs! No guessing who's right—the compiled proof picks the winner automatically.",
+      nodes: [
+        { e: "⚡", t: "Local Qwen", d: "Tries fix A (fast, cheap)" },
+        { e: "🧠", t: "Claude", d: "Tries fix B (careful)" },
+        { e: "🔧", t: "GPT-5", d: "Tries fix C (patch)" },
+        { e: "🏆", t: "Compiled Proof", d: "Keeps first valid fix, drops the rest!", win: true }
+      ]
+    },
+    pair: {
+      label: "👯 PAIR PROGRAMMING: FAST DRAFTER + SMART CRITIC",
+      caption: "💡 <b>Best for:</b> Speed + quality. Cheap model does 90% of typing; smart model only steps in to review.",
+      nodes: [
+        { e: "⚡", t: "Drafter (Local)", d: "Writes first version in 2 seconds" },
+        { e: "🧠", t: "Critic (Frontier)", d: "Spots edge cases & tightens logic" },
+        { e: "⚖️", t: "Proof Gate", d: "Confirms zero bugs left", win: true }
+      ]
+    },
+    split: {
+      label: "🛡️ SPLIT-BRAIN SECURITY (CaMeL): SAFE + SCARY SEPARATED",
+      caption: "💡 <b>Best for:</b> Safety! Even if a webpage hides a prompt-injection trap, the Quarantined brain has ZERO buttons to press.",
+      nodes: [
+        { e: "🌐", t: "Scary Web / Email", d: "Untrusted text enters here" },
+        { e: "🔒", t: "Quarantined Brain", d: "Reads text, outputs tiny safe facts only" },
+        { e: "🧠", t: "Privileged Brain", d: "Acts ONLY on verified facts", win: true }
+      ]
+    }
+  };
+
+  function pick(id, btn) {
+    document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+    btn.classList.add("active");
+    const m = modes[id];
+    document.getElementById("desk-label").textContent = m.label;
+    document.getElementById("caption").innerHTML = m.caption;
+    document.getElementById("steps").innerHTML = m.nodes.map(n => `
+      <div class="node ${n.win ? 'win' : ''}">
+        <span class="e">${n.e}</span>
+        <div class="t">${n.t}</div>
+        <div class="d">${n.d}</div>
+      </div>
+    `).join("");
+  }
+  pick("relay", document.querySelector(".tab"));
+</script>
+</body>
+</html>

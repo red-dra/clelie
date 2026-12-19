@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Is Gracelyn Extensible?</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --card: #181c27;
+    --border: #2a3245;
+    --text: #f1f5ff;
+    --muted: #9aa4be;
+    --green: #34d399;
+    --amber: #fbbf24;
+    --blue: #60a5fa;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    max-width: 860px;
+    margin: 0 auto;
+    padding: 28px 18px 60px;
+  }
+  h1 { font-size: 2rem; margin-bottom: 6px; }
+  .sub { color: var(--muted); font-size: 1.05rem; margin-bottom: 22px; }
+
+  .board {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+  .slot {
+    background: var(--card);
+    border: 2px solid var(--border);
+    border-radius: 16px;
+    padding: 16px;
+    cursor: pointer;
+    transition: 0.15s;
+  }
+  .slot:hover { transform: translateY(-2px); }
+  .slot.ready { border-color: rgba(52,211,153,0.45); }
+  .slot.todo { border-color: rgba(251,191,36,0.45); }
+  .slot.selected { box-shadow: 0 0 0 2px var(--blue); border-color: var(--blue); }
+
+  .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  .e { font-size: 1.7rem; }
+  .pill {
+    font-size: 0.7rem; font-weight: 800; padding: 3px 8px; border-radius: 999px;
+    text-transform: uppercase;
+  }
+  .pill.ok { background: rgba(52,211,153,0.18); color: var(--green); }
+  .pill.wip { background: rgba(251,191,36,0.18); color: var(--amber); }
+  .t { font-weight: 800; font-size: 1rem; margin-bottom: 4px; }
+  .d { color: var(--muted); font-size: 0.84rem; }
+
+  .detail {
+    background: #121622;
+    border: 2px solid var(--blue);
+    border-radius: 16px;
+    padding: 18px;
+  }
+  .detail h2 { font-size: 1.1rem; margin-bottom: 6px; }
+  .detail p { color: var(--muted); font-size: 0.92rem; }
+  code {
+    display: block;
+    background: #080b12;
+    border: 1px solid #232a3c;
+    border-radius: 10px;
+    padding: 10px 12px;
+    margin-top: 10px;
+    font-size: 0.82rem;
+    color: #c7d2fe;
+    white-space: pre-wrap;
+  }
+</style>
+</head>
+<body>
+
+  <h1>🧱 Is Gracelyn Extensible?</h1>
+  <p class="sub"><b>5 LEGO sockets are ready today.</b> <b>2 sockets</b> are easy upgrades next. Click any brick!</p>
+
+  <div class="board" id="board"></div>
+
+  <div class="detail" id="detail"></div>
+
+<script>
+  const slots = [
+    {
+      e: "🃏", t: "1. New Models", status: "ok", tag: "Ready Now",
+      short: "Zero Rust code! Drop a .toml card.",
+      how: "Drop any new model card in cards/ (Ollama, MLX, DeepSeek, Llama, Claude, GPT, Gemini) and Gracelyn loads it automatically.",
+      code: "# cards/deepseek.toml\nid = \"deepseek\"\nprovider = \"openai_compat\"\nmodel_name = \"deepseek-r1\""
+    },
+    {
+      e: "🌐", t: "2. New AI Providers", status: "ok", tag: "Ready Now",
+      short: "1 tiny Rust trait (ModelProvider).",
+      how: "Want native llama.cpp, Bedrock, or Apple MLX? Implement 1 async function: complete(&request).",
+      code: "impl ModelProvider for MyLocalEngine {\n  async fn complete(&self, req: &CompletionRequest) -> Result<CompletionResponse, ProviderError>\n}"
+    },
+    {
+      e: "⚖️", t: "3. New Proof Sensors", status: "ok", tag: "Ready Now",
+      short: "1 trait (Sensor) -> plugs in Kani / Verus / Rattle!",
+      how: "Any verifier that checks rules and returns OpenGoals plugs right into SensorSuite::add(...).",
+      code: "impl Sensor for KaniProofSensor {\n  fn verify(&self, ws: &Path, _out: &str) -> SensorVerdict { ... }\n}"
+    },
+    {
+      e: "🏎️", t: "4. New Team Plays", status: "ok", tag: "Ready Now",
+      short: "Mix models however you want.",
+      how: "Relay, Proof Race, and Split-Brain are just tiny functions in team.rs. Add Pair Critic or Voting in ~30 lines.",
+      code: "run_relay(...)       // Scout -> Builder\nrun_proof_race(...)  // First ProvedGate wins\nrun_split_brain(...) // Quarantined -> Clean -> Privileged"
+    },
+    {
+      e: "📜", t: "5. Outer Meta-Loop", status: "ok", tag: "Ready Now",
+      short: "Raw JSONL traces already recorded.",
+      how: "Every run writes traces/<id>/trace.jsonl. Any future Meta-Harness optimizer can read traces and evolve cards/.",
+      code: "traces/<run_id>/trace.jsonl  // every turn, morph, escalation, proof"
+    },
+    {
+      e: "🛠️", t: "6. Hot-Loaded Tools", status: "wip", tag: "Upgrade Next",
+      short: "Tools are currently a fixed match block.",
+      how: "To hot-load new tools at runtime (MCP servers or Wasm plugins), we swap ToolProjector's match block for a pluggable ToolHandler trait + Wasmtime/MCP registry.",
+      code: "// Next upgrade:\npub trait ToolHandler { fn execute(&self, args: Value) -> ToolExecutionResult; }\n// + MCP & Wasm Component hot-loading!"
+    },
+    {
+      e: "🎨", t: "7. Live UI / Event Bus", status: "wip", tag: "Upgrade Next",
+      short: "Prints to terminal right now.",
+      how: "To drive a Polymorphic UI Canvas (A2UI / AG-UI), we add an EventSink hook so every turn/morph streams live over WebSockets/SSE.",
+      code: "// Next upgrade:\npub trait EventSink { fn emit(&self, event: TraceEvent); }\n// Streams live to a polymorphic HTML/Web UI!"
+    }
+  ];
+
+  let active = 0;
+  function render() {
+    document.getElementById("board").innerHTML = slots.map((s, i) => `
+      <div class="slot ${s.status === 'ok' ? 'ready' : 'todo'} ${i === active ? 'selected' : ''}" onclick="select(${i})">
+        <div class="top">
+          <span class="e">${s.e}</span>
+          <span class="pill ${s.status}">${s.tag}</span>
+        </div>
+        <div class="t">${s.t}</div>
+        <div class="d">${s.short}</div>
+      </div>
+    `).join("");
+
+    const s = slots[active];
+    document.getElementById("detail").innerHTML = `
+      <h2>${s.e} ${s.t} — ${s.tag}</h2>
+      <p>${s.how}</p>
+      <code>${s.code}</code>
+    `;
+  }
+  function select(i) { active = i; render(); }
+  render();
+</script>
+</body>
+</html>

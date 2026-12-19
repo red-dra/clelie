@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Gracelyn — Visual Guide</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --card: #181c27;
+    --border: #2a3142;
+    --text: #eef2ff;
+    --muted: #9aa4bf;
+    --blue: #60a5fa;
+    --purple: #a78bfa;
+    --green: #34d399;
+    --amber: #fbbf24;
+    --red: #f87171;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 28px 18px 60px;
+    max-width: 880px;
+    margin: 0 auto;
+    line-height: 1.45;
+  }
+  h1 { font-size: 2rem; margin-bottom: 6px; }
+  .sub { color: var(--muted); font-size: 1.05rem; margin-bottom: 26px; }
+  .section {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 22px;
+    margin-bottom: 20px;
+  }
+  h2 { font-size: 1.25rem; margin-bottom: 14px; display: flex; align-items: center; gap: 10px; }
+  .badge {
+    font-size: 0.75rem; font-weight: 700; padding: 3px 9px; border-radius: 999px;
+    background: rgba(96,165,250,0.16); color: var(--blue); text-transform: uppercase;
+  }
+  .badge.green { background: rgba(52,211,153,0.16); color: var(--green); }
+  .badge.purple { background: rgba(167,139,250,0.16); color: var(--purple); }
+
+  /* LEGO Robot Diagram */
+  .flow {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 12px;
+    align-items: stretch;
+  }
+  .box {
+    background: #121520;
+    border: 2px solid var(--border);
+    border-radius: 14px;
+    padding: 16px 14px;
+    text-align: center;
+    transition: transform 0.2s, border-color 0.2s, box-shadow 0.2s;
+  }
+  .box.active {
+    border-color: var(--green);
+    box-shadow: 0 0 18px rgba(52,211,153,0.25);
+    transform: translateY(-3px);
+  }
+  .box.warn {
+    border-color: var(--amber);
+    box-shadow: 0 0 18px rgba(251,191,36,0.22);
+  }
+  .box.fail {
+    border-color: var(--red);
+    box-shadow: 0 0 18px rgba(248,113,113,0.25);
+  }
+  .emoji { font-size: 2rem; margin-bottom: 8px; display: block; }
+  .title { font-weight: 700; font-size: 0.98rem; margin-bottom: 4px; }
+  .mini { color: var(--muted); font-size: 0.82rem; }
+
+  /* Interactive Demo Bar */
+  .controls { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; align-items: center; }
+  button {
+    background: var(--blue);
+    color: #08101c;
+    border: none;
+    border-radius: 10px;
+    padding: 9px 16px;
+    font-weight: 700;
+    cursor: pointer;
+    font-size: 0.9rem;
+  }
+  button.secondary { background: #262e42; color: var(--text); }
+  button:hover { opacity: 0.92; }
+  .status-pill {
+    margin-left: auto;
+    font-size: 0.88rem;
+    padding: 6px 12px;
+    border-radius: 10px;
+    background: #111520;
+    border: 1px solid var(--border);
+    color: var(--amber);
+    font-weight: 600;
+  }
+
+  /* VS Grid */
+  .vs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+  }
+  @media (max-width: 640px) { .vs { grid-template-columns: 1fr; } }
+  .panel {
+    background: #121520;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px;
+  }
+  .panel.good { border-color: rgba(52,211,153,0.5); }
+  .panel.bad { border-color: rgba(248,113,113,0.45); }
+  .panel h3 { font-size: 1rem; margin-bottom: 8px; }
+  code {
+    display: block;
+    background: #0a0c12;
+    border: 1px solid #222838;
+    border-radius: 10px;
+    padding: 10px 12px;
+    font-size: 0.82rem;
+    color: #c7d2fe;
+    margin-top: 10px;
+    white-space: pre-wrap;
+  }
+  .tag-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .tag {
+    background: #111520; border: 1px solid var(--border);
+    padding: 6px 11px; border-radius: 999px; font-size: 0.84rem;
+  }
+</style>
+</head>
+<body>
+
+  <h1>🤖 Gracelyn in 30 Seconds</h1>
+  <p class="sub">One robot body. Swappable brains. Swappable hands. Math-checked rules.</p>
+
+  <!-- 1. Interactive Loop -->
+  <div class="section">
+    <h2><span class="badge">Live Toy</span> Click "Next Step" to Watch Gracelyn Morph</h2>
+    <div class="flow">
+      <div class="box" id="b-brain">
+        <span class="emoji">🧠</span>
+        <div class="title" id="t-brain">Fast Local Brain</div>
+        <div class="mini" id="m-brain">Qwen (cheap & fast)</div>
+      </div>
+      <div class="box" id="b-hand">
+        <span class="emoji">🦾</span>
+        <div class="title" id="t-hand">str_replace Hand</div>
+        <div class="mini" id="m-hand">Matches exact text</div>
+      </div>
+      <div class="box" id="b-guard">
+        <span class="emoji">🛡️</span>
+        <div class="title">Bouncer</div>
+        <div class="mini">Blocks bad/tainted moves</div>
+      </div>
+      <div class="box" id="b-judge">
+        <span class="emoji">⚖️</span>
+        <div class="title" id="t-judge">Proof Judge</div>
+        <div class="mini" id="m-judge">Checks the real contract</div>
+      </div>
+    </div>
+
+    <div class="controls">
+      <button onclick="nextStep()">▶ Next Step</button>
+      <button class="secondary" onclick="resetDemo()">↺ Reset</button>
+      <div class="status-pill" id="story">Step 0: Task arrives — "Fix the bug in math.rs"</div>
+    </div>
+  </div>
+
+  <!-- 2. Unit Tests vs Compiled Proofs -->
+  <div class="section">
+    <h2><span class="badge green">New Rule</span> Why Compiled Proofs Beat Unit Tests</h2>
+    <div class="vs">
+      <div class="panel bad">
+        <h3>❌ Unit Tests (Spot Checks)</h3>
+        <p class="mini">Like checking 3 apples in a truck and hoping the other 10,000 aren't rotten.</p>
+        <code>#[test]
+fn test_taint() {
+  // Only checks ONE example!
+  assert!(blocked("email:42"));
+}</code>
+      </div>
+      <div class="panel good">
+        <h3>✅ Compiled Proofs (Impossible to Break)</h3>
+        <p class="mini">Like a lock where the wrong key literally cannot fit—the compiler refuses to build buggy code.</p>
+        <code>// Tainted data CANNOT compile
+// into a SensitiveSink!
+fn run_shell(cmd: Clean&lt;String&gt;)
+// Pass Tainted&lt;String&gt;?
+// 💥 COMPILE ERROR!</code>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. How We Start Small -->
+  <div class="section">
+    <h2><span class="badge purple">Start Small</span> 3 Proof Levels in Rust</h2>
+    <div class="flow">
+      <div class="box active">
+        <span class="emoji">1️⃣</span>
+        <div class="title">Typestate Types</div>
+        <div class="mini">Zero extra tools. Compiler proves Clean vs Tainted &amp; Verified states.</div>
+      </div>
+      <div class="box">
+        <span class="emoji">2️⃣</span>
+        <div class="title">Kani (Model Checker)</div>
+        <div class="mini">Proves `hashline` &amp; capability rules for ALL inputs, not 1 example.</div>
+      </div>
+      <div class="box">
+        <span class="emoji">3️⃣</span>
+        <div class="title">Verus / Rattle</div>
+        <div class="mini">Full math specs (`requires` / `ensures`) down to the metal later.</div>
+      </div>
+    </div>
+  </div>
+
+<script>
+  const steps = [
+    {
+      story: "Step 0: Task arrives — 'Fix the bug in math.rs'",
+      brain: ["Fast Local Brain", "Qwen (cheap & fast)", ""],
+      hand: ["str_replace Hand", "Matches exact text", ""],
+      guard: "",
+      judge: ["Proof Judge", "Waiting...", ""]
+    },
+    {
+      story: "Step 1: Oops! Local brain messes up spaces twice with str_replace.",
+      brain: ["Fast Local Brain", "Tried twice, missed spaces", "warn"],
+      hand: ["str_replace Hand", "❌ Failed x2!", "fail"],
+      guard: "",
+      judge: ["Proof Judge", "Waiting...", ""]
+    },
+    {
+      story: "Step 2: MORPH! Gracelyn swaps the hand to hashline (line:hash anchors).",
+      brain: ["Fast Local Brain", "Still running!", ""],
+      hand: ["hashline Hand ✨", "Swapped live mid-run!", "active"],
+      guard: "",
+      judge: ["Proof Judge", "Waiting...", ""]
+    },
+    {
+      story: "Step 3: Local brain says 'Done!' — Proof Judge catches the bug is still there!",
+      brain: ["Fast Local Brain", "Hallucinated 'Done!'", "fail"],
+      hand: ["hashline Hand ✨", "Ready", ""],
+      guard: "active",
+      judge: ["Proof Judge ❌", "Open Goal: a + b missing!", "fail"]
+    },
+    {
+      story: "Step 4: ESCALATE! Gracelyn swaps in a bigger brain + clean brief → Verified!",
+      brain: ["Frontier Brain 🚀", "Swapped in cleanly!", "active"],
+      hand: ["hashline Hand ✨", "Exact hash edit applied!", "active"],
+      guard: "active",
+      judge: ["Proof Judge ✅", "Contract PROVED!", "active"]
+    }
+  ];
+
+  let idx = 0;
+  function render() {
+    const s = steps[idx];
+    document.getElementById("story").textContent = s.story;
+    setBox("b-brain", "t-brain", "m-brain", s.brain);
+    setBox("b-hand", "t-hand", "m-hand", s.hand);
+    document.getElementById("b-guard").className = "box " + s.guard;
+    setBox("b-judge", "t-judge", "m-judge", s.judge);
+  }
+  function setBox(id, tid, mid, [t, m, cls]) {
+    document.getElementById(id).className = "box " + cls;
+    document.getElementById(tid).textContent = t;
+    document.getElementById(mid).textContent = m;
+  }
+  function nextStep() { idx = (idx + 1) % steps.length; render(); }
+  function resetDemo() { idx = 0; render(); }
+  render();
+</script>
+</body>
+</html>

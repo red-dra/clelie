@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Gracelyn — Compiled Proofs + Multi-Model Plays</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --card: #181c27;
+    --border: #2a3245;
+    --text: #f1f5ff;
+    --muted: #98a4be;
+    --blue: #60a5fa;
+    --green: #34d399;
+    --amber: #fbbf24;
+    --purple: #a78bfa;
+    --red: #f87171;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    max-width: 860px;
+    margin: 0 auto;
+    padding: 28px 18px 60px;
+  }
+  h1 { font-size: 1.9rem; margin-bottom: 6px; }
+  .sub { color: var(--muted); font-size: 1rem; margin-bottom: 22px; }
+  .section {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    padding: 20px;
+    margin-bottom: 18px;
+  }
+  h2 { font-size: 1.15rem; margin-bottom: 14px; }
+  .grid3 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 12px;
+  }
+  .pill-card {
+    background: #111520;
+    border: 2px solid var(--border);
+    border-radius: 14px;
+    padding: 15px;
+  }
+  .pill-card.green { border-color: rgba(52,211,153,0.5); }
+  .pill-card.blue { border-color: rgba(96,165,250,0.5); }
+  .pill-card.purple { border-color: rgba(167,139,250,0.5); }
+  .e { font-size: 1.8rem; margin-bottom: 6px; display: block; }
+  .t { font-weight: 800; margin-bottom: 4px; }
+  .d { color: var(--muted); font-size: 0.85rem; }
+  code {
+    display: block;
+    background: #090c12;
+    border: 1px solid #22283a;
+    border-radius: 10px;
+    padding: 10px 12px;
+    margin-top: 10px;
+    font-size: 0.8rem;
+    color: #c7d2fe;
+    white-space: pre-wrap;
+  }
+  .cmd {
+    background: #0b101b;
+    border: 2px solid var(--green);
+    border-radius: 14px;
+    padding: 14px 16px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--green);
+    font-size: 0.95rem;
+  }
+</style>
+</head>
+<body>
+
+  <h1>🔐 Compiled Proofs + 🏎️ Multi-Model Plays</h1>
+  <p class="sub">Zero unit tests left. 3 unforgeable compile-time locks + 3 pit-crew team plays built into Gracelyn.</p>
+
+  <div class="section">
+    <h2>1. Three Compiled Proofs (Built Into Rust's Compiler)</h2>
+    <div class="grid3">
+      <div class="pill-card green">
+        <span class="e">🧼</span>
+        <div class="t">Clean vs Tainted</div>
+        <div class="d">Untrusted text is trapped inside <b>Tainted&lt;T&gt;</b>. Passing it to a sensitive sink is a <b>compile error</b>.</div>
+        <code>prove_sensitive_action(
+  payload: Clean&lt;&amp;str&gt;,
+  auth: &amp;PrivilegedToken
+)</code>
+      </div>
+      <div class="pill-card blue">
+        <span class="e">🔗</span>
+        <div class="t">VerifiedHashSpan</div>
+        <div class="d">You literally cannot apply a <b>hashline</b> edit without a verified hash witness first. Zero stale edits!</div>
+        <code>let span = VerifiedHashSpan::prove(...)?;
+span.apply(new_code) // infallible!</code>
+      </div>
+      <div class="pill-card purple">
+        <span class="e">🏆</span>
+        <div class="t">ProvedGate</div>
+        <div class="d">Zero-byte witness (<b>0 bytes</b> in RAM!). Can ONLY be minted when every contract passes.</div>
+        <code>const _: () = {
+  assert!(size_of::&lt;ProvedGate&gt;() == 0);
+};</code>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <h2>2. Three Multi-Model Plays (crates/gracelyn-router/src/team.rs)</h2>
+    <div class="grid3">
+      <div class="pill-card blue">
+        <span class="e">🏃</span>
+        <div class="t">1. Relay</div>
+        <div class="d"><b>Scout</b> finds the bug → passes a tiny baton to <b>Builder</b> → <b>ProvedGate</b> checks it.</div>
+      </div>
+      <div class="pill-card green">
+        <span class="e">🏁</span>
+        <div class="t">2. Proof Race</div>
+        <div class="d">Models race on isolated workspace copies. First one to earn a <b>ProvedGate</b> wins!</div>
+      </div>
+      <div class="pill-card purple">
+        <span class="e">🛡️</span>
+        <div class="t">3. Split-Brain</div>
+        <div class="d"><b>Quarantined</b> brain reads scary text → sanitizer mints <b>Clean</b> brief → <b>Privileged</b> brain acts.</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <h2>3. Try It Right Now</h2>
+    <div class="cmd">cd /Users/hidden-leaf/Projects/gracelyn &amp;&amp; cargo run -- team-demo</div>
+  </div>
+
+</body>
+</html>

@@ -1,0 +1,72 @@
+use async_trait::async_trait;
+use gracelyn_core::ir::{ProjectedToolSpec, ToolInvocation};
+use gracelyn_core::message::{ContentBlock, Message, TokenUsage};
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum ProviderError {
+    #[error("missing API key in environment variable '{env_var}'")]
+    MissingApiKey { env_var: String },
+    #[error("HTTP request failed: {0}")]
+    Http(#[from] reqwest::Error),
+    #[error("provider returned status {status}: {body}")]
+    ApiError { status: u16, body: String },
+    #[error("failed to parse provider response: {0}")]
+    Parse(String),
+    #[error("unsupported provider configuration: {0}")]
+    UnsupportedProvider(String),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompletionRequest {
+    pub model: String,
+    /// Stable immutable prefix (optimized for KV/prompt caching).
+    pub system_prefix: String,
+    /// Dynamic suffix (environment snapshots, active morph hints, open goals).
+    pub dynamic_suffix: String,
+    pub messages: Vec<Message>,
+    pub tools: Vec<ProjectedToolSpec>,
+    pub max_tokens: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompletionResponse {
+    pub content: Vec<ContentBlock>,
+    pub usage: TokenUsage,
+}
+
+impl CompletionResponse {
+    pub fn tool_invocations(&self) -> Vec<ToolInvocation> {
+        self.content
+            .iter()
+            .filter_map(|b| match b {
+                ContentBlock::ToolUse { id, name, input } => Some(ToolInvocation {
+                    call_id: id.clone(),
+                    tool_name: name.clone(),
+                    arguments: input.clone(),
+                }),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub fn text(&self) -> String {
+        self.content
+            .iter()
+            .filter_map(|b| match b {
+                ContentBlock::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+#[async_trait]
+pub trait ModelProvider: Send + Sync {
+    async fn complete(
+        &self,
+        request: &CompletionRequest,
+    ) -> Result<CompletionResponse, ProviderError>;
+}

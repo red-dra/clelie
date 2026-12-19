@@ -1,0 +1,33 @@
+id = "gpt-5"
+provider = "openai_compat"
+model_name = "gpt-5"
+base_url = "https://api.openai.com/v1"
+api_key_env = "OPENAI_API_KEY"
+role_affinity = ["planner", "executor", "verifier_fixer"]
+
+[tool_projection]
+primary_edit_grammar = "apply_patch"
+fallback_edit_grammar = "hashline"
+max_edit_failures_before_morph = 2
+max_tools_in_prefix = 16
+
+[execution_paradigm]
+default = "json_react"
+promote_to_codeact_tool_calls = 4
+promote_to_codeact_payload_tokens = 8000
+force_json_on_capabilities = ["exec:shell", "net:egress:write", "fs:delete"]
+
+[context_budget]
+advertised_window = 200000
+effective_rot_cliff = 80000
+compaction_trigger_ratio = 0.75
+offload_tool_output_gt_bytes = 12000
+inject_env_snapshot = true
+
+[escalation_policy]
+max_consecutive_sensor_failures = 2
+carry_over_format = "structured_failure_brief"
+
+[security]
+polymorphic_prompt_delimiters = true
+privilege_tier = "privileged"

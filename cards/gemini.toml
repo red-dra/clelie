@@ -1,0 +1,32 @@
+id = "gemini-2-5-pro"
+provider = "gemini"
+model_name = "gemini-2.5-pro"
+api_key_env = "GEMINI_API_KEY"
+role_affinity = ["planner", "executor", "verifier_fixer"]
+
+[tool_projection]
+primary_edit_grammar = "hashline"
+fallback_edit_grammar = "str_replace"
+max_edit_failures_before_morph = 2
+max_tools_in_prefix = 20
+
+[execution_paradigm]
+default = "json_react"
+promote_to_codeact_tool_calls = 4
+promote_to_codeact_payload_tokens = 12000
+force_json_on_capabilities = ["exec:shell", "net:egress:write", "fs:delete"]
+
+[context_budget]
+advertised_window = 1000000
+effective_rot_cliff = 120000
+compaction_trigger_ratio = 0.75
+offload_tool_output_gt_bytes = 16000
+inject_env_snapshot = true
+
+[escalation_policy]
+max_consecutive_sensor_failures = 2
+carry_over_format = "structured_failure_brief"
+
+[security]
+polymorphic_prompt_delimiters = true
+privilege_tier = "privileged"

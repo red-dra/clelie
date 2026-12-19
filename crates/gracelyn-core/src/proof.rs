@@ -1,0 +1,113 @@
+//! Compiled Proofs (Level 1 — Rust Typestate & Zero-Cost Proof Witnesses).
+//!
+//! Instead of spot-checking a few cases with unit tests, invalid security and
+//! state transitions are made **unrepresentable at compile time**:
+//! - [`Tainted<T>`] cannot be passed where [`Clean<T>`] is required.
+//! - [`QuarantinedToken`] cannot unlock [`PrivilegedToken`] sensitive sinks.
+//! - Proof witnesses are zero-sized (`size_of == 0`), adding zero runtime cost.
+
+use crate::card::PrivilegeTier;
+use std::marker::PhantomData;
+
+/// Marker: value is trusted (authored by user/OS or explicitly declassified).
+#[derive(Debug, Clone, Copy)]
+pub struct CleanTag;
+
+/// Marker: value came from untrusted external I/O (web, email, raw external logs).
+#[derive(Debug, Clone, Copy)]
+pub struct TaintedTag;
+
+/// Typestate wrapper separating trusted data from tainted external data at compile time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tagged<T, State> {
+    value: T,
+    _state: PhantomData<State>,
+}
+
+pub type Clean<T> = Tagged<T, CleanTag>;
+pub type Tainted<T> = Tagged<T, TaintedTag>;
+
+impl<T> Clean<T> {
+    /// Mints trusted data from a verified user or OS kernel source.
+    pub fn from_trusted(value: T) -> Self {
+        Self {
+            value,
+            _state: PhantomData,
+        }
+    }
+
+    pub fn into_inner(self) -> T {
+        self.value
+    }
+
+    pub fn as_ref(&self) -> &T {
+        &self.value
+    }
+}
+
+impl<T> Tainted<T> {
+    /// Marks raw external data as tainted. It can NEVER be passed to a `Clean<T>` sink
+    /// without passing through [`Tainted::declassify_with_proof`].
+    pub fn from_external(value: T) -> Self {
+        Self {
+            value,
+            _state: PhantomData,
+        }
+    }
+
+    pub fn inspect_readonly(&self) -> &T {
+        &self.value
+    }
+
+    /// Explicit, auditable declassification gate: extracts a clean typed fact using a
+    /// deterministic sanitizer/parser function (never raw unchecked passthrough).
+    pub fn declassify_with_proof<U, E>(
+        self,
+        sanitizer: impl FnOnce(&T) -> Result<U, E>,
+    ) -> Result<Clean<U>, E> {
+        let clean = sanitizer(&self.value)?;
+        Ok(Clean::from_trusted(clean))
+    }
+}
+
+/// Zero-sized compile-time witness proving the active model holds Privileged authority.
+/// Private field prevents forging outside [`PrivilegeProof::prove`].
+#[derive(Debug, Clone, Copy)]
+pub struct PrivilegedToken(());
+
+/// Zero-sized compile-time witness proving the active model is strictly Quarantined.
+#[derive(Debug, Clone, Copy)]
+pub struct QuarantinedToken(());
+
+/// Exhaustive compile-time privilege split (CaMeL Dual-Tier Proof).
+#[derive(Debug, Clone, Copy)]
+pub enum PrivilegeProof {
+    Privileged(PrivilegedToken),
+    Quarantined(QuarantinedToken),
+}
+
+impl PrivilegeProof {
+    pub fn prove(tier: PrivilegeTier) -> Self {
+        match tier {
+            PrivilegeTier::Privileged => PrivilegeProof::Privileged(PrivilegedToken(())),
+            PrivilegeTier::Quarantined => PrivilegeProof::Quarantined(QuarantinedToken(())),
+        }
+    }
+}
+
+/// Proof-gated sensitive sink signature:
+/// It is a **compile error** to call this with `Tainted<String>` or `QuarantinedToken`.
+pub fn prove_sensitive_action<'a>(
+    payload: Clean<&'a str>,
+    _auth: &PrivilegedToken,
+) -> &'a str {
+    payload.into_inner()
+}
+
+// --- Compile-time zero-overhead witness proofs (checked by rustc on every build!) ---
+const _: () = {
+    assert!(std::mem::size_of::<PrivilegedToken>() == 0);
+    assert!(std::mem::size_of::<QuarantinedToken>() == 0);
+    assert!(std::mem::size_of::<Clean<u64>>() == std::mem::size_of::<u64>());
+    assert!(std::mem::size_of::<Tainted<u64>>() == std::mem::size_of::<u64>());
+};
