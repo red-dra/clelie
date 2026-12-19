@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Why Those Roles?</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --card: #181c27;
+    --border: #2a3245;
+    --text: #f1f5ff;
+    --muted: #98a4be;
+    --blue: #60a5fa;
+    --green: #34d399;
+    --amber: #fbbf24;
+    --purple: #a78bfa;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    max-width: 860px;
+    margin: 0 auto;
+    padding: 28px 18px 60px;
+  }
+  h1 { font-size: 1.95rem; margin-bottom: 6px; }
+  .sub { color: var(--muted); font-size: 1.02rem; margin-bottom: 22px; }
+
+  .section {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    padding: 20px;
+    margin-bottom: 18px;
+  }
+  h2 { font-size: 1.15rem; margin-bottom: 14px; }
+
+  .powers {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 10px;
+  }
+  .p {
+    background: #111520;
+    border: 2px solid var(--border);
+    border-radius: 14px;
+    padding: 14px 12px;
+    text-align: center;
+  }
+  .p .e { font-size: 1.9rem; display: block; margin-bottom: 6px; }
+  .p .t { font-weight: 800; font-size: 0.92rem; }
+  .p .d { color: var(--muted); font-size: 0.78rem; margin-top: 4px; }
+
+  .rule {
+    background: rgba(52,211,153,0.12);
+    border: 1px solid rgba(52,211,153,0.4);
+    border-radius: 14px;
+    padding: 14px 16px;
+    margin-bottom: 14px;
+    font-size: 0.94rem;
+  }
+
+  .presets { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+  button {
+    background: #111520;
+    color: var(--text);
+    border: 2px solid var(--border);
+    border-radius: 10px;
+    padding: 8px 13px;
+    font-weight: 700;
+    cursor: pointer;
+    font-size: 0.86rem;
+  }
+  button.active { border-color: var(--blue); background: rgba(96,165,250,0.18); }
+
+  .pipe {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    align-items: center;
+    background: #0c0f18;
+    border: 2px dashed #303a52;
+    border-radius: 14px;
+    padding: 14px;
+  }
+  .step {
+    background: #171c2b;
+    border: 2px solid var(--purple);
+    border-radius: 12px;
+    padding: 10px 14px;
+    text-align: center;
+  }
+  .step b { display: block; font-size: 0.92rem; }
+  .step span { font-size: 0.78rem; color: var(--muted); }
+  .arrow { font-size: 1.3rem; color: var(--blue); font-weight: 900; }
+</style>
+</head>
+<body>
+
+  <h1>🤔 Why Those Roles?</h1>
+  <p class="sub">No single AI is best at everything. Roles just match <b>the job</b> to <b>the right superpower</b>.</p>
+
+  <div class="section">
+    <h2>5 Different Brain Superpowers</h2>
+    <div class="powers">
+      <div class="p">
+        <span class="e">🎒</span>
+        <div class="t">Giant Reader</div>
+        <div class="d">Swallows 100 files without forgetting</div>
+      </div>
+      <div class="p">
+        <span class="e">🧠</span>
+        <div class="t">Deep Thinker</div>
+        <div class="d">Slow, smart, great at hard puzzles</div>
+      </div>
+      <div class="p">
+        <span class="e">⚡</span>
+        <div class="t">Fast Hands</div>
+        <div class="d">Cheap &amp; quick at typing edits</div>
+      </div>
+      <div class="p">
+        <span class="e">🔍</span>
+        <div class="t">Skeptic / Critic</div>
+        <div class="d">Fresh eyes that catch sneaky bugs</div>
+      </div>
+      <div class="p">
+        <span class="e">☣️</span>
+        <div class="t">Hazmat Reader</div>
+        <div class="d">Reads scary web stuff with 0 buttons</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <h2>Good News: Roles Are NOT Hardcoded!</h2>
+    <div class="rule">
+      ✨ In Gracelyn, <b>Planner / Builder</b> were just an example. You can invent <b>ANY</b> role list for any task—1 step or 5 steps!
+    </div>
+
+    <div class="presets">
+      <button class="active" onclick="show('code', this)">💻 Coding Team</button>
+      <button onclick="show('write', this)">✍️ Research Team</button>
+      <button onclick="show('safe', this)">🛡️ Untrusted Email Team</button>
+      <button onclick="show('solo', this)">⚡ Just 1 Model</button>
+    </div>
+
+    <div class="pipe" id="pipe"></div>
+  </div>
+
+<script>
+  const pipelines = {
+    code: [
+      { r: "Thinker", m: "deepseek-r1" },
+      { r: "Coder", m: "qwen3.8" },
+      { r: "Critic", m: "claude" },
+      { r: "Proof", m: "cargo check" }
+    ],
+    write: [
+      { r: "Researcher", m: "gemini" },
+      { r: "Outliner", m: "deepseek-r1" },
+      { r: "Editor", m: "claude" }
+    ],
+    safe: [
+      { r: "Hazmat Reader", m: "qwen3.8 (Quarantined)" },
+      { r: "Sanitizer", m: "Clean<T> Proof" },
+      { r: "Actor", m: "claude (Privileged)" }
+    ],
+    solo: [
+      { r: "Solo", m: "qwen3.8" },
+      { r: "Proof", m: "cargo check" }
+    ]
+  };
+
+  function show(key, btn) {
+    document.querySelectorAll(".presets button").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    const items = pipelines[key];
+    document.getElementById("pipe").innerHTML = items.map((s, i) => `
+      <div class="step"><b>${s.r}</b><span>${s.m}</span></div>
+      ${i < items.length - 1 ? '<div class="arrow">➜</div>' : ''}
+    `).join("");
+  }
+  show("code", document.querySelector(".presets button"));
+</script>
+</body>
+</html>

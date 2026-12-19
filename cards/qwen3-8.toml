@@ -1,0 +1,33 @@
+id = "qwen3-8"
+provider = "openai_compat"
+model_name = "qwen3.8:27b"
+base_url = "http://localhost:11434/v1"
+role_affinity = ["fast_executor", "executor"]
+
+[tool_projection]
+primary_edit_grammar = "hashline"
+fallback_edit_grammar = "str_replace"
+max_edit_failures_before_morph = 2
+max_tools_in_prefix = 12
+
+[execution_paradigm]
+default = "json_react"
+promote_to_codeact_tool_calls = 5
+promote_to_codeact_payload_tokens = 8000
+force_json_on_capabilities = ["exec:shell", "net:egress:write", "fs:delete"]
+
+[context_budget]
+advertised_window = 131072
+effective_rot_cliff = 32000
+compaction_trigger_ratio = 0.75
+offload_tool_output_gt_bytes = 8000
+inject_env_snapshot = true
+
+[escalation_policy]
+max_consecutive_sensor_failures = 2
+escalate_to_card = "deepseek-r1"
+carry_over_format = "structured_failure_brief"
+
+[security]
+polymorphic_prompt_delimiters = true
+privilege_tier = "privileged"

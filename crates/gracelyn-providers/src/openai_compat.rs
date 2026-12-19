@@ -13,8 +13,12 @@ pub struct OpenAiCompatProvider {
 
 impl OpenAiCompatProvider {
     pub fn new(base_url: String, api_key: Option<String>) -> Self {
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(300))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
         Self {
-            client: reqwest::Client::new(),
+            client,
             base_url,
             api_key,
         }
@@ -134,6 +138,17 @@ impl ModelProvider for OpenAiCompatProvider {
             .ok_or_else(|| ProviderError::Parse("missing choices[0].message".to_string()))?;
 
         let mut content = Vec::new();
+        if let Some(thinking) = msg
+            .get("reasoning_content")
+            .or_else(|| msg.get("reasoning"))
+            .and_then(|v| v.as_str())
+        {
+            if !thinking.is_empty() {
+                content.push(ContentBlock::Thinking {
+                    thinking: thinking.to_string(),
+                });
+            }
+        }
         if let Some(t) = msg.get("content").and_then(|v| v.as_str()) {
             if !t.is_empty() {
                 content.push(ContentBlock::Text {

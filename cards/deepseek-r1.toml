@@ -1,0 +1,32 @@
+id = "deepseek-r1"
+provider = "openai_compat"
+model_name = "deepseek-r1:70B"
+base_url = "http://localhost:11434/v1"
+role_affinity = ["planner", "verifier_fixer"]
+
+[tool_projection]
+primary_edit_grammar = "hashline"
+fallback_edit_grammar = "str_replace"
+max_edit_failures_before_morph = 2
+max_tools_in_prefix = 12
+
+[execution_paradigm]
+default = "json_react"
+promote_to_codeact_tool_calls = 5
+promote_to_codeact_payload_tokens = 8000
+force_json_on_capabilities = ["exec:shell", "net:egress:write", "fs:delete"]
+
+[context_budget]
+advertised_window = 131072
+effective_rot_cliff = 48000
+compaction_trigger_ratio = 0.75
+offload_tool_output_gt_bytes = 10000
+inject_env_snapshot = true
+
+[escalation_policy]
+max_consecutive_sensor_failures = 2
+carry_over_format = "structured_failure_brief"
+
+[security]
+polymorphic_prompt_delimiters = true
+privilege_tier = "privileged"

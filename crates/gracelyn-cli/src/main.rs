@@ -43,10 +43,37 @@ struct Cli {
 enum Commands {
     /// List loaded declarative HarnessCards.
     Cards,
-    /// Run a live task against any configured model or escalation chain.
+    /// Run a live task against any single model (with automatic escalation if configured).
     Run {
         #[arg(long)]
         card: String,
+        #[arg(long, default_value = ".")]
+        workspace: PathBuf,
+        #[arg(long)]
+        verify_cmd: Option<String>,
+        #[arg(long, default_value_t = false)]
+        allow_shell: bool,
+        task: String,
+    },
+    /// Run ANY custom multi-model pipeline on one shared workspace.
+    /// Example: --step thinker=deepseek-r1 --step coder=qwen3-8
+    Relay {
+        /// Repeatable role=card pairs (invent any role names you want!).
+        #[arg(long = "step", required = true)]
+        steps: Vec<String>,
+        #[arg(long, default_value = ".")]
+        workspace: PathBuf,
+        #[arg(long)]
+        verify_cmd: Option<String>,
+        #[arg(long, default_value_t = false)]
+        allow_shell: bool,
+        task: String,
+    },
+    /// Race multiple models on isolated workspace copies; first ProvedGate wins!
+    Race {
+        /// Comma-separated HarnessCard IDs (e.g. qwen3-8,deepseek-r1,claude-sonnet).
+        #[arg(long, value_delimiter = ',', required = true)]
+        cards: Vec<String>,
         #[arg(long, default_value = ".")]
         workspace: PathBuf,
         #[arg(long)]
@@ -153,9 +180,113 @@ async fn main() -> Result<()> {
             println!("=== Gracelyn Run Complete ===");
             println!("run_id     : {}", outcome.run_id);
             println!("proved     : {}", outcome.proved.is_some());
-            println!("final_card : {} ({:?})", outcome.final_card_id, outcome.final_edit_grammar);
+            println!(
+                "final_card : {} ({:?})",
+                outcome.final_card_id, outcome.final_edit_grammar
+            );
             println!("trace_file : {}", outcome.trace_file.display());
             println!("\nResponse:\n{}", outcome.final_response);
+        }
+        Commands::Relay {
+            steps,
+            workspace,
+            verify_cmd,
+            allow_shell,
+            task,
+        } => {
+            let registry = CardRegistry::load_dir(&cli.cards_dir)?;
+            let mut grants = vec!["fs:list", "fs:read", "fs:write"];
+            if allow_shell {
+                grants.push("exec:shell");
+            }
+            let caps = CapabilitySet::new(grants);
+            let engine = PolymorphicInnerLoop::new(registry, workspace, &cli.traces_dir, caps);
+
+            let mut relay_stages = Vec::new();
+            let total = steps.len();
+            for (idx, raw) in steps.iter().enumerate() {
+                let (role, card_id) = raw.split_once('=').ok_or_else(|| {
+                    anyhow::anyhow!("invalid --step '{raw}': expected format `role=card` (e.g. thinker=deepseek-r1)")
+                })?;
+                let is_last = idx + 1 == total;
+                let instruction = if is_last {
+                    format!(
+                        "Your role is `{role}` (final stage {}/{total}). Complete the task and ensure all changes are applied cleanly:\n{task}",
+                        idx + 1
+                    )
+                } else {
+                    format!(
+                        "Your role is `{role}` (stage {}/{total}). Do your specialist part and pass a concise, high-signal baton to the next model:\n{task}",
+                        idx + 1
+                    )
+                };
+                relay_stages.push(RelayStage {
+                    role_label: role.to_string(),
+                    card_id: card_id.to_string(),
+                    instruction,
+                });
+            }
+
+            let mut sensors = SensorSuite::new();
+            if let Some(cmd) = verify_cmd {
+                sensors = sensors.add(CommandSensor::new("verify_cmd", cmd));
+            }
+
+            let out = run_relay(&engine, &relay_stages, &sensors).await?;
+            println!("=== Gracelyn Multi-Model Relay Complete ===");
+            println!("stages     : {:?}", out.stages_completed);
+            println!("proved     : {}", out.final_outcome.proved.is_some());
+            println!(
+                "final_card : {} ({:?})",
+                out.final_outcome.final_card_id, out.final_outcome.final_edit_grammar
+            );
+            println!("trace_file : {}", out.final_outcome.trace_file.display());
+            println!("\nFinal Response:\n{}", out.final_outcome.final_response);
+        }
+        Commands::Race {
+            cards,
+            workspace,
+            verify_cmd,
+            allow_shell,
+            task,
+        } => {
+            let registry = CardRegistry::load_dir(&cli.cards_dir)?;
+            let mut grants = vec!["fs:list", "fs:read", "fs:write"];
+            if allow_shell {
+                grants.push("exec:shell");
+            }
+            let caps = CapabilitySet::new(grants);
+            let mut sensors = SensorSuite::new();
+            if let Some(cmd) = verify_cmd {
+                sensors = sensors.add(CommandSensor::new("verify_cmd", cmd));
+            }
+
+            let card_refs: Vec<&str> = cards.iter().map(String::as_str).collect();
+            let empty_overrides: HashMap<String, Arc<dyn ModelProvider>> = HashMap::new();
+            match run_proof_race(
+                &registry,
+                &empty_overrides,
+                &workspace,
+                &cli.traces_dir,
+                &caps,
+                &card_refs,
+                &task,
+                &sensors,
+            )
+            .await?
+            {
+                Some(winner) => {
+                    println!("=== Gracelyn Proof Race Winner ===");
+                    println!("attempted  : {:?}", winner.attempted_cards);
+                    println!("winner     : {} (ProvedGate acquired!)", winner.winner_card_id);
+                    println!("trace_file : {}", winner.outcome.trace_file.display());
+                    println!("\nResponse:\n{}", winner.outcome.final_response);
+                }
+                None => {
+                    println!("=== Gracelyn Proof Race ===");
+                    println!("No candidate earned a ProvedGate witness.");
+                }
+            }
         }
         Commands::TeamDemo => run_team_demos(&cli.traces_dir).await?,
     }

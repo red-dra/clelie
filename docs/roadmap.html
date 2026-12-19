@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Gracelyn — Level Map</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --card: #181c27;
+    --border: #2a3245;
+    --text: #f1f5ff;
+    --muted: #98a4be;
+    --green: #34d399;
+    --blue: #60a5fa;
+    --amber: #fbbf24;
+    --purple: #a78bfa;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    max-width: 860px;
+    margin: 0 auto;
+    padding: 28px 18px 60px;
+  }
+  h1 { font-size: 2rem; margin-bottom: 6px; }
+  .sub { color: var(--muted); font-size: 1.05rem; margin-bottom: 22px; }
+
+  .map { display: flex; flex-direction: column; gap: 12px; }
+  .lvl {
+    background: var(--card);
+    border: 2px solid var(--border);
+    border-radius: 16px;
+    padding: 16px 18px;
+    cursor: pointer;
+    transition: 0.15s;
+  }
+  .lvl:hover { transform: translateX(4px); }
+  .lvl.done { border-color: rgba(52,211,153,0.55); }
+  .lvl.next { border-color: var(--blue); box-shadow: 0 0 18px rgba(96,165,250,0.18); }
+
+  .head { display: flex; align-items: center; gap: 12px; }
+  .icon { font-size: 1.8rem; width: 38px; text-align: center; }
+  .title { font-weight: 800; font-size: 1.05rem; }
+  .tag {
+    margin-left: auto;
+    font-size: 0.72rem; font-weight: 800; padding: 4px 10px;
+    border-radius: 999px; text-transform: uppercase;
+  }
+  .tag.done { background: rgba(52,211,153,0.18); color: var(--green); }
+  .tag.next { background: rgba(96,165,250,0.2); color: var(--blue); }
+  .tag.later { background: rgba(167,139,250,0.16); color: var(--purple); }
+
+  .desc { color: var(--muted); font-size: 0.9rem; margin-top: 8px; margin-left: 50px; }
+
+  .choices {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 10px;
+    margin-top: 12px;
+    margin-left: 50px;
+  }
+  .choice {
+    background: #10141f;
+    border: 1px solid #2b354d;
+    border-radius: 12px;
+    padding: 11px 12px;
+  }
+  .choice b { display: block; font-size: 0.92rem; margin-bottom: 3px; color: var(--text); }
+  .choice span { font-size: 0.8rem; color: var(--muted); }
+</style>
+</head>
+<body>
+
+  <h1>🗺️ Gracelyn Level Map</h1>
+  <p class="sub">Small steps, one brick at a time. You're already past <b>Level 1</b>!</p>
+
+  <div class="map">
+
+    <div class="lvl done">
+      <div class="head">
+        <div class="icon">✅</div>
+        <div class="title">Level 1 — Inner-Loop Robot</div>
+        <div class="tag done">Done!</div>
+      </div>
+      <div class="desc">Harness Cards, <code>hashline</code> morphing, 3 compiled Rust proofs, 3 multi-model plays, JSONL traces, private GitHub repo.</div>
+    </div>
+
+    <div class="lvl next">
+      <div class="head">
+        <div class="icon">🚀</div>
+        <div class="title">Level 2 — Make It Alive (Pick 1 Small Step!)</div>
+        <div class="tag next">You Are Here</div>
+      </div>
+      <div class="choices">
+        <div class="choice">
+          <b>2A. Real Brains 🧠</b>
+          <span>Hook up live Ollama/MLX or Claude/GPT/Gemini and run a real multi-model task.</span>
+        </div>
+        <div class="choice">
+          <b>2B. Tool Socket 🔌</b>
+          <span>Add a pluggable <code>ToolHandler</code> trait + MCP server support.</span>
+        </div>
+        <div class="choice">
+          <b>2C. Live Dashboard 🎨</b>
+          <span>Add <code>EventSink</code> so Gracelyn streams turns &amp; morphs live to an HTML screen!</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="lvl">
+      <div class="head">
+        <div class="icon">🔐</div>
+        <div class="title">Level 3 — Level-2 Math Proofs (Kani)</div>
+        <div class="tag later">Up Next</div>
+      </div>
+      <div class="desc">Prove <code>hashline</code> and capability rules hold for <b>every possible input</b>, not just types.</div>
+    </div>
+
+    <div class="lvl">
+      <div class="head">
+        <div class="icon">🧪</div>
+        <div class="title">Level 4 — Self-Made Tools (Wasmtime + CodeAct)</div>
+        <div class="tag later">Later</div>
+      </div>
+      <div class="desc">Let models write brand-new tools and hot-load them inside a safe 1ms WebAssembly sandbox.</div>
+    </div>
+
+    <div class="lvl">
+      <div class="head">
+        <div class="icon">🧬</div>
+        <div class="title">Level 5 — Memory + Self-Upgrading Cards</div>
+        <div class="tag later">Later</div>
+      </div>
+      <div class="desc">Add long-term memory + an outer <b>Meta-Harness</b> loop that reads <code>traces/</code> and upgrades Harness Cards automatically.</div>
+    </div>
+
+    <div class="lvl">
+      <div class="head">
+        <div class="icon">🖥️</div>
+        <div class="title">Level 6 — Polymorphic OS Canvas (A2UI)</div>
+        <div class="tag later">Boss Level</div>
+      </div>
+      <div class="desc">Gracelyn stops being just a terminal—it generates safe, live mini-apps on the fly for whatever you're doing!</div>
+    </div>
+
+  </div>
+
+</body>
+</html>

@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Hot-Swapping Models in Gracelyn</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --card: #181c27;
+    --border: #2a3245;
+    --text: #f1f5ff;
+    --muted: #98a4be;
+    --blue: #60a5fa;
+    --green: #34d399;
+    --purple: #a78bfa;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    max-width: 820px;
+    margin: 0 auto;
+    padding: 28px 18px 60px;
+  }
+  h1 { font-size: 1.9rem; margin-bottom: 6px; }
+  .sub { color: var(--muted); font-size: 1rem; margin-bottom: 22px; }
+
+  .box {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    padding: 20px;
+    margin-bottom: 16px;
+  }
+  .roles {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 12px;
+  }
+  .role-card {
+    background: #111520;
+    border: 2px solid var(--border);
+    border-radius: 14px;
+    padding: 15px;
+  }
+  .role-title { font-weight: 800; font-size: 1rem; margin-bottom: 4px; }
+  .role-sub { color: var(--muted); font-size: 0.82rem; margin-bottom: 10px; }
+  select {
+    width: 100%;
+    background: #090c14;
+    color: var(--text);
+    border: 2px solid var(--blue);
+    border-radius: 10px;
+    padding: 9px 10px;
+    font-weight: 700;
+    font-size: 0.9rem;
+    cursor: pointer;
+  }
+  .pill {
+    margin-top: 10px;
+    font-size: 0.78rem;
+    color: var(--green);
+    background: rgba(52,211,153,0.12);
+    border-radius: 8px;
+    padding: 6px 8px;
+  }
+
+  code {
+    display: block;
+    background: #080b12;
+    border: 1px solid #232a3c;
+    border-radius: 12px;
+    padding: 14px;
+    font-size: 0.85rem;
+    color: #c7d2fe;
+    white-space: pre-wrap;
+    margin-top: 10px;
+  }
+  .note {
+    margin-top: 12px;
+    color: var(--green);
+    font-weight: 700;
+    font-size: 0.92rem;
+  }
+</style>
+</head>
+<body>
+
+  <h1>🎭 Movie Roles, Not Hardcoded Models</h1>
+  <p class="sub">Gracelyn asks for a <b>Role</b> (Planner / Builder). Swap any AI actor anytime—<b>0 Rust edits!</b></p>
+
+  <div class="box">
+    <div class="roles">
+      <div class="role-card">
+        <div class="role-title">🧭 Role: Planner</div>
+        <div class="role-sub">Thinks &amp; picks the plan</div>
+        <select id="planner" onchange="sync()">
+          <option value="deepseek-r1">🧠 deepseek-r1:70B (Local Ollama)</option>
+          <option value="claude-sonnet">🟣 claude-sonnet (Cloud)</option>
+          <option value="gpt-5">🟢 gpt-5 (Cloud)</option>
+          <option value="gemini-2-5-pro">💎 gemini-2.5-pro (Cloud)</option>
+        </select>
+        <div class="pill" id="p-info">Hand auto-adapts from its card!</div>
+      </div>
+
+      <div class="role-card">
+        <div class="role-title">🛠️ Role: Builder</div>
+        <div class="role-sub">Edits files fast</div>
+        <select id="builder" onchange="sync()">
+          <option value="qwen3-8">⚡ qwen3.8:27b (Local Ollama)</option>
+          <option value="claude-sonnet">🟣 claude-sonnet (Cloud)</option>
+          <option value="gpt-5">🟢 gpt-5 (Cloud)</option>
+          <option value="gemini-2-5-pro">💎 gemini-2.5-pro (Cloud)</option>
+        </select>
+        <div class="pill" id="b-info">Hand auto-adapts from its card!</div>
+      </div>
+
+      <div class="role-card">
+        <div class="role-title">📞 Role: Backup Buddy</div>
+        <div class="role-sub">Steps in if Builder fails proof</div>
+        <select id="backup" onchange="sync()">
+          <option value="deepseek-r1">🧠 deepseek-r1:70B (Local Ollama)</option>
+          <option value="claude-sonnet">🟣 claude-sonnet (Cloud)</option>
+          <option value="gpt-5">🟢 gpt-5 (Cloud)</option>
+          <option value="none">🚫 None</option>
+        </select>
+        <div class="pill" id="k-info">Auto-escalates on Open Goals!</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="box">
+    <b>Live Command (Changes Automatically — Zero Rust Code Touched!)</b>
+    <code id="cmd"></code>
+    <div class="note">✅ Same Rust engine. Same Compiled Proofs. Any mix of local + cloud brains!</div>
+  </div>
+
+<script>
+  const meta = {
+    "deepseek-r1": "Local Ollama • hashline hand • $0",
+    "qwen3-8": "Local Ollama • hashline hand • $0",
+    "claude-sonnet": "Anthropic • str_replace → hashline",
+    "gpt-5": "OpenAI • apply_patch → hashline",
+    "gemini-2-5-pro": "Google • hashline • giant memory",
+    "none": "No fallback model"
+  };
+  function sync() {
+    const p = document.getElementById("planner").value;
+    const b = document.getElementById("builder").value;
+    const k = document.getElementById("backup").value;
+    document.getElementById("p-info").textContent = meta[p];
+    document.getElementById("b-info").textContent = meta[b];
+    document.getElementById("k-info").textContent = meta[k];
+    const esc = k === "none" ? "" : ` \\\n  --backup ${k}`;
+    document.getElementById("cmd").textContent =
+`gracelyn relay \\
+  --planner ${p} \\
+  --builder ${b}${esc} \\
+  --verify-cmd "cargo check" \\
+  "Fix the bug in src/lib.rs"`;
+  }
+  sync();
+</script>
+</body>
+</html>
