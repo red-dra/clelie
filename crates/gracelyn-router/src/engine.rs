@@ -6,7 +6,7 @@ use gracelyn_core::message::Message;
 use gracelyn_projectors::projector::ToolProjector;
 use gracelyn_providers::traits::{CompletionRequest, ModelProvider, ProviderError};
 use gracelyn_sensors::goal::{ProvedGate, SensorSuite, SensorVerdict};
-use gracelyn_trace::{TraceError, TraceEvent, TraceRecorder};
+use gracelyn_trace::{EventSink, TraceError, TraceEvent, TraceRecorder};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -51,6 +51,7 @@ pub struct PolymorphicInnerLoop {
     canonical_tools: Vec<CanonicalTool>,
     capabilities: CapabilitySet,
     max_turns: usize,
+    event_sink: Option<Arc<dyn EventSink>>,
 }
 
 impl PolymorphicInnerLoop {
@@ -74,11 +75,17 @@ impl PolymorphicInnerLoop {
             ],
             capabilities,
             max_turns: 16,
+            event_sink: None,
         }
     }
 
     pub fn with_max_turns(mut self, max_turns: usize) -> Self {
         self.max_turns = max_turns;
+        self
+    }
+
+    pub fn with_event_sink(mut self, sink: Arc<dyn EventSink>) -> Self {
+        self.event_sink = Some(sink);
         self
     }
 
@@ -111,7 +118,8 @@ impl PolymorphicInnerLoop {
             active_card.execution_paradigm.default,
         );
 
-        let mut tracer = TraceRecorder::create(&self.traces_root)?;
+        let mut tracer =
+            TraceRecorder::create_with_sink(&self.traces_root, self.event_sink.clone())?;
         tracer.record(TraceEvent::RunStarted {
             run_id: tracer.run_id().to_string(),
             card_id: active_card.id.clone(),
@@ -154,6 +162,13 @@ impl PolymorphicInnerLoop {
                 tools: projected_tools,
                 max_tokens: 4096,
             };
+
+            tracer.record(TraceEvent::ThinkingStarted {
+                turn,
+                card_id: active_card.id.clone(),
+                model: active_card.model_name.clone(),
+                edit_grammar: projector.edit_grammar(),
+            })?;
 
             let resp = provider.complete(&req).await?;
             let tool_calls = resp.tool_invocations();

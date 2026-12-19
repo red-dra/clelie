@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Gracelyn — Surrealist CLI & UI Studio</title>
+<style>
+  :root {
+    --bg: #120d18;
+    --term-bg: #171120;
+    --panel: #1f172b;
+    --border: #5a3e7a;
+    --text: #f6efe2;
+    --muted: #b4a2c8;
+    --accent1: #f5b942; /* melted gold */
+    --accent2: #e06d53; /* desert terracotta */
+    --accent3: #9d7cd8; /* twilight violet */
+  }
+  body.mycelium {
+    --bg: #070a0e;
+    --term-bg: #0b0f14;
+    --panel: #101720;
+    --border: #23575a;
+    --text: #e4f7f5;
+    --muted: #7aa3a1;
+    --accent1: #66fcf1;
+    --accent2: #ff2e93;
+    --accent3: #45a29e;
+  }
+  body.magritte {
+    --bg: #0e1526;
+    --term-bg: #131d33;
+    --panel: #1a2744;
+    --border: #4a6fa5;
+    --text: #f7f4ea;
+    --muted: #9db4d8;
+    --accent1: #7cc6fe;
+    --accent2: #f4a261;
+    --accent3: #e9c46a;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    max-width: 920px;
+    margin: 0 auto;
+    padding: 26px 18px 60px;
+    transition: background 0.35s, color 0.35s;
+  }
+  h1 { font-size: 1.9rem; margin-bottom: 4px; }
+  .sub { color: var(--muted); margin-bottom: 18px; font-size: 0.98rem; }
+
+  .bar {
+    display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
+    margin-bottom: 12px;
+  }
+  .label { font-size: 0.75rem; text-transform: uppercase; color: var(--muted); font-weight: 800; width: 70px; }
+  button {
+    background: var(--panel);
+    color: var(--text);
+    border: 1.5px solid var(--border);
+    border-radius: 999px;
+    padding: 7px 14px;
+    font-weight: 700;
+    cursor: pointer;
+    font-size: 0.85rem;
+    transition: 0.18s;
+  }
+  button.active {
+    background: var(--accent1);
+    color: #0b0910;
+    border-color: var(--accent1);
+  }
+  button.magic {
+    margin-left: auto;
+    background: var(--accent2);
+    color: #fff;
+    border-color: var(--accent2);
+  }
+
+  /* Fake Terminal Window */
+  .term {
+    margin-top: 14px;
+    background: var(--term-bg);
+    border: 2px solid var(--border);
+    border-radius: 18px;
+    padding: 18px;
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    box-shadow: 0 20px 50px rgba(0,0,0,0.55);
+    position: relative;
+    overflow: hidden;
+    transition: 0.35s;
+  }
+  .term.ripple {
+    animation: dreamPulse 0.75s ease;
+  }
+  @keyframes dreamPulse {
+    0%   { filter: hue-rotate(0deg); transform: scale(1); }
+    40%  { filter: hue-rotate(55deg); transform: scale(1.008); }
+    100% { filter: hue-rotate(0deg); transform: scale(1); }
+  }
+
+  .dots { display: flex; gap: 7px; align-items: center; margin-bottom: 14px; color: var(--muted); font-size: 0.78rem; }
+  .dot { width: 11px; height: 11px; border-radius: 50%; display: inline-block; }
+
+  .constellation {
+    border: 1px dashed var(--border);
+    border-radius: 12px;
+    padding: 10px 14px;
+    margin-bottom: 14px;
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    background: rgba(255,255,255,0.02);
+    font-size: 0.84rem;
+  }
+  .pulse {
+    display: inline-block;
+    animation: breathe 2.2s infinite ease-in-out;
+    color: var(--accent1);
+  }
+  @keyframes breathe {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.35; }
+  }
+
+  .split {
+    display: grid;
+    grid-template-columns: 1fr 250px;
+    gap: 14px;
+  }
+  @media (max-width: 700px) { .split { grid-template-columns: 1fr; } }
+
+  .stream {
+    background: rgba(0,0,0,0.22);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px;
+    min-height: 210px;
+    font-size: 0.85rem;
+    line-height: 1.65;
+  }
+  .altar {
+    background: rgba(0,0,0,0.22);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px;
+    font-size: 0.8rem;
+    line-height: 1.6;
+  }
+  .c1 { color: var(--accent1); font-weight: 700; }
+  .c2 { color: var(--accent2); font-weight: 700; }
+  .c3 { color: var(--accent3); }
+  .mut { color: var(--muted); }
+
+  .prompt-line {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+    font-size: 0.9rem;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .cursor {
+    display: inline-block;
+    width: 9px; height: 16px;
+    background: var(--accent1);
+    animation: breathe 1.1s infinite;
+  }
+
+  /* Tech Stack Summary */
+  .stack {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 12px;
+    margin-top: 18px;
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 14px;
+  }
+  .card b { display: block; margin-bottom: 4px; color: var(--accent1); }
+  .card p { font-size: 0.84rem; color: var(--muted); line-height: 1.4; }
+</style>
+</head>
+<body>
+
+  <h1>👁️ Surrealist CLI Studio for Gracelyn</h1>
+  <p class="sub">Yes—we can customize 100% of it in Rust! Pick a dream palette &amp; view layout below:</p>
+
+  <div class="bar">
+    <span class="label">Palette</span>
+    <button class="active" onclick="setTheme('', this)">🕰️ Melting Clock (Dalí)</button>
+    <button onclick="setTheme('mycelium', this)">🍄 Midnight Mycelium</button>
+    <button onclick="setTheme('magritte', this)">☁️ Velvet Sky (Magritte)</button>
+    <button class="magic" onclick="morphNow()">✨ Trigger Morph Ripple</button>
+  </div>
+
+  <div class="bar">
+    <span class="label">View</span>
+    <button class="active" id="v-cockpit" onclick="setView('cockpit', this)">🖼️ Full TUI Cockpit (Ratatui + Shaders)</button>
+    <button id="v-stream" onclick="setView('stream', this)">🌊 Minimal Inline Stream</button>
+  </div>
+
+  <!-- Simulated Terminal -->
+  <div class="term" id="term">
+    <div class="dots">
+      <span class="dot" style="background:#ff5f56"></span>
+      <span class="dot" style="background:#ffbd2e"></span>
+      <span class="dot" style="background:#27c93f"></span>
+      <span style="margin-left:8px;">gracelyn ✦ surrealist shell</span>
+    </div>
+
+    <!-- Top Mind Constellation (solves "how many models are in use"!) -->
+    <div class="constellation">
+      <div><span class="pulse">◉</span> <b>2 MINDS AWAKE:</b> <span class="c1" id="m-list">deepseek-r1 (dreaming) ↝ qwen3-8 (carving)</span></div>
+      <div>hand: <span class="c2" id="h-name">hashline ⧗</span> &nbsp;|&nbsp; proof: <span class="c3">armed ⚖</span></div>
+    </div>
+
+    <div id="body-area"></div>
+
+    <div class="prompt-line">
+      <span class="c1">◐ gracelyn</span>
+      <span class="mut" id="p-tag">[2 minds ✦ hashline]</span>
+      <span class="c2">↝</span>
+      <span>reshape the auth module</span>
+      <span class="cursor"></span>
+    </div>
+  </div>
+
+  <!-- How We Build It in Rust -->
+  <div class="stack">
+    <div class="card">
+      <b>1. Ratatui (Rust TUI Canvas)</b>
+      <p>Draws custom borders (<code>╭ 〰 ╯</code>), Mind Constellation bar (always shows active model count!), and split dream panes.</p>
+    </div>
+    <div class="card">
+      <b>2. TachyonFX (Terminal Shaders!)</b>
+      <p>Real post-processing shaders inside the terminal: color waves, breathing glyphs, and ripple dissolves whenever Gracelyn morphs!</p>
+    </div>
+    <div class="card">
+      <b>3. Whispering Cursors &amp; Sigils</b>
+      <p>Cursor shifts mood: <code>◐</code> thinking, <code>⧗</code> editing, <code>🦎</code> morphing, <code>✦</code> proved—never goes silent!</p>
+    </div>
+  </div>
+
+<script>
+  let view = "cockpit";
+  let morphed = false;
+
+  function setTheme(cls, btn) {
+    document.body.className = cls;
+    btn.parentElement.querySelectorAll("button:not(.magic)").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+  }
+
+  function setView(v, btn) {
+    view = v;
+    document.getElementById("v-cockpit").classList.remove("active");
+    document.getElementById("v-stream").classList.remove("active");
+    btn.classList.add("active");
+    renderBody();
+  }
+
+  function morphNow() {
+    morphed = !morphed;
+    const t = document.getElementById("term");
+    t.classList.remove("ripple");
+    void t.offsetWidth;
+    t.classList.add("ripple");
+    document.getElementById("h-name").textContent = morphed ? "hashline ✦ (morphed!)" : "str_replace ⧗";
+    document.getElementById("m-list").textContent = morphed
+      ? "3 minds: gemini ↝ deepseek-r1 ↝ qwen3-8"
+      : "deepseek-r1 (dreaming) ↝ qwen3-8 (carving)";
+    document.getElementById("p-tag").textContent = morphed ? "[3 minds ✦ morphed]" : "[2 minds ✦ hashline]";
+    renderBody();
+  }
+
+  function renderBody() {
+    const streamHtml = `
+      <div class="mut">~ 〰 ~ 〰 ~ 〰 ~ 〰 ~ 〰 ~ 〰 ~</div>
+      <div><span class="c3">👁 [1/2 deepseek-r1]</span> unfolding plan across 3 files...</div>
+      <div><span class="c1">⧗ [2/2 qwen3-8]</span> reading <code>src/lib.rs</code> (42 anchored lines)</div>
+      ${morphed ? '<div><span class="c2">🦎 [MORPH]</span> hand melted from <code>str_replace</code> ↝ <code>hashline</code></div>' : ''}
+      <div><span class="c1">✦ [PROOF GATE]</span> ProvedGate witness crystallized (0 open goals).</div>
+    `;
+
+    if (view === "stream") {
+      document.getElementById("body-area").innerHTML = `<div class="stream">${streamHtml}</div>`;
+    } else {
+      document.getElementById("body-area").innerHTML = `
+        <div class="split">
+          <div class="stream">${streamHtml}</div>
+          <div class="altar">
+            <div class="c1">✦ CONSTELLATION</div>
+            <div>● deepseek-r1 <span class="mut">(awake)</span></div>
+            <div>● qwen3-8 <span class="mut">(active)</span></div>
+            ${morphed ? '<div>● gemini <span class="mut">(joined)</span></div>' : '<div class="mut">○ claude (sleeping)</div>'}
+            <br/>
+            <div class="c2">⚖ ALTAR OF PROOFS</div>
+            <div>Clean&lt;T&gt; : <span class="c1">locked</span></div>
+            <div>HashSpan : <span class="c1">verified</span></div>
+            <div>Gate     : <span class="c1">✦ proved</span></div>
+          </div>
+        </div>
+      `;
+    }
+  }
+  renderBody();
+</script>
+</body>
+</html>

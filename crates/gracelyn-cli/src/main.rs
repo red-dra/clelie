@@ -1,3 +1,5 @@
+mod tui;
+
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use gracelyn_core::capability::CapabilitySet;
@@ -19,7 +21,7 @@ use gracelyn_sensors::goal::SensorSuite;
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -44,6 +46,10 @@ struct Cli {
     /// Workspace root directory for interactive mode.
     #[arg(long, default_value = ".")]
     workspace: PathBuf,
+
+    /// Use plain line-by-line mode instead of the Midnight Mycelium TUI cockpit.
+    #[arg(long, default_value_t = false)]
+    plain: bool,
 
     #[command(subcommand)]
     command: Option<Commands>,
@@ -146,7 +152,7 @@ fn resolve_traces_dir(explicit: Option<PathBuf>) -> PathBuf {
 
 /// Loads custom TOML cards AND auto-discovers all live local Ollama models.
 /// Custom cards take precedence over auto-discovered ones for the same model name.
-async fn load_registry_with_discovery(cards_dir: &Path) -> CardRegistry {
+pub(crate) async fn load_registry_with_discovery(cards_dir: &Path) -> CardRegistry {
     let mut registry = if cards_dir.is_dir() {
         CardRegistry::load_dir(cards_dir).unwrap_or_else(|_| CardRegistry::new())
     } else {
@@ -174,7 +180,7 @@ async fn load_registry_with_discovery(cards_dir: &Path) -> CardRegistry {
 /// 1) 1-based number from `/models`,
 /// 2) existing card ID or exact `model_name`, OR
 /// 3) zero-config on-the-fly synthesis from `provider/model` (e.g. `openai/gpt-5-mini`).
-fn resolve_or_synthesize(registry: &mut CardRegistry, spec: &str) -> Result<String> {
+pub(crate) fn resolve_or_synthesize(registry: &mut CardRegistry, spec: &str) -> Result<String> {
     // 1. Numeric shortcut from `/models` list
     if let Ok(idx) = spec.parse::<usize>() {
         let ordered = ordered_cards(registry);
@@ -210,7 +216,7 @@ fn resolve_or_synthesize(registry: &mut CardRegistry, spec: &str) -> Result<Stri
 }
 
 /// Orders ready models first, then unconfigured cloud models alphabetically.
-fn ordered_cards(registry: &CardRegistry) -> Vec<HarnessCard> {
+pub(crate) fn ordered_cards(registry: &CardRegistry) -> Vec<HarnessCard> {
     let mut list: Vec<HarnessCard> = registry.list().into_iter().cloned().collect();
     list.sort_by(|a, b| {
         is_card_ready(b)
@@ -243,7 +249,7 @@ fn print_models(registry: &CardRegistry) {
     println!("\nZero-config shortcut: `/use ollama/<name>` or `/use anthropic/<name>` or `/use openrouter/<name>`");
 }
 
-fn parse_relay_stages(
+pub(crate) fn parse_relay_stages(
     registry: &mut CardRegistry,
     steps: &[String],
     task: &str,
@@ -526,10 +532,18 @@ async fn main() -> Result<()> {
 
     match cli.command {
         None => {
-            run_interactive_chat(&cards_dir, &traces_dir, cli.model, cli.workspace).await?;
+            if !cli.plain && io::stdin().is_terminal() && io::stdout().is_terminal() {
+                tui::run_mycelium_cockpit(&cards_dir, &traces_dir, cli.model, cli.workspace).await?;
+            } else {
+                run_interactive_chat(&cards_dir, &traces_dir, cli.model, cli.workspace).await?;
+            }
         }
         Some(Commands::Chat { model, workspace }) => {
-            run_interactive_chat(&cards_dir, &traces_dir, model, workspace).await?;
+            if !cli.plain && io::stdin().is_terminal() && io::stdout().is_terminal() {
+                tui::run_mycelium_cockpit(&cards_dir, &traces_dir, model, workspace).await?;
+            } else {
+                run_interactive_chat(&cards_dir, &traces_dir, model, workspace).await?;
+            }
         }
         Some(Commands::Models) => {
             let registry = load_registry_with_discovery(&cards_dir).await;

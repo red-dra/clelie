@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>What Makes Gracelyn Polymorphic?</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --card: #181c27;
+    --border: #2a3245;
+    --text: #f1f5ff;
+    --muted: #98a4be;
+    --green: #34d399;
+    --blue: #60a5fa;
+    --amber: #fbbf24;
+    --purple: #a78bfa;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    max-width: 860px;
+    margin: 0 auto;
+    padding: 28px 18px 60px;
+  }
+  h1 { font-size: 1.95rem; margin-bottom: 6px; }
+  .sub { color: var(--muted); font-size: 1.05rem; margin-bottom: 20px; }
+
+  .hero {
+    background: linear-gradient(135deg, rgba(96,165,250,0.14), rgba(167,139,250,0.14));
+    border: 2px solid rgba(96,165,250,0.4);
+    border-radius: 16px;
+    padding: 16px 18px;
+    margin-bottom: 18px;
+    font-size: 0.98rem;
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+    gap: 12px;
+  }
+  .morph {
+    background: var(--card);
+    border: 2px solid var(--border);
+    border-radius: 16px;
+    padding: 16px;
+    cursor: pointer;
+    transition: 0.15s;
+  }
+  .morph:hover { transform: translateY(-2px); }
+  .morph.live { border-color: rgba(52,211,153,0.5); }
+  .morph.next { border-color: rgba(251,191,36,0.45); }
+
+  .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  .e { font-size: 1.8rem; }
+  .badge {
+    font-size: 0.7rem; font-weight: 800; padding: 3px 8px; border-radius: 999px;
+    text-transform: uppercase;
+  }
+  .badge.live { background: rgba(52,211,153,0.18); color: var(--green); }
+  .badge.next { background: rgba(251,191,36,0.18); color: var(--amber); }
+
+  .t { font-weight: 800; font-size: 1rem; margin-bottom: 6px; }
+  .d { color: var(--muted); font-size: 0.84rem; margin-bottom: 10px; }
+
+  .shift {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    background: #0d111a;
+    border: 1px solid #242c40;
+    border-radius: 10px;
+    padding: 8px 10px;
+    font-size: 0.78rem;
+    font-weight: 700;
+  }
+  .before { color: var(--amber); }
+  .arrow { color: var(--blue); }
+  .after { color: var(--green); }
+  .hint { margin-top: 8px; font-size: 0.75rem; color: var(--blue); text-align: right; }
+</style>
+</head>
+<body>
+
+  <h1>🦎 What Makes Gracelyn Polymorphic?</h1>
+  <p class="sub"><b>Poly</b> = many. <b>Morph</b> = shapes. One solid core, shapeshifting wrapper.</p>
+
+  <div class="hero">
+    🧱 <b>What stays solid:</b> Your files, security rules, and Compiled Proofs.<br/>
+    🦎 <b>What shapeshifts:</b> Everything around the AI—hands, brains, walls, and backpack!
+  </div>
+
+  <div class="grid" id="grid"></div>
+
+<script>
+  const items = [
+    {
+      e: "🦾", status: "live", tag: "Built Today",
+      t: "1. Shapeshifting Hands",
+      d: "If a model keeps messing up text edits, Gracelyn swaps its edit tool live mid-task.",
+      a: "str_replace (trips x2)", b: "hashline ✨ (exact)", flipped: false
+    },
+    {
+      e: "🧠", status: "live", tag: "Built Today",
+      t: "2. Shapeshifting Brains",
+      d: "Swaps models mid-job on failure—or runs Relay, Proof Race, and Split-Brain teams.",
+      a: "Fast Local Qwen", b: "DeepSeek / Claude 🚀", flipped: false
+    },
+    {
+      e: "🧱", status: "live", tag: "Built Today",
+      t: "3. Shapeshifting Security Walls",
+      d: "Changes untrusted-data boundary tags every run so prompt-injection traps miss.",
+      a: "Static tag (hackable)", b: "Random nonce tag 🔒", flipped: false
+    },
+    {
+      e: "🎒", status: "live", tag: "Built Today",
+      t: "4. Shapeshifting Backpack",
+      d: "Auto-adjusts memory cleanup & tool-output limits to match each model's real brain limit.",
+      a: "32k cliff (Local)", b: "120k cliff (Gemini)", flipped: false
+    },
+    {
+      e: "🧪", status: "next", tag: "Coming Next",
+      t: "5. Shapeshifting Tools",
+      d: "Flip from JSON tool calls into CodeAct scripts or hot-loaded Wasm plugins on demand.",
+      a: "JSON 1-by-1", b: "CodeAct / Wasm ⚡", flipped: false
+    },
+    {
+      e: "🎨", status: "next", tag: "Coming Next",
+      t: "6. Shapeshifting Screen",
+      d: "Morph the UI itself (A2UI) into custom mini-apps instead of plain terminal text.",
+      a: "Terminal text", b: "Live Mini-App 🖥️", flipped: false
+    }
+  ];
+
+  function render() {
+    document.getElementById("grid").innerHTML = items.map((x, i) => `
+      <div class="morph ${x.status}" onclick="flip(${i})">
+        <div class="top">
+          <span class="e">${x.e}</span>
+          <span class="badge ${x.status}">${x.tag}</span>
+        </div>
+        <div class="t">${x.t}</div>
+        <div class="d">${x.d}</div>
+        <div class="shift">
+          <span class="${x.flipped ? 'after' : 'before'}">${x.flipped ? x.b : x.a}</span>
+          <span class="arrow">⇄</span>
+          <span class="${x.flipped ? 'before' : 'after'}">${x.flipped ? x.a : x.b}</span>
+        </div>
+        <div class="hint">click to morph ↻</div>
+      </div>
+    `).join("");
+  }
+
+  function flip(i) { items[i].flipped = !items[i].flipped; render(); }
+  render();
+</script>
+</body>
+</html>

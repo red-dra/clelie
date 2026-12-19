@@ -12,8 +12,14 @@ use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use thiserror::Error;
 use uuid::Uuid;
+
+/// Pluggable live event listener (drives the Midnight Mycelium TUI & future web canvases).
+pub trait EventSink: Send + Sync {
+    fn on_event(&self, event: &TraceEvent);
+}
 
 #[derive(Debug, Error)]
 pub enum TraceError {
@@ -33,6 +39,12 @@ pub enum TraceEvent {
         edit_grammar: EditGrammar,
         paradigm: ActionParadigm,
         task: String,
+    },
+    ThinkingStarted {
+        turn: usize,
+        card_id: String,
+        model: String,
+        edit_grammar: EditGrammar,
     },
     ModelTurn {
         turn: usize,
@@ -91,10 +103,18 @@ pub struct TraceRecorder {
     run_id: String,
     trace_file: PathBuf,
     events: Vec<TraceEnvelope>,
+    sink: Option<Arc<dyn EventSink>>,
 }
 
 impl TraceRecorder {
     pub fn create(traces_root: impl AsRef<Path>) -> Result<Self, TraceError> {
+        Self::create_with_sink(traces_root, None)
+    }
+
+    pub fn create_with_sink(
+        traces_root: impl AsRef<Path>,
+        sink: Option<Arc<dyn EventSink>>,
+    ) -> Result<Self, TraceError> {
         let run_id = Uuid::new_v4().to_string();
         let run_dir = traces_root.as_ref().join(&run_id);
         fs::create_dir_all(&run_dir)?;
@@ -103,6 +123,7 @@ impl TraceRecorder {
             run_id,
             trace_file,
             events: Vec::new(),
+            sink,
         })
     }
 
@@ -119,6 +140,9 @@ impl TraceRecorder {
     }
 
     pub fn record(&mut self, event: TraceEvent) -> Result<(), TraceError> {
+        if let Some(sink) = &self.sink {
+            sink.on_event(&event);
+        }
         let envelope = TraceEnvelope {
             timestamp: Utc::now(),
             event,

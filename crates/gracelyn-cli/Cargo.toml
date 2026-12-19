@@ -16,6 +16,9 @@ gracelyn-projectors = { path = "../gracelyn-projectors" }
 gracelyn-providers = { path = "../gracelyn-providers" }
 gracelyn-router = { path = "../gracelyn-router" }
 gracelyn-sensors = { path = "../gracelyn-sensors" }
+gracelyn-trace = { path = "../gracelyn-trace" }
+ratatui.workspace = true
 serde_json.workspace = true
+tachyonfx.workspace = true
 tokio.workspace = true
 uuid.workspace = true
