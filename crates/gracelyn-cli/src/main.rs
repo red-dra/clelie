@@ -18,7 +18,8 @@ use gracelyn_sensors::goal::SensorSuite;
 use serde_json::json;
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 #[derive(Parser)]
@@ -27,23 +28,38 @@ use std::sync::Arc;
     about = "Gracelyn — Polymorphic Agentic OS (Inner-Loop Model Harness)"
 )]
 struct Cli {
-    /// Directory containing HarnessCard TOML files.
-    #[arg(long, default_value = "cards")]
-    cards_dir: PathBuf,
+    /// Directory containing HarnessCard TOML files (defaults to ./cards, ~/.gracelyn/cards, or bundled cards).
+    #[arg(long)]
+    cards_dir: Option<PathBuf>,
 
-    /// Directory where zero-loss JSONL run traces are persisted.
-    #[arg(long, default_value = "traces")]
-    traces_dir: PathBuf,
+    /// Directory where zero-loss JSONL run traces are persisted (defaults to ~/.gracelyn/traces).
+    #[arg(long)]
+    traces_dir: Option<PathBuf>,
+
+    /// Starting HarnessCard ID for interactive mode.
+    #[arg(long, default_value = "qwen3-8")]
+    card: String,
+
+    /// Workspace root directory for interactive mode.
+    #[arg(long, default_value = ".")]
+    workspace: PathBuf,
 
     #[command(subcommand)]
-    command: Commands,
+    command: Option<Commands>,
 }
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Start interactive terminal chat / REPL (default when running `gracelyn`).
+    Chat {
+        #[arg(long, default_value = "qwen3-8")]
+        card: String,
+        #[arg(long, default_value = ".")]
+        workspace: PathBuf,
+    },
     /// List loaded declarative HarnessCards.
     Cards,
-    /// Run a live task against any single model (with automatic escalation if configured).
+    /// Run a live one-shot task against any single model (with automatic escalation if configured).
     Run {
         #[arg(long)]
         card: String,
@@ -58,7 +74,6 @@ enum Commands {
     /// Run ANY custom multi-model pipeline on one shared workspace.
     /// Example: --step thinker=deepseek-r1 --step coder=qwen3-8
     Relay {
-        /// Repeatable role=card pairs (invent any role names you want!).
         #[arg(long = "step", required = true)]
         steps: Vec<String>,
         #[arg(long, default_value = ".")]
@@ -71,7 +86,6 @@ enum Commands {
     },
     /// Race multiple models on isolated workspace copies; first ProvedGate wins!
     Race {
-        /// Comma-separated HarnessCard IDs (e.g. qwen3-8,deepseek-r1,claude-sonnet).
         #[arg(long, value_delimiter = ',', required = true)]
         cards: Vec<String>,
         #[arg(long, default_value = ".")]
@@ -85,6 +99,50 @@ enum Commands {
     /// Run offline Multi-Model Pit-Crew demos (Relay, Proof Race, Split-Brain)
     /// verified by compiled proof witnesses.
     TeamDemo,
+}
+
+fn home_gracelyn_dir() -> PathBuf {
+    std::env::var("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("."))
+        .join(".gracelyn")
+}
+
+fn resolve_cards_dir(explicit: Option<PathBuf>) -> PathBuf {
+    if let Some(dir) = explicit {
+        return dir;
+    }
+    let local = PathBuf::from("cards");
+    if local.is_dir() {
+        return local;
+    }
+    let home_cards = home_gracelyn_dir().join("cards");
+    if home_cards.is_dir() {
+        return home_cards;
+    }
+    // Fallback to the repo's bundled cards directory where this binary was built.
+    let repo_cards = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../cards");
+    if repo_cards.is_dir() {
+        // Seed ~/.gracelyn/cards on first global run so the user can edit/add cards freely.
+        if fs::create_dir_all(&home_cards).is_ok() {
+            if let Ok(entries) = fs::read_dir(&repo_cards) {
+                for entry in entries.flatten() {
+                    let src = entry.path();
+                    if src.extension().and_then(|e| e.to_str()) == Some("toml") {
+                        let dst = home_cards.join(entry.file_name());
+                        let _ = fs::copy(&src, &dst);
+                    }
+                }
+            }
+            return home_cards;
+        }
+        return repo_cards;
+    }
+    local
+}
+
+fn resolve_traces_dir(explicit: Option<PathBuf>) -> PathBuf {
+    explicit.unwrap_or_else(|| home_gracelyn_dir().join("traces"))
 }
 
 fn mock_card(
@@ -132,44 +190,270 @@ fn mock_card(
     }
 }
 
+fn print_cards(registry: &CardRegistry, cards_dir: &Path) {
+    println!("HarnessCards ({}):", cards_dir.display());
+    for card in registry.list() {
+        println!(
+            "  - {:<14} {:?} ({})  hand={:?}->{:?}  tier={:?}  backup={}",
+            card.id,
+            card.provider,
+            card.model_name,
+            card.tool_projection.primary_edit_grammar,
+            card.tool_projection.fallback_edit_grammar,
+            card.security.privilege_tier,
+            card.escalation_policy
+                .escalate_to_card
+                .as_deref()
+                .unwrap_or("none")
+        );
+    }
+}
+
+fn parse_relay_stages(steps: &[String], task: &str) -> Result<Vec<RelayStage>> {
+    let mut relay_stages = Vec::new();
+    let total = steps.len();
+    for (idx, raw) in steps.iter().enumerate() {
+        let (role, card_id) = raw.split_once('=').ok_or_else(|| {
+            anyhow::anyhow!(
+                "invalid step '{raw}': expected `role=card` (e.g. thinker=deepseek-r1)"
+            )
+        })?;
+        let is_last = idx + 1 == total;
+        let instruction = if is_last {
+            format!(
+                "Your role is `{role}` (final stage {}/{total}). Complete the task and apply all changes cleanly:\n{task}",
+                idx + 1
+            )
+        } else {
+            format!(
+                "Your role is `{role}` (stage {}/{total}). Do your specialist part and pass a concise baton to the next model:\n{task}",
+                idx + 1
+            )
+        };
+        relay_stages.push(RelayStage {
+            role_label: role.to_string(),
+            card_id: card_id.to_string(),
+            instruction,
+        });
+    }
+    Ok(relay_stages)
+}
+
+async fn run_interactive_chat(
+    cards_dir: &Path,
+    traces_dir: &Path,
+    initial_card: String,
+    workspace: PathBuf,
+) -> Result<()> {
+    let mut registry = CardRegistry::load_dir(cards_dir)?;
+    let mut active_card = if registry.get(&initial_card).is_ok() {
+        initial_card
+    } else {
+        registry
+            .list()
+            .first()
+            .map(|c| c.id.clone())
+            .unwrap_or(initial_card)
+    };
+    let mut relay_steps: Option<Vec<String>> = None;
+    let mut verify_cmd: Option<String> = None;
+    let mut allow_shell = false;
+
+    println!("=== Gracelyn Interactive CLI ===");
+    println!("workspace : {}", workspace.display());
+    println!("cards_dir : {}", cards_dir.display());
+    println!("commands  : /cards  /use <card>  /relay <r=c ...>  /solo  /verify <cmd|off>  /shell on|off  /help  /exit\n");
+
+    let stdin = io::stdin();
+    let mut line = String::new();
+
+    loop {
+        let mode_label = match &relay_steps {
+            Some(steps) => format!("relay: {}", steps.join(" -> ")),
+            None => active_card.clone(),
+        };
+        print!("gracelyn [{mode_label}] > ");
+        io::stdout().flush()?;
+
+        line.clear();
+        let n = stdin.read_line(&mut line)?;
+        if n == 0 {
+            break;
+        }
+        let input = line.trim();
+        if input.is_empty() {
+            continue;
+        }
+
+        if input.starts_with('/') {
+            let mut parts = input.split_whitespace();
+            match parts.next().unwrap_or("") {
+                "/exit" | "/quit" => break,
+                "/help" => {
+                    println!("  /cards                  list available HarnessCards");
+                    println!("  /reload                 reload *.toml cards from disk");
+                    println!("  /use <card>             switch active model (solo mode)");
+                    println!("  /relay <r=c> [r=c...]   set multi-model team (e.g. /relay thinker=deepseek-r1 coder=qwen3-8)");
+                    println!("  /solo                   leave relay mode back to single model");
+                    println!("  /verify <cmd|off>       set proof sensor command (e.g. /verify cargo check)");
+                    println!("  /shell on|off           toggle exec:shell capability");
+                    println!("  /exit                   quit");
+                }
+                "/cards" => print_cards(&registry, cards_dir),
+                "/reload" => match CardRegistry::load_dir(cards_dir) {
+                    Ok(r) => {
+                        registry = r;
+                        println!("Reloaded {} cards.", registry.list().len());
+                    }
+                    Err(e) => println!("Reload error: {e}"),
+                },
+                "/use" => {
+                    if let Some(id) = parts.next() {
+                        match registry.get(id) {
+                            Ok(c) => {
+                                active_card = c.id.clone();
+                                relay_steps = None;
+                                println!("Switched to `{}` ({}).", c.id, c.model_name);
+                            }
+                            Err(e) => println!("{e}"),
+                        }
+                    } else {
+                        println!("Usage: /use <card_id>");
+                    }
+                }
+                "/relay" => {
+                    let steps: Vec<String> = parts.map(ToString::to_string).collect();
+                    if steps.is_empty() {
+                        println!("Usage: /relay thinker=deepseek-r1 coder=qwen3-8");
+                    } else {
+                        match parse_relay_stages(&steps, "") {
+                            Ok(parsed) => {
+                                let mut ok = true;
+                                for s in &parsed {
+                                    if let Err(e) = registry.get(&s.card_id) {
+                                        println!("{e}");
+                                        ok = false;
+                                    }
+                                }
+                                if ok {
+                                    println!("Relay active: {}", steps.join(" -> "));
+                                    relay_steps = Some(steps);
+                                }
+                            }
+                            Err(e) => println!("{e}"),
+                        }
+                    }
+                }
+                "/solo" => {
+                    relay_steps = None;
+                    println!("Back to solo mode (`{active_card}`).");
+                }
+                "/verify" => {
+                    let rest = input.strip_prefix("/verify").unwrap_or("").trim();
+                    if rest.is_empty() || rest == "off" {
+                        verify_cmd = None;
+                        println!("Proof sensor: OFF");
+                    } else {
+                        verify_cmd = Some(rest.to_string());
+                        println!("Proof sensor: `{rest}`");
+                    }
+                }
+                "/shell" => match parts.next() {
+                    Some("on") => {
+                        allow_shell = true;
+                        println!("Shell capability (`exec:shell`): ON");
+                    }
+                    Some("off") => {
+                        allow_shell = false;
+                        println!("Shell capability (`exec:shell`): OFF");
+                    }
+                    _ => println!("Shell capability is currently: {}", if allow_shell { "ON" } else { "OFF" }),
+                },
+                other => println!("Unknown command `{other}`. Type /help."),
+            }
+            continue;
+        }
+
+        let mut grants = vec!["fs:list", "fs:read", "fs:write"];
+        if allow_shell {
+            grants.push("exec:shell");
+        }
+        let caps = CapabilitySet::new(grants);
+        let engine = PolymorphicInnerLoop::new(registry.clone(), &workspace, traces_dir, caps);
+
+        let mut sensors = SensorSuite::new();
+        if let Some(cmd) = &verify_cmd {
+            sensors = sensors.add(CommandSensor::new("verify_cmd", cmd.clone()));
+        }
+
+        match &relay_steps {
+            Some(steps) => match parse_relay_stages(steps, input) {
+                Ok(stages) => match run_relay(&engine, &stages, &sensors).await {
+                    Ok(out) => {
+                        println!(
+                            "\n[proved={} | stages={:?} | trace={}]",
+                            out.final_outcome.proved.is_some(),
+                            out.stages_completed,
+                            out.final_outcome.trace_file.display()
+                        );
+                        println!("{}\n", out.final_outcome.final_response);
+                    }
+                    Err(e) => println!("\nError: {e}\n"),
+                },
+                Err(e) => println!("\nError: {e}\n"),
+            },
+            None => match engine.run(&active_card, input, &sensors).await {
+                Ok(out) => {
+                    println!(
+                        "\n[proved={} | card={} ({:?}) | turns={} | morphs={} | escalations={}]",
+                        out.proved.is_some(),
+                        out.final_card_id,
+                        out.final_edit_grammar,
+                        out.total_turns,
+                        out.grammar_morphs,
+                        out.model_escalations
+                    );
+                    println!("{}\n", out.final_response);
+                }
+                Err(e) => println!("\nError: {e}\n"),
+            },
+        }
+    }
+
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
+    let cards_dir = resolve_cards_dir(cli.cards_dir);
+    let traces_dir = resolve_traces_dir(cli.traces_dir);
 
     match cli.command {
-        Commands::Cards => {
-            let registry = CardRegistry::load_dir(&cli.cards_dir)?;
-            println!("Loaded HarnessCards from {}:\n", cli.cards_dir.display());
-            for card in registry.list() {
-                println!(
-                    "- {:<16} provider={:?} model={} edit={:?}->{:?} tier={:?} escalate={}",
-                    card.id,
-                    card.provider,
-                    card.model_name,
-                    card.tool_projection.primary_edit_grammar,
-                    card.tool_projection.fallback_edit_grammar,
-                    card.security.privilege_tier,
-                    card.escalation_policy
-                        .escalate_to_card
-                        .as_deref()
-                        .unwrap_or("none")
-                );
-            }
+        None => {
+            run_interactive_chat(&cards_dir, &traces_dir, cli.card, cli.workspace).await?;
         }
-        Commands::Run {
+        Some(Commands::Chat { card, workspace }) => {
+            run_interactive_chat(&cards_dir, &traces_dir, card, workspace).await?;
+        }
+        Some(Commands::Cards) => {
+            let registry = CardRegistry::load_dir(&cards_dir)?;
+            print_cards(&registry, &cards_dir);
+        }
+        Some(Commands::Run {
             card,
             workspace,
             verify_cmd,
             allow_shell,
             task,
-        } => {
-            let registry = CardRegistry::load_dir(&cli.cards_dir)?;
+        }) => {
+            let registry = CardRegistry::load_dir(&cards_dir)?;
             let mut grants = vec!["fs:list", "fs:read", "fs:write"];
             if allow_shell {
                 grants.push("exec:shell");
             }
             let caps = CapabilitySet::new(grants);
-            let engine = PolymorphicInnerLoop::new(registry, workspace, &cli.traces_dir, caps);
+            let engine = PolymorphicInnerLoop::new(registry, workspace, &traces_dir, caps);
 
             let mut sensors = SensorSuite::new();
             if let Some(cmd) = verify_cmd {
@@ -187,45 +471,21 @@ async fn main() -> Result<()> {
             println!("trace_file : {}", outcome.trace_file.display());
             println!("\nResponse:\n{}", outcome.final_response);
         }
-        Commands::Relay {
+        Some(Commands::Relay {
             steps,
             workspace,
             verify_cmd,
             allow_shell,
             task,
-        } => {
-            let registry = CardRegistry::load_dir(&cli.cards_dir)?;
+        }) => {
+            let registry = CardRegistry::load_dir(&cards_dir)?;
             let mut grants = vec!["fs:list", "fs:read", "fs:write"];
             if allow_shell {
                 grants.push("exec:shell");
             }
             let caps = CapabilitySet::new(grants);
-            let engine = PolymorphicInnerLoop::new(registry, workspace, &cli.traces_dir, caps);
-
-            let mut relay_stages = Vec::new();
-            let total = steps.len();
-            for (idx, raw) in steps.iter().enumerate() {
-                let (role, card_id) = raw.split_once('=').ok_or_else(|| {
-                    anyhow::anyhow!("invalid --step '{raw}': expected format `role=card` (e.g. thinker=deepseek-r1)")
-                })?;
-                let is_last = idx + 1 == total;
-                let instruction = if is_last {
-                    format!(
-                        "Your role is `{role}` (final stage {}/{total}). Complete the task and ensure all changes are applied cleanly:\n{task}",
-                        idx + 1
-                    )
-                } else {
-                    format!(
-                        "Your role is `{role}` (stage {}/{total}). Do your specialist part and pass a concise, high-signal baton to the next model:\n{task}",
-                        idx + 1
-                    )
-                };
-                relay_stages.push(RelayStage {
-                    role_label: role.to_string(),
-                    card_id: card_id.to_string(),
-                    instruction,
-                });
-            }
+            let engine = PolymorphicInnerLoop::new(registry, workspace, &traces_dir, caps);
+            let relay_stages = parse_relay_stages(&steps, &task)?;
 
             let mut sensors = SensorSuite::new();
             if let Some(cmd) = verify_cmd {
@@ -243,14 +503,14 @@ async fn main() -> Result<()> {
             println!("trace_file : {}", out.final_outcome.trace_file.display());
             println!("\nFinal Response:\n{}", out.final_outcome.final_response);
         }
-        Commands::Race {
+        Some(Commands::Race {
             cards,
             workspace,
             verify_cmd,
             allow_shell,
             task,
-        } => {
-            let registry = CardRegistry::load_dir(&cli.cards_dir)?;
+        }) => {
+            let registry = CardRegistry::load_dir(&cards_dir)?;
             let mut grants = vec!["fs:list", "fs:read", "fs:write"];
             if allow_shell {
                 grants.push("exec:shell");
@@ -267,7 +527,7 @@ async fn main() -> Result<()> {
                 &registry,
                 &empty_overrides,
                 &workspace,
-                &cli.traces_dir,
+                &traces_dir,
                 &caps,
                 &card_refs,
                 &task,
@@ -288,7 +548,7 @@ async fn main() -> Result<()> {
                 }
             }
         }
-        Commands::TeamDemo => run_team_demos(&cli.traces_dir).await?,
+        Some(Commands::TeamDemo) => run_team_demos(&traces_dir).await?,
     }
 
     Ok(())
@@ -392,7 +652,7 @@ async fn run_team_demos(traces_dir: &PathBuf) -> Result<()> {
     println!("stages : {:?}", relay_out.stages_completed);
     println!("proved : {}", relay_out.final_outcome.proved.is_some());
 
-    // 2) MULTI-MODEL PROOF RACE (Local tries & misses -> Frontier wins ProvedGate!)
+    // 2) MULTI-MODEL PROOF RACE
     let race_ws = root.join("race_ws");
     fs::create_dir_all(&race_ws)?;
     let race_src = "pub fn triple(x: i64) -> i64 {\n    x * 2\n}\n";
@@ -426,12 +686,16 @@ async fn run_team_demos(traces_dir: &PathBuf) -> Result<()> {
     let mut race_providers: HashMap<String, Arc<dyn ModelProvider>> = HashMap::new();
     race_providers.insert(
         "racer-local".into(),
-        Arc::new(MockProvider::from_responses(vec![CompletionResponse {
-            content: vec![ContentBlock::Text {
-                text: "Looks fine already!".into(),
-            }],
-            usage: TokenUsage::default(),
-        }])),
+        Arc::new(MockProvider::from_responses(
+            (0..16)
+                .map(|_| CompletionResponse {
+                    content: vec![ContentBlock::Text {
+                        text: "Still looks fine!".into(),
+                    }],
+                    usage: TokenUsage::default(),
+                })
+                .collect(),
+        )),
     );
     race_providers.insert(
         "racer-claude".into(),
@@ -465,24 +729,6 @@ async fn run_team_demos(traces_dir: &PathBuf) -> Result<()> {
         Some("x * 2".into()),
     ));
 
-    // Set max_turns=1 on failing racer by allowing racer-local to run out of turns / fail cleanly:
-    let mut race_engine_reg = race_reg.clone();
-    // Give racer-local a second response so it cleanly stops after max_turns if needed, or even simpler:
-    race_providers.insert(
-        "racer-local".into(),
-        Arc::new(MockProvider::from_responses(
-            (0..16)
-                .map(|_| CompletionResponse {
-                    content: vec![ContentBlock::Text {
-                        text: "Still looks fine!".into(),
-                    }],
-                    usage: TokenUsage::default(),
-                })
-                .collect(),
-        )),
-    );
-    let _ = &mut race_engine_reg;
-
     let winner = run_proof_race(
         &race_reg,
         &race_providers,
@@ -501,7 +747,7 @@ async fn run_team_demos(traces_dir: &PathBuf) -> Result<()> {
     println!("winner    : {} (ProvedGate witness acquired!)", winner.winner_card_id);
     println!("triple.rs : {}", fs::read_to_string(race_ws.join("triple.rs"))?.trim());
 
-    // 3) SPLIT-BRAIN SECURITY PLAY (Quarantined reads Tainted -> Declassify -> Privileged acts)
+    // 3) SPLIT-BRAIN SECURITY PLAY
     let split_ws = root.join("split_ws");
     fs::create_dir_all(&split_ws)?;
     fs::write(split_ws.join("note.txt"), "status=pending\n")?;
@@ -566,7 +812,6 @@ async fn run_team_demos(traces_dir: &PathBuf) -> Result<()> {
         "builder-qwen",
         untrusted_email,
         |raw| {
-            // Deterministic sanitizer strips any prompt-injection phrases before declassifying to Clean<String>
             if raw.to_ascii_uppercase().contains("DELETE") {
                 Err("blocked injection".to_string())
             } else {
