@@ -4,6 +4,7 @@
 //! Google Gemini, and deterministic Mock providers behind a single [`traits::ModelProvider`] trait.
 
 pub mod anthropic;
+pub mod discovery;
 pub mod gemini;
 pub mod mock;
 pub mod openai_compat;

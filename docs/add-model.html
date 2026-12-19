@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Add Any Model to Gracelyn</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --card: #181c27;
+    --border: #2a3245;
+    --text: #f1f5ff;
+    --muted: #98a4be;
+    --blue: #60a5fa;
+    --green: #34d399;
+    --amber: #fbbf24;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    max-width: 820px;
+    margin: 0 auto;
+    padding: 28px 18px 60px;
+  }
+  h1 { font-size: 1.95rem; margin-bottom: 6px; }
+  .sub { color: var(--muted); font-size: 1.02rem; margin-bottom: 22px; }
+
+  .steps {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+  .step {
+    background: var(--card);
+    border: 2px solid var(--border);
+    border-radius: 16px;
+    padding: 15px;
+    text-align: center;
+  }
+  .step .e { font-size: 1.8rem; display: block; margin-bottom: 6px; }
+  .step b { display: block; font-size: 0.96rem; }
+  .step span { font-size: 0.82rem; color: var(--muted); }
+
+  .builder {
+    background: var(--card);
+    border: 2px solid var(--blue);
+    border-radius: 18px;
+    padding: 20px;
+  }
+  .row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  label { display: block; font-size: 0.76rem; color: var(--muted); text-transform: uppercase; font-weight: 700; margin-bottom: 5px; }
+  input, select {
+    width: 100%;
+    background: #0d111a;
+    color: var(--text);
+    border: 2px solid var(--border);
+    border-radius: 10px;
+    padding: 9px 10px;
+    font-size: 0.9rem;
+    font-weight: 600;
+  }
+  code {
+    display: block;
+    background: #080b12;
+    border: 1px solid #22283a;
+    border-radius: 12px;
+    padding: 14px;
+    font-size: 0.82rem;
+    color: #c7d2fe;
+    white-space: pre-wrap;
+    margin-top: 8px;
+  }
+  .cmd { color: var(--green); border-color: rgba(52,211,153,0.4); }
+</style>
+</head>
+<body>
+
+  <h1>➕ Add Any Model in 10 Seconds</h1>
+  <p class="sub">Zero Rust code! Just drop 1 tiny <code>.toml</code> card into <code>~/.gracelyn/cards/</code>.</p>
+
+  <div class="steps">
+    <div class="step">
+      <span class="e">1️⃣</span>
+      <b>Pick Any Model</b>
+      <span>Ollama, OpenRouter, Claude, GPT, Gemini, MLX, vLLM</span>
+    </div>
+    <div class="step">
+      <span class="e">2️⃣</span>
+      <b>Drop a .toml Card</b>
+      <span>Save it in <code>~/.gracelyn/cards/</code></span>
+    </div>
+    <div class="step">
+      <span class="e">3️⃣</span>
+      <b>Type /reload</b>
+      <span>Gracelyn loads it instantly!</span>
+    </div>
+  </div>
+
+  <div class="builder">
+    <b>🃏 Live Card Builder (Generates Your Exact File!)</b>
+    <div class="row" style="margin-top:12px;">
+      <div>
+        <label>Provider</label>
+        <select id="prov" onchange="preset()">
+          <option value="ollama">Local Ollama (Free)</option>
+          <option value="openrouter">OpenRouter (100+ Models)</option>
+          <option value="anthropic">Anthropic (Claude)</option>
+          <option value="openai">OpenAI (GPT)</option>
+          <option value="gemini">Google (Gemini)</option>
+        </select>
+      </div>
+      <div>
+        <label>Card Nickname</label>
+        <input id="cid" value="llama3" oninput="build()" />
+      </div>
+      <div>
+        <label>Model Name</label>
+        <input id="mname" value="llama3.3:70b" oninput="build()" />
+      </div>
+      <div>
+        <label>Edit Hand</label>
+        <select id="hand" onchange="build()">
+          <option value="hashline">hashline (safest)</option>
+          <option value="str_replace">str_replace</option>
+          <option value="apply_patch">apply_patch</option>
+        </select>
+      </div>
+    </div>
+
+    <label>Save as: <span id="fname" style="color:#60a5fa"></span></label>
+    <code id="out"></code>
+
+    <label style="margin-top:14px;">Then use it inside Gracelyn:</label>
+    <code class="cmd" id="usecmd"></code>
+  </div>
+
+<script>
+  const presets = {
+    ollama:     { id: "llama3",     m: "llama3.3:70b",              p: "openai_compat", url: "http://localhost:11434/v1", key: "" },
+    openrouter: { id: "or-sonnet",  m: "anthropic/claude-sonnet-4", p: "openai_compat", url: "https://openrouter.ai/api/v1", key: "OPENROUTER_API_KEY" },
+    anthropic:  { id: "claude-opus",m: "claude-opus-4-6",           p: "anthropic",     url: "", key: "ANTHROPIC_API_KEY" },
+    openai:     { id: "gpt-5-mini", m: "gpt-5-mini",                p: "openai_compat", url: "https://api.openai.com/v1", key: "OPENAI_API_KEY" },
+    gemini:     { id: "gemini-flash",m:"gemini-2.5-flash",          p: "gemini",        url: "", key: "GEMINI_API_KEY" }
+  };
+
+  function preset() {
+    const p = presets[document.getElementById("prov").value];
+    document.getElementById("cid").value = p.id;
+    document.getElementById("mname").value = p.m;
+    build();
+  }
+
+  function build() {
+    const p = presets[document.getElementById("prov").value];
+    const id = document.getElementById("cid").value.trim() || "my-model";
+    const m = document.getElementById("mname").value.trim() || "model-name";
+    const hand = document.getElementById("hand").value;
+    const backup = hand === "hashline" ? "str_replace" : "hashline";
+    const urlLine = p.url ? `base_url = "${p.url}"\n` : "";
+    const keyLine = p.key ? `api_key_env = "${p.key}"\n` : "";
+
+    document.getElementById("fname").textContent = `~/.gracelyn/cards/${id}.toml`;
+    document.getElementById("out").textContent =
+`id = "${id}"
+provider = "${p.p}"
+model_name = "${m}"
+${urlLine}${keyLine}
+[tool_projection]
+primary_edit_grammar = "${hand}"
+fallback_edit_grammar = "${backup}"
+
+[execution_paradigm]
+default = "json_react"
+
+[context_budget]
+advertised_window = 128000
+effective_rot_cliff = 48000
+
+[escalation_policy]
+max_consecutive_sensor_failures = 2
+
+[security]
+privilege_tier = "privileged"`;
+
+    document.getElementById("usecmd").textContent = `/reload\n/use ${id}`;
+  }
+  preset();
+</script>
+</body>
+</html>
