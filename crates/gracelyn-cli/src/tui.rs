@@ -47,6 +47,11 @@ const SPORE_FRAMES: [&str; 4] = ["◐", "◓", "◑", "◒"];
 #[derive(Clone)]
 enum UiMsg {
     Trace(TraceEvent),
+    StreamDelta {
+        card_id: String,
+        delta: String,
+        is_thinking: bool,
+    },
     TaskDone {
         proved: bool,
         response: String,
@@ -62,6 +67,14 @@ struct ChannelEventSink {
 impl EventSink for ChannelEventSink {
     fn on_event(&self, event: &TraceEvent) {
         let _ = self.tx.send(UiMsg::Trace(event.clone()));
+    }
+
+    fn on_stream_delta(&self, card_id: &str, delta: &str, is_thinking: bool) {
+        let _ = self.tx.send(UiMsg::StreamDelta {
+            card_id: card_id.to_string(),
+            delta: delta.to_string(),
+            is_thinking,
+        });
     }
 }
 
@@ -101,11 +114,29 @@ struct CockpitState {
     gate_visual: GateVisual,
     input: String,
     stream: Vec<StreamEntry>,
+    live_thinking: String,
+    live_text: String,
+    flushed_final_text: bool,
     scroll_from_bottom: u16,
     tick: usize,
 }
 
 impl CockpitState {
+    fn flush_live_buffers(&mut self) {
+        if !self.live_thinking.trim().is_empty() {
+            let thought = std::mem::take(&mut self.live_thinking);
+            self.push("💭", LineTone::Muted, thought);
+        } else {
+            self.live_thinking.clear();
+        }
+        if !self.live_text.trim().is_empty() {
+            let txt = std::mem::take(&mut self.live_text);
+            self.push("🍄", LineTone::Bone, txt);
+            self.flushed_final_text = true;
+        } else {
+            self.live_text.clear();
+        }
+    }
     fn active_mind_ids(&self) -> Vec<String> {
         match &self.relay_steps {
             Some(steps) => steps
@@ -189,6 +220,9 @@ pub async fn run_mycelium_cockpit(
         gate_visual: GateVisual::Armed,
         input: String::new(),
         stream: Vec::new(),
+        live_thinking: String::new(),
+        live_text: String::new(),
+        flushed_final_text: false,
         scroll_from_bottom: 0,
         tick: 0,
     };
@@ -233,11 +267,25 @@ pub async fn run_mycelium_cockpit(
             while let Ok(msg) = rx.try_recv() {
                 match msg {
                     UiMsg::Trace(ev) => handle_trace_event(&mut state, &mut effects, ev),
+                    UiMsg::StreamDelta {
+                        card_id,
+                        delta,
+                        is_thinking,
+                    } => {
+                        state.thinking_card = Some(card_id);
+                        if is_thinking {
+                            state.live_thinking.push_str(&delta);
+                        } else {
+                            state.live_text.push_str(&delta);
+                        }
+                        state.scroll_from_bottom = 0;
+                    }
                     UiMsg::TaskDone {
                         proved,
                         response,
                         summary_line,
                     } => {
+                        state.flush_live_buffers();
                         state.busy = false;
                         state.thinking_card = None;
                         state.gate_visual = if proved {
@@ -245,13 +293,14 @@ pub async fn run_mycelium_cockpit(
                         } else {
                             GateVisual::OpenGoals
                         };
-                        state.push("✦", LineTone::Cyan, summary_line);
-                        if !response.trim().is_empty() {
+                        if !state.flushed_final_text && !response.trim().is_empty() {
                             state.push("🍄", LineTone::Bone, response);
                         }
+                        state.push("✦", LineTone::Cyan, summary_line);
                         state.push("〰", LineTone::Muted, "· · · 〰 · · ·");
                     }
                     UiMsg::TaskErr(err) => {
+                        state.flush_live_buffers();
                         state.busy = false;
                         state.thinking_card = None;
                         state.push("✗", LineTone::Magenta, format!("error: {err}"));
@@ -360,6 +409,8 @@ fn handle_trace_event(
             model,
             edit_grammar,
         } => {
+            state.flush_live_buffers();
+            state.flushed_final_text = false;
             state.thinking_card = Some(card_id.clone());
             state.live_grammar = edit_grammar;
             if !state.minds_used_last_run.contains(&card_id) {
@@ -368,7 +419,7 @@ fn handle_trace_event(
             state.push(
                 "👁",
                 LineTone::Teal,
-                format!("[turn {turn} | {card_id} ({model})] dreaming with {edit_grammar:?}..."),
+                format!("[turn {turn} | {card_id} ({model})] streaming ({edit_grammar:?})..."),
             );
         }
         TraceEvent::ModelTurn {
@@ -377,6 +428,7 @@ fn handle_trace_event(
             tool_calls,
             ..
         } => {
+            state.flush_live_buffers();
             if tool_calls > 0 {
                 state.push(
                     "⧗",
@@ -622,6 +674,9 @@ async fn handle_submit(
 
     state.push("↝", LineTone::Bone, format!("you: {input}"));
     state.busy = true;
+    state.live_thinking.clear();
+    state.live_text.clear();
+    state.flushed_final_text = false;
     state.minds_used_last_run.clear();
     state.gate_visual = GateVisual::Armed;
 
@@ -798,7 +853,7 @@ fn draw_top_constellation(frame: &mut ratatui::Frame<'_>, area: Rect, state: &Co
 
 fn draw_dream_stream(frame: &mut ratatui::Frame<'_>, area: Rect, state: &CockpitState) {
     let inner_height = area.height.saturating_sub(2) as usize;
-    let lines: Vec<Line<'_>> = state
+    let mut lines: Vec<Line<'_>> = state
         .stream
         .iter()
         .map(|entry| {
@@ -815,6 +870,32 @@ fn draw_dream_stream(frame: &mut ratatui::Frame<'_>, area: Rect, state: &Cockpit
             ])
         })
         .collect();
+
+    // Render live in-flight thinking tokens word-by-word!
+    if !state.live_thinking.is_empty() {
+        for l in state.live_thinking.lines() {
+            lines.push(Line::from(vec![
+                Span::styled(" 💭 ", Style::default().fg(GHOST_MUTED)),
+                Span::styled(l.to_string(), Style::default().fg(GHOST_MUTED)),
+            ]));
+        }
+    }
+
+    // Render live in-flight output tokens word-by-word with glowing spore cursor!
+    if !state.live_text.is_empty() {
+        let live_lines: Vec<&str> = state.live_text.lines().collect();
+        let last_idx = live_lines.len().saturating_sub(1);
+        for (i, l) in live_lines.into_iter().enumerate() {
+            let mut spans = vec![
+                Span::styled(" 🍄 ", Style::default().fg(SPORE_CYAN)),
+                Span::styled(l.to_string(), Style::default().fg(BONE_WHITE)),
+            ];
+            if i == last_idx && state.busy {
+                spans.push(Span::styled("▍", Style::default().fg(SPORE_CYAN)));
+            }
+            lines.push(Line::from(spans));
+        }
+    }
 
     let total = lines.len();
     let max_scroll = total.saturating_sub(inner_height) as u16;

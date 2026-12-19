@@ -19,6 +19,8 @@ use uuid::Uuid;
 /// Pluggable live event listener (drives the Midnight Mycelium TUI & future web canvases).
 pub trait EventSink: Send + Sync {
     fn on_event(&self, event: &TraceEvent);
+    /// Live token delta streamed from a model (ephemeral: not written line-by-line to JSONL).
+    fn on_stream_delta(&self, _card_id: &str, _delta: &str, _is_thinking: bool) {}
 }
 
 #[derive(Debug, Error)]
@@ -137,6 +139,12 @@ impl TraceRecorder {
 
     pub fn events(&self) -> &[TraceEnvelope] {
         &self.events
+    }
+
+    pub fn emit_stream_delta(&self, card_id: &str, delta: &str, is_thinking: bool) {
+        if let Some(sink) = &self.sink {
+            sink.on_stream_delta(card_id, delta, is_thinking);
+        }
     }
 
     pub fn record(&mut self, event: TraceEvent) -> Result<(), TraceError> {

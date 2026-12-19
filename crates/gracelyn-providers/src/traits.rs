@@ -63,10 +63,38 @@ impl CompletionResponse {
     }
 }
 
+#[derive(Debug, Clone)]
+pub enum StreamDelta {
+    Thinking(String),
+    Text(String),
+}
+
+pub type DeltaCallback<'a> = &'a (dyn Fn(StreamDelta) + Send + Sync);
+
 #[async_trait]
 pub trait ModelProvider: Send + Sync {
     async fn complete(
         &self,
         request: &CompletionRequest,
     ) -> Result<CompletionResponse, ProviderError>;
+
+    /// Streams token deltas live as the model generates, while returning the full normalized
+    /// [`CompletionResponse`] at the end of the turn.
+    async fn complete_stream(
+        &self,
+        request: &CompletionRequest,
+        on_delta: DeltaCallback<'_>,
+    ) -> Result<CompletionResponse, ProviderError> {
+        let resp = self.complete(request).await?;
+        for block in &resp.content {
+            match block {
+                ContentBlock::Thinking { thinking } => {
+                    on_delta(StreamDelta::Thinking(thinking.clone()))
+                }
+                ContentBlock::Text { text } => on_delta(StreamDelta::Text(text.clone())),
+                _ => {}
+            }
+        }
+        Ok(resp)
+    }
 }

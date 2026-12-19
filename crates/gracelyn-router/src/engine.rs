@@ -4,7 +4,7 @@ use gracelyn_core::card::{CardError, CardRegistry, CarryOverFormat, EditGrammar,
 use gracelyn_core::ir::CanonicalTool;
 use gracelyn_core::message::Message;
 use gracelyn_projectors::projector::ToolProjector;
-use gracelyn_providers::traits::{CompletionRequest, ModelProvider, ProviderError};
+use gracelyn_providers::traits::{CompletionRequest, ModelProvider, ProviderError, StreamDelta};
 use gracelyn_sensors::goal::{ProvedGate, SensorSuite, SensorVerdict};
 use gracelyn_trace::{EventSink, TraceError, TraceEvent, TraceRecorder};
 use std::collections::HashMap;
@@ -170,7 +170,22 @@ impl PolymorphicInnerLoop {
                 edit_grammar: projector.edit_grammar(),
             })?;
 
-            let resp = provider.complete(&req).await?;
+            let stream_card_id = active_card.id.clone();
+            let sink_ref = self.event_sink.clone();
+            let resp = provider
+                .complete_stream(&req, &move |delta| {
+                    if let Some(sink) = &sink_ref {
+                        match delta {
+                            StreamDelta::Thinking(t) => {
+                                sink.on_stream_delta(&stream_card_id, &t, true)
+                            }
+                            StreamDelta::Text(t) => {
+                                sink.on_stream_delta(&stream_card_id, &t, false)
+                            }
+                        }
+                    }
+                })
+                .await?;
             let tool_calls = resp.tool_invocations();
             let text_reply = resp.text();
 
