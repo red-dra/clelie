@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Clelie — Website-Style Clickable CLI Cockpit</title>
+<style>
+  :root {
+    --bg: #070a0e;
+    --card: #0e141c;
+    --border: #23575a;
+    --text: #e4f7f5;
+    --muted: #7aa3a1;
+    --cyan: #66fcf1;
+    --teal: #45a29e;
+    --pink: #ff2e93;
+    --gold: #ffd166;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    max-width: 900px;
+    margin: 0 auto;
+    padding: 26px 18px 60px;
+  }
+  h1 { font-size: 1.9rem; margin-bottom: 6px; color: var(--cyan); }
+  .sub { color: var(--muted); font-size: 1.02rem; margin-bottom: 18px; }
+
+  .yes-banner {
+    background: linear-gradient(135deg, rgba(102,252,241,0.14), rgba(255,46,147,0.12));
+    border: 2px solid var(--cyan);
+    border-radius: 16px;
+    padding: 14px 18px;
+    margin-bottom: 20px;
+    font-size: 0.96rem;
+  }
+  .yes-banner b { color: var(--cyan); font-size: 1.08rem; }
+
+  /* Interactive Terminal Mockup */
+  .term {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    background: #05070b;
+    border: 2px solid var(--border);
+    border-radius: 16px;
+    overflow: hidden;
+    margin-bottom: 22px;
+    box-shadow: 0 0 36px rgba(102,252,241,0.08);
+    transition: box-shadow 0.35s ease, border-color 0.35s ease;
+  }
+  .term.ripple {
+    border-color: var(--pink);
+    box-shadow: 0 0 45px rgba(255,46,147,0.45);
+  }
+  .term-top {
+    background: #0b1017;
+    border-bottom: 1px solid var(--border);
+    padding: 10px 14px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .tabs, .toggles { display: flex; gap: 7px; flex-wrap: wrap; }
+  .btn {
+    cursor: pointer;
+    user-select: none;
+    background: #0f1722;
+    border: 1px solid var(--border);
+    color: var(--muted);
+    padding: 5px 11px;
+    border-radius: 8px;
+    font-size: 0.8rem;
+    font-family: inherit;
+    transition: all 0.15s ease;
+  }
+  .btn:hover { border-color: var(--cyan); color: var(--text); transform: translateY(-1px); }
+  .btn.active {
+    background: rgba(102,252,241,0.16);
+    border-color: var(--cyan);
+    color: var(--cyan);
+    font-weight: 700;
+  }
+  .btn.pink.active {
+    background: rgba(255,46,147,0.2);
+    border-color: var(--pink);
+    color: var(--pink);
+  }
+
+  .term-body {
+    display: grid;
+    grid-template-columns: 220px 1fr;
+    min-height: 230px;
+  }
+  @media (max-width: 640px) {
+    .term-body { grid-template-columns: 1fr; }
+  }
+  .sidebar {
+    border-right: 1px solid var(--border);
+    padding: 12px;
+    background: #070b10;
+  }
+  .side-title { font-size: 0.72rem; color: var(--muted); margin-bottom: 8px; text-transform: uppercase; }
+  .model-pill {
+    cursor: pointer;
+    padding: 8px 10px;
+    border-radius: 9px;
+    border: 1px solid transparent;
+    margin-bottom: 6px;
+    font-size: 0.82rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    transition: all 0.15s;
+  }
+  .model-pill:hover { background: #101924; border-color: var(--border); }
+  .model-pill.selected {
+    background: rgba(102,252,241,0.13);
+    border-color: var(--cyan);
+    color: var(--cyan);
+    font-weight: 700;
+  }
+  .dot { color: #34d399; margin-right: 6px; }
+
+  .stream {
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .thought {
+    cursor: pointer;
+    background: rgba(255,46,147,0.08);
+    border: 1px dashed rgba(255,46,147,0.45);
+    border-radius: 10px;
+    padding: 8px 11px;
+    font-size: 0.8rem;
+    color: #f9a8d4;
+  }
+  .codebox {
+    background: #0b1118;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+    font-size: 0.81rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .log { font-size: 0.82rem; color: var(--gold); min-height: 1.2em; }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 12px;
+  }
+  .feat {
+    background: var(--card);
+    border: 1.5px solid var(--border);
+    border-radius: 14px;
+    padding: 14px;
+  }
+  .feat b { color: var(--cyan); display: block; margin-bottom: 4px; font-size: 0.94rem; }
+  .feat p { color: var(--muted); font-size: 0.82rem; line-height: 1.35; }
+</style>
+</head>
+<body>
+
+  <h1>🖱️ Yes! A Terminal That Clicks Like a Website</h1>
+  <p class="sub">Try clicking the buttons &amp; models inside this live mini-terminal below:</p>
+
+  <div class="yes-banner">
+    <b>⚡ Zero Extra Bloat:</b> Our current Rust TUI engine (<code>ratatui</code> + <code>crossterm</code>) <i>already</i> has full mouse &amp; trackpad superpowers built in—we just flip on <code>EnableMouseCapture</code>!
+  </div>
+
+  <div class="term" id="term">
+    <div class="term-top">
+      <div class="tabs">
+        <button class="btn active" onclick="setMode(this, 'Solo Mind')">◉ Solo</button>
+        <button class="btn" onclick="setMode(this, 'Multi-Mind Relay')">🦎 Relay Team</button>
+        <button class="btn" onclick="setMode(this, 'Proof Race')">🏁 Proof Race</button>
+      </div>
+      <div class="toggles">
+        <button class="btn pink" id="shellBtn" onclick="toggleShell()">🛡 Shell: OFF</button>
+        <button class="btn" onclick="pulseRipple('✨ Pulsed Mycelium Morph Shader!')">〰 Ripple</button>
+      </div>
+    </div>
+
+    <div class="term-body">
+      <div class="sidebar">
+        <div class="side-title">Click a Mind to Swap</div>
+        <div class="model-pill selected" onclick="pickModel(this, 'qwen3-8', 'hashline')">
+          <span><span class="dot">●</span>qwen3-8</span><span>#1</span>
+        </div>
+        <div class="model-pill" onclick="pickModel(this, 'deepseek-r1', 'hashline')">
+          <span><span class="dot">●</span>deepseek-r1</span><span>#2</span>
+        </div>
+        <div class="model-pill" onclick="pickModel(this, 'claude-sonnet', 'str_replace')">
+          <span><span class="dot">●</span>claude-sonnet</span><span>#3</span>
+        </div>
+      </div>
+
+      <div class="stream">
+        <div>
+          <div class="thought" onclick="toggleThought(this)" data-open="0">
+            ▶ 💭 Thinking Spore (click to open/fold reasoning...)
+          </div>
+        </div>
+
+        <div class="codebox">
+          <span><code>fn triple(x: i64) -&gt; i64 { x * 3 }</code></span>
+          <button class="btn" onclick="copyCode(this)">📋 Copy</button>
+        </div>
+
+        <div class="log" id="statusLog">👆 Click any model, tab, thought spore, or button above!</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="feat">
+      <b>🖱️ Click &amp; Hover Buttons</b>
+      <p>Click models in the sidebar, mode tabs, or <code>[Shell: ON/OFF]</code>—buttons glow when your mouse hovers over them!</p>
+    </div>
+    <div class="feat">
+      <b>✌️ Smooth Trackpad Scroll</b>
+      <p>Two-finger scroll up &amp; down through the Dream Stream just like scrolling a webpage.</p>
+    </div>
+    <div class="feat">
+      <b>💭 Foldable Thought Spores</b>
+      <p>Click <code>▶ Thinking</code> to peek inside DeepSeek/Claude's brain, or click again to fold it neatly away.</p>
+    </div>
+    <div class="feat">
+      <b>📋 1-Click Copy (OSC 52)</b>
+      <p>Click <code>[Copy]</code> on any answer or code block to copy straight to your Mac clipboard (zero extra apps).</p>
+    </div>
+  </div>
+
+<script>
+  const term = document.getElementById('term');
+  const log = document.getElementById('statusLog');
+  let shellOn = false;
+
+  function pulseRipple(msg) {
+    term.classList.remove('ripple');
+    void term.offsetWidth;
+    term.classList.add('ripple');
+    log.textContent = msg;
+    setTimeout(() => term.classList.remove('ripple'), 420);
+  }
+
+  function pickModel(el, name, grammar) {
+    document.querySelectorAll('.model-pill').forEach(p => p.classList.remove('selected'));
+    el.classList.add('selected');
+    pulseRipple(`🦎 Morphed active mind ↝ ${name} (hand: ${grammar}) — zero typing!`);
+  }
+
+  function setMode(el, mode) {
+    document.querySelectorAll('.tabs .btn').forEach(b => b.classList.remove('active'));
+    el.classList.add('active');
+    pulseRipple(`✦ Switched cockpit mode ↝ ${mode}`);
+  }
+
+  function toggleShell() {
+    shellOn = !shellOn;
+    const btn = document.getElementById('shellBtn');
+    btn.classList.toggle('active', shellOn);
+    btn.textContent = shellOn ? '🛡 Shell: ON' : '🛡 Shell: OFF';
+    pulseRipple(shellOn ? '🛡 Granted exec:shell capability!' : '🛡 Revoked exec:shell capability!');
+  }
+
+  function toggleThought(el) {
+    const open = el.dataset.open === '1';
+    el.dataset.open = open ? '0' : '1';
+    el.innerHTML = open
+      ? '▶ 💭 Thinking Spore (click to open/fold reasoning...)'
+      : '▼ 💭 Thinking Spore:<br/>&nbsp;&nbsp;1. Checked VerifiedHashSpan anchor 2:f4<br/>&nbsp;&nbsp;2. ProvedGate passed with 0 open goals!';
+    log.textContent = open ? '💭 Folded thinking spore.' : '💭 Expanded live reasoning stream!';
+  }
+
+  function copyCode(btn) {
+    btn.textContent = '✦ Copied!';
+    log.textContent = '📋 Copied code block straight to Mac clipboard!';
+    setTimeout(() => { btn.textContent = '📋 Copy'; }, 1200);
+  }
+</script>
+</body>
+</html>

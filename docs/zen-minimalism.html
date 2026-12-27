@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Clelie — Zen Minimalism &amp; Zero-Duplication Map</title>
+<style>
+  :root {
+    --bg: #070a0e;
+    --card: #0e141c;
+    --border: #23575a;
+    --text: #e4f7f5;
+    --muted: #7aa3a1;
+    --cyan: #66fcf1;
+    --teal: #45a29e;
+    --pink: #ff2e93;
+    --gold: #ffd166;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    max-width: 880px;
+    margin: 0 auto;
+    padding: 28px 18px 60px;
+  }
+  h1 { font-size: 1.9rem; margin-bottom: 6px; color: var(--cyan); }
+  .sub { color: var(--muted); font-size: 1.02rem; margin-bottom: 20px; }
+
+  .zen-bar {
+    background: linear-gradient(135deg, rgba(102,252,241,0.12), rgba(255,46,147,0.11));
+    border: 2px solid var(--cyan);
+    border-radius: 16px;
+    padding: 15px 18px;
+    margin-bottom: 20px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .pill {
+    background: #05080c;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 5px 11px;
+    font-size: 0.8rem;
+    color: var(--gold);
+    font-weight: 700;
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(265px, 1fr));
+    gap: 13px;
+  }
+  .item {
+    background: var(--card);
+    border: 1.5px solid var(--border);
+    border-radius: 15px;
+    padding: 15px;
+  }
+  .tag {
+    display: inline-block;
+    font-size: 0.7rem;
+    font-weight: 800;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: rgba(102,252,241,0.15);
+    color: var(--cyan);
+    margin-bottom: 7px;
+    text-transform: uppercase;
+  }
+  .t { font-weight: 800; font-size: 0.98rem; margin-bottom: 6px; }
+  .before { color: #fca5a5; font-size: 0.83rem; margin-bottom: 6px; line-height: 1.35; }
+  .after { color: var(--muted); font-size: 0.83rem; line-height: 1.35; }
+  .after b { color: var(--cyan); }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.79rem;
+    color: var(--gold);
+  }
+</style>
+</head>
+<body>
+
+  <h1>🧘 Clelie Zen Minimalism Audit</h1>
+  <p class="sub">"One obvious way. Flat is better than nested. Zero copy-paste."</p>
+
+  <div class="zen-bar">
+    <b>5 Duplications Found Across All 7 Crates (~450 Lines to Collapse into 1 Way)</b>
+    <span class="pill">Simple &gt; Complex</span>
+    <span class="pill">Flat &gt; Nested</span>
+    <span class="pill">Explicit &gt; Silent</span>
+  </div>
+
+  <div class="grid">
+    <div class="item">
+      <span class="tag">1. Process &amp; Path Core</span>
+      <div class="t">One Bounded Process Runner</div>
+      <div class="before"><b>Duplicated:</b> <code>SCRUBBED_SECRET_ENVS</code>, <code>kill_process_group</code>, and 2 MiB pipe draining lived in both <code>clelie-projectors</code> AND <code>clelie-sensors</code>.</div>
+      <div class="after"><b>Zen Fix:</b> Move once into <code>clelie_core::process</code> — both crates reuse the exact same battle-tested runner.</div>
+    </div>
+
+    <div class="item">
+      <span class="tag">2. Provider Wire Layer</span>
+      <div class="t">One SSE &amp; Tool-JSON Helper</div>
+      <div class="before"><b>Duplicated:</b> HTTP client builder (3x), strict tool-JSON parser (2x), tool arg normalizer (2x), and raw-byte SSE line framing (2x).</div>
+      <div class="after"><b>Zen Fix:</b> Extract <code>clelie_providers::wire</code> — Anthropic, OpenAI/Ollama, and Gemini share one clean pipeline.</div>
+    </div>
+
+    <div class="item">
+      <span class="tag">3. Tool Projector</span>
+      <div class="t">Flat Edit Pipeline &amp; No Silent Errors</div>
+      <div class="before"><b>Duplicated:</b> 35+ verbose <code>ToolExecutionResult</code> literals, 3 near-identical file-edit writers, and silent <code>let _ = create_dir_all</code>.</div>
+      <div class="after"><b>Zen Fix:</b> One <code>apply_verified_file_edit</code> helper + explicit directory error reporting + 1-line result constructors.</div>
+    </div>
+
+    <div class="item">
+      <span class="tag">4. Router Engine</span>
+      <div class="t">One Rollback &amp; Cancel Path</div>
+      <div class="before"><b>Duplicated:</b> Escalation rollback state restore (2x), cancel trace-finish block (3x), and multi-thread <code>block_in_place</code> check (2x).</div>
+      <div class="after"><b>Zen Fix:</b> Collapse into <code>rb.restore(...)</code>, <code>finish_cancelled(...)</code>, and <code>run_blocking_in_place(...)</code>.</div>
+    </div>
+
+    <div class="item">
+      <span class="tag">5. CLI &amp; TUI Cockpit</span>
+      <div class="t">One Capability/Sensor Builder &amp; Flat TUI Spawn</div>
+      <div class="before"><b>Duplicated:</b> Capability grants + command sensor wiring repeated 5x across <code>main.rs</code> &amp; <code>tui.rs</code>, plus a 115-line split relay/solo task spawn.</div>
+      <div class="after"><b>Zen Fix:</b> Shared <code>build_capability_set</code> + <code>build_optional_sensor_suite</code> + one flat <code>tokio::spawn</code> in TUI.</div>
+    </div>
+  </div>
+
+</body>
+</html>

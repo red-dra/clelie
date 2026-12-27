@@ -3,6 +3,12 @@
 version = 4
 
 [[package]]
+name = "adler2"
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
+
+[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -326,10 +332,17 @@ dependencies = [
  "clelie-router",
  "clelie-sensors",
  "clelie-trace",
+ "clelie-world",
+ "libc",
+ "miniz_oxide",
  "ratatui",
  "serde_json",
+ "sha2",
  "tachyonfx",
  "tokio",
+ "toml",
+ "unicode-segmentation",
+ "url",
  "uuid",
 ]
 
@@ -337,6 +350,8 @@ dependencies = [
 name = "clelie-core"
 version = "0.1.0"
 dependencies = [
+ "libc",
+ "rustix",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -365,6 +380,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -387,6 +403,7 @@ dependencies = [
 name = "clelie-sensors"
 version = "0.1.0"
 dependencies = [
+ "clelie-core",
  "serde",
 ]
 
@@ -400,6 +417,20 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
+name = "clelie-world"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clelie-core",
+ "clelie-providers",
+ "libc",
+ "serde",
+ "serde_json",
+ "tokio",
  "uuid",
 ]
 
@@ -1253,6 +1284,15 @@ name = "minimal-lexical"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
+
+[[package]]
+name = "miniz_oxide"
+version = "0.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1fa76a2c86f704bdb222d66965fb3d63269ce38518b83cb0575fca855ebb6316"
+dependencies = [
+ "adler2",
+]
 
 [[package]]
 name = "mio"

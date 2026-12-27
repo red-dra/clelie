@@ -62,7 +62,12 @@ impl HashAnchor {
                 raw: raw.to_string(),
             })?;
         let hash = hash_str.trim().to_ascii_lowercase();
-        if line == 0 || hash.len() != 2 || !hash.chars().all(|c| c.is_ascii_hexdigit()) {
+        if hash.len() != 2 || !hash.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err(HashlineError::InvalidAnchor {
+                raw: raw.to_string(),
+            });
+        }
+        if line == 0 && hash != "00" {
             return Err(HashlineError::InvalidAnchor {
                 raw: raw.to_string(),
             });
@@ -80,6 +85,7 @@ impl HashAnchor {
 #[derive(Debug)]
 pub struct VerifiedHashSpan<'a> {
     lines: Vec<&'a str>,
+    line_ending: &'static str,
     trailing_newline: bool,
     start_idx: usize,
     end_exclusive: usize,
@@ -100,6 +106,35 @@ impl<'a> VerifiedHashSpan<'a> {
             });
         }
 
+        // Special verified empty-file insertion anchor `0:00`..=`0:00`.
+        if start.line == 0 || end.line == 0 {
+            if start.line != 0 || end.line != 0 {
+                return Err(HashlineError::InvalidRange {
+                    start: start.line,
+                    end: end.line,
+                });
+            }
+            if !content.is_empty() {
+                return Err(HashlineError::HashMismatch {
+                    line: 0,
+                    expected: "00 (empty file)".to_string(),
+                    actual: "non-empty file".to_string(),
+                });
+            }
+            return Ok(Self {
+                lines: Vec::new(),
+                line_ending: "\n",
+                trailing_newline: true,
+                start_idx: 0,
+                end_exclusive: 0,
+            });
+        }
+
+        let line_ending = if content.contains("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        };
         let lines: Vec<&'a str> = content.lines().collect();
         let total = lines.len();
 
@@ -136,6 +171,7 @@ impl<'a> VerifiedHashSpan<'a> {
 
         Ok(Self {
             lines,
+            line_ending,
             trailing_newline: content.ends_with('\n'),
             start_idx: start.line - 1,
             end_exclusive: end.line,
@@ -144,16 +180,23 @@ impl<'a> VerifiedHashSpan<'a> {
 
     /// Infallible edit application—safe by construction because `self` is a verified witness.
     pub fn apply(self, replacement: &str) -> String {
-        let mut owned: Vec<String> = self.lines.into_iter().map(ToString::to_string).collect();
+        let mut owned: Vec<String> = self
+            .lines
+            .into_iter()
+            .map(|l| l.trim_end_matches('\r').to_string())
+            .collect();
         let new_lines: Vec<String> = if replacement.is_empty() {
             Vec::new()
         } else {
-            replacement.lines().map(ToString::to_string).collect()
+            replacement
+                .lines()
+                .map(|l| l.trim_end_matches('\r').to_string())
+                .collect()
         };
         owned.splice(self.start_idx..self.end_exclusive, new_lines);
-        let mut out = owned.join("\n");
-        if self.trailing_newline && !out.is_empty() {
-            out.push('\n');
+        let mut out = owned.join(self.line_ending);
+        if self.trailing_newline && !owned.is_empty() {
+            out.push_str(self.line_ending);
         }
         out
     }

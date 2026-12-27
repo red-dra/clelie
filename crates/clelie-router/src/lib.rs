@@ -8,5 +8,6 @@
 //! - Multi-Model Pit-Crew Plays on one shared workbench ([`team`])
 
 pub mod context;
+mod discussion;
 pub mod engine;
 pub mod team;

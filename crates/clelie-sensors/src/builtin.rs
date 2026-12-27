@@ -1,9 +1,37 @@
 use crate::goal::{OpenGoal, Sensor, SensorVerdict};
-use std::fs;
+use clelie_core::process::{run_bounded_process, ProcessFailure, HOST_SHELL};
+use clelie_core::proof::VerifiedWorkspacePath;
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::sync::{atomic::AtomicBool, Arc};
+use std::time::Duration;
+
+const VERIFICATION_TIMEOUT: Duration = Duration::from_secs(60);
+const STREAM_HEAD_LINES: usize = 10;
+const STDERR_TAIL_LINES: usize = 25;
+const STDOUT_TAIL_LINES: usize = 15;
+const MAX_SENSOR_FILE_BYTES: u64 = 16 * 1024 * 1024;
+
+fn summarize_stream_head_tail(
+    label: &str,
+    text: &str,
+    head_n: usize,
+    tail_n: usize,
+) -> Option<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.is_empty() {
+        return None;
+    }
+    if lines.len() <= head_n + tail_n {
+        Some(format!("{label}:\n{}", lines.join("\n")))
+    } else {
+        let head = lines[..head_n].join("\n");
+        let tail = lines[lines.len() - tail_n..].join("\n");
+        let omitted = lines.len() - head_n - tail_n;
+        Some(format!(
+            "{label} (head {head_n} + tail {tail_n}, omitted {omitted} lines):\n{head}\n... [{omitted} lines omitted] ...\n{tail}"
+        ))
+    }
+}
 
 /// Verifies a workspace file satisfies a deterministic substring/invariant contract.
 pub struct FileContainsSensor {
@@ -35,16 +63,37 @@ impl Sensor for FileContainsSensor {
     }
 
     fn verify(&self, workspace_root: &Path, _final_response: &str) -> SensorVerdict {
-        let path = workspace_root.join(&self.relative_path);
-        let content = match fs::read_to_string(&path) {
+        let verified_path = match VerifiedWorkspacePath::prove(workspace_root, &self.relative_path)
+        {
+            Ok(p) => p,
+            Err(e) => {
+                return SensorVerdict::fail(vec![OpenGoal {
+                    id: format!("{}:path", self.name),
+                    sensor_name: self.name.clone(),
+                    summary: format!(
+                        "File '{}' must reside safely inside workspace",
+                        self.relative_path
+                    ),
+                    facts: vec![e],
+                    forbidden_shortcuts: vec![],
+                }]);
+            }
+        };
+
+        let content = match verified_path.read_regular_to_string_bounded(MAX_SENSOR_FILE_BYTES) {
             Ok(c) => c,
             Err(e) => {
                 return SensorVerdict::fail(vec![OpenGoal {
                     id: format!("{}:readable", self.name),
                     sensor_name: self.name.clone(),
-                    summary: format!("File '{}' must exist and be readable", self.relative_path),
+                    summary: format!(
+                        "Regular file '{}' must exist and be readable",
+                        self.relative_path
+                    ),
                     facts: vec![format!("read error: {e}")],
-                    forbidden_shortcuts: vec!["Do not fabricate completion without editing the real file.".to_string()],
+                    forbidden_shortcuts: vec![
+                        "Do not fabricate completion without editing the real file.".to_string(),
+                    ],
                 }]);
             }
         };
@@ -73,7 +122,10 @@ impl Sensor for FileContainsSensor {
                         "File '{}' must not contain buggy pattern `{}`",
                         self.relative_path, forbidden
                     ),
-                    facts: vec![format!("forbidden pattern still present in {}", self.relative_path)],
+                    facts: vec![format!(
+                        "forbidden pattern still present in {}",
+                        self.relative_path
+                    )],
                     forbidden_shortcuts: vec![
                         "Remove the buggy logic rather than commenting out tests.".to_string(),
                     ],
@@ -89,10 +141,69 @@ impl Sensor for FileContainsSensor {
     }
 }
 
-/// Runs a deterministic shell command (e.g. `cargo test`, `pytest`, `bazel build`) as a sensor gate.
+/// A host-supplied UTF-8 reference is captured once before the first model
+/// turn. No workspace code, test runner or configuration is executed.
+#[derive(Clone)]
+pub struct ExactFileSensor {
+    path: String,
+    expected: Arc<str>,
+}
+
+impl ExactFileSensor {
+    pub fn load(workspace: &Path, relative: &str, reference: &Path) -> Result<Self, String> {
+        let canonical = |path: &Path| path.canonicalize().map_err(|e| e.to_string());
+        let reference = canonical(reference)?;
+        if reference.starts_with(canonical(workspace)?) {
+            return Err("the evaluator reference must be outside the workspace".into());
+        }
+        if relative.trim().is_empty() || relative.trim() == "." {
+            return Err("expected a workspace file name".into());
+        }
+        VerifiedWorkspacePath::prove(workspace, relative)?;
+        let parent = reference.parent().ok_or("invalid reference file")?;
+        let name = reference.file_name().and_then(|s| s.to_str()).ok_or("invalid reference name")?;
+        if name.trim() != name {
+            return Err("unexpected whitespace in reference name".into());
+        }
+        let expected = read_sensor_file(parent, name)?;
+        Ok(Self { path: relative.to_owned(), expected: expected.into() })
+    }
+}
+
+fn read_sensor_file(root: &Path, path: &str) -> Result<String, String> {
+    VerifiedWorkspacePath::prove(root, path)?
+        .read_regular_to_string_bounded(MAX_SENSOR_FILE_BYTES)
+        .map_err(|e| e.to_string())
+}
+
+impl Sensor for ExactFileSensor {
+    fn name(&self) -> &str {
+        "exact_file"
+    }
+
+    fn verify(&self, root: &Path, _: &str) -> SensorVerdict {
+        let fact = match read_sensor_file(root, &self.path) {
+            Ok(actual) if actual == *self.expected => return SensorVerdict::pass(),
+            Ok(_) => "content differs from the reference".into(),
+            Err(e) => e,
+        };
+        SensorVerdict::fail(vec![OpenGoal {
+            id: self.name().into(),
+            sensor_name: self.name().into(),
+            summary: format!("{} must match the evaluator reference exactly", self.path),
+            facts: vec![fact],
+            forbidden_shortcuts: Vec::new(),
+        }])
+    }
+}
+
+/// Runs an explicitly trusted host command. Its exit status is only as
+/// reliable as the code, scripts and configuration that it loads.
 pub struct CommandSensor {
     name: String,
     command: String,
+    extra_scrubbed_envs: Vec<String>,
+    cancel_flag: Option<Arc<AtomicBool>>,
 }
 
 impl CommandSensor {
@@ -100,7 +211,19 @@ impl CommandSensor {
         Self {
             name: name.into(),
             command: command.into(),
+            extra_scrubbed_envs: Vec::new(),
+            cancel_flag: None,
         }
+    }
+
+    pub fn with_scrubbed_envs(mut self, envs: impl IntoIterator<Item = String>) -> Self {
+        self.extra_scrubbed_envs.extend(envs);
+        self
+    }
+
+    pub fn with_cancel_flag(mut self, flag: Arc<AtomicBool>) -> Self {
+        self.cancel_flag = Some(flag);
+        self
     }
 }
 
@@ -110,93 +233,69 @@ impl Sensor for CommandSensor {
     }
 
     fn verify(&self, workspace_root: &Path, _final_response: &str) -> SensorVerdict {
-        let mut child = match Command::new("sh")
-            .arg("-c")
-            .arg(&self.command)
-            .current_dir(workspace_root)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-        {
-            Ok(c) => c,
-            Err(e) => {
-                return SensorVerdict::fail(vec![OpenGoal {
-                    id: format!("{}:spawn", self.name),
+        let outcome = run_bounded_process(
+            HOST_SHELL,
+            &["-c", &self.command],
+            workspace_root,
+            VERIFICATION_TIMEOUT,
+            &self.extra_scrubbed_envs,
+            self.cancel_flag.as_deref(),
+        );
+
+        match outcome {
+            Ok(out) if out.success => SensorVerdict::pass(),
+            Ok(out) => {
+                let mut facts = vec![format!("exit_code: {:?}", out.exit_code)];
+                for (name, text, tail) in [
+                    ("stderr", &out.stderr, STDERR_TAIL_LINES),
+                    ("stdout", &out.stdout, STDOUT_TAIL_LINES),
+                ] {
+                    if let Some(summary) = summarize_stream_head_tail(name, text, STREAM_HEAD_LINES, tail) {
+                        facts.push(summary);
+                    }
+                }
+                SensorVerdict::fail(vec![OpenGoal {
+                    id: format!("{}:exit_zero", self.name),
                     sensor_name: self.name.clone(),
-                    summary: format!("Command `{}` failed to launch", self.command),
-                    facts: vec![format!("spawn error: {e}")],
-                    forbidden_shortcuts: vec![],
-                }]);
+                    summary: format!("Command `{}` must exit with code 0", self.command),
+                    facts,
+                    forbidden_shortcuts: vec![
+                        "Never skip, delete, or weaken tests to satisfy this command.".to_string(),
+                    ],
+                }])
             }
-        };
-
-        let deadline = Instant::now() + Duration::from_secs(60);
-        let out = loop {
-            match child.try_wait() {
-                Ok(Some(_)) => match child.wait_with_output() {
-                    Ok(o) => break o,
-                    Err(e) => {
-                        return SensorVerdict::fail(vec![OpenGoal {
-                            id: format!("{}:wait", self.name),
-                            sensor_name: self.name.clone(),
-                            summary: format!("Command `{}` wait failed", self.command),
-                            facts: vec![format!("wait error: {e}")],
-                            forbidden_shortcuts: vec![],
-                        }]);
-                    }
-                },
-                Ok(None) => {
-                    if Instant::now() >= deadline {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        return SensorVerdict::fail(vec![OpenGoal {
-                            id: format!("{}:timeout", self.name),
-                            sensor_name: self.name.clone(),
-                            summary: format!("Command `{}` must finish within 60s", self.command),
-                            facts: vec!["timed out after 60s (possible infinite loop)".to_string()],
-                            forbidden_shortcuts: vec![
-                                "Fix the non-terminating loop instead of disabling the test."
-                                    .to_string(),
-                            ],
-                        }]);
-                    }
-                    thread::sleep(Duration::from_millis(20));
-                }
-                Err(e) => {
-                    return SensorVerdict::fail(vec![OpenGoal {
-                        id: format!("{}:status", self.name),
-                        sensor_name: self.name.clone(),
-                        summary: format!("Command `{}` status failed", self.command),
-                        facts: vec![format!("error: {e}")],
-                        forbidden_shortcuts: vec![],
-                    }]);
-                }
-            }
-        };
-
-        if out.status.success() {
-            SensorVerdict::pass()
-        } else {
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            let snippet = format!("{stdout}\n{stderr}")
-                .lines()
-                .take(20)
-                .collect::<Vec<_>>()
-                .join("\n");
-            SensorVerdict::fail(vec![OpenGoal {
-                id: format!("{}:exit_zero", self.name),
+            Err(ProcessFailure::Spawn(e)) => SensorVerdict::fail(vec![OpenGoal {
+                id: format!("{}:spawn", self.name),
                 sensor_name: self.name.clone(),
-                summary: format!("Command `{}` must exit with code 0", self.command),
-                facts: vec![
-                    format!("exit_code: {:?}", out.status.code()),
-                    format!("output_head:\n{snippet}"),
-                ],
+                summary: format!("Command `{}` failed to launch", self.command),
+                facts: vec![format!("spawn error: {e}")],
+                forbidden_shortcuts: vec![],
+            }]),
+            Err(ProcessFailure::Cancelled) => SensorVerdict::fail(vec![OpenGoal {
+                id: format!("{}:cancelled", self.name),
+                sensor_name: self.name.clone(),
+                summary: format!("Command `{}` cancelled by user", self.command),
+                facts: vec!["cancelled".to_string()],
+                forbidden_shortcuts: vec![],
+            }]),
+            Err(ProcessFailure::TimedOut(secs)) => SensorVerdict::fail(vec![OpenGoal {
+                id: format!("{}:timeout", self.name),
+                sensor_name: self.name.clone(),
+                summary: format!("Command `{}` must finish within {secs}s", self.command),
+                facts: vec![format!(
+                    "timed out after {secs}s (process group terminated)"
+                )],
                 forbidden_shortcuts: vec![
-                    "Never skip, delete, or weaken tests to satisfy this command.".to_string(),
+                    "Fix the non-terminating loop instead of disabling the test.".to_string(),
                 ],
-            }])
+            }]),
+            Err(ProcessFailure::Wait(e)) => SensorVerdict::fail(vec![OpenGoal {
+                id: format!("{}:status", self.name),
+                sensor_name: self.name.clone(),
+                summary: format!("Command `{}` status failed", self.command),
+                facts: vec![format!("error: {e}")],
+                forbidden_shortcuts: vec![],
+            }]),
         }
     }
 }

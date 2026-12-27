@@ -11,4 +11,5 @@ pub mod capability;
 pub mod card;
 pub mod ir;
 pub mod message;
+pub mod process;
 pub mod proof;

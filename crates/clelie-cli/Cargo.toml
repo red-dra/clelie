@@ -17,8 +17,15 @@ clelie-providers = { path = "../clelie-providers" }
 clelie-router = { path = "../clelie-router" }
 clelie-sensors = { path = "../clelie-sensors" }
 clelie-trace = { path = "../clelie-trace" }
+clelie-world = { path = "../clelie-world" }
+libc.workspace = true
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 ratatui.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 tachyonfx.workspace = true
 tokio.workspace = true
+toml.workspace = true
+unicode-segmentation = "1"
+url = "2"
 uuid.workspace = true

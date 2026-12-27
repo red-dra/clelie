@@ -1,16 +1,16 @@
-//! Zero-loss filesystem JSONL trace recorder for Clelie.
-//!
-//! Designed from day one to bridge the Inner Loop to a future Meta-Harness / Self-Harness
-//! outer optimization loop: every turn, grammar morph, model escalation, and sensor verdict
-//! is persisted verbatim without aggressive scalar compression.
+//! Bounded JSONL event logs. Published events have been written and synced.
+//! Stream deltas are ephemeral. An interrupted run can end in a partial line.
 
 use chrono::{DateTime, Utc};
+use clelie_core::{ir::ToolExecutionResult, process::truncate_utf8_bytes};
 use clelie_core::card::{ActionParadigm, EditGrammar};
-use clelie_core::message::TokenUsage;
+use clelie_core::message::{ContentBlock, TokenUsage};
 use clelie_sensors::goal::SensorVerdict;
 use serde::{Deserialize, Serialize};
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use serde_json::Value;
+use std::fs::{DirBuilder, File, OpenOptions};
+use std::io::{self, BufRead, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use thiserror::Error;
@@ -41,12 +41,20 @@ pub enum TraceEvent {
         edit_grammar: EditGrammar,
         paradigm: ActionParadigm,
         task: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        participants: Vec<String>,
     },
     ThinkingStarted {
         turn: usize,
         card_id: String,
         model: String,
         edit_grammar: EditGrammar,
+        #[serde(default)]
+        estimated_context_tokens: usize,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        offered_peers: Vec<String>,
+        #[serde(default)]
+        compaction_threshold_tokens: usize,
     },
     ModelTurn {
         turn: usize,
@@ -54,15 +62,28 @@ pub enum TraceEvent {
         model: String,
         edit_grammar: EditGrammar,
         tool_calls: usize,
-        text_preview: String,
+        content: Vec<ContentBlock>,
         usage: TokenUsage,
     },
     ToolExecuted {
         turn: usize,
+        call_id: String,
         tool_name: String,
+        arguments: Value,
         ok: bool,
         is_edit_format_failure: bool,
         output_bytes: usize,
+        #[serde(default)]
+        output_truncated: bool,
+        output: String,
+    },
+    Collaboration {
+        turn: usize,
+        call_id: String,
+        from_card: String,
+        to_card: String,
+        action: String,
+        message: String,
     },
     GrammarMorphed {
         turn: usize,
@@ -75,6 +96,12 @@ pub enum TraceEvent {
         turn: usize,
         from_card: String,
         to_card: String,
+        reason: String,
+    },
+    EscalationRolledBack {
+        turn: usize,
+        failed_card: String,
+        restored_card: String,
         reason: String,
     },
     SensorChecked {
@@ -91,6 +118,8 @@ pub enum TraceEvent {
         success: bool,
         total_turns: usize,
         final_card: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stop_reason: Option<String>,
     },
 }
 
@@ -101,10 +130,67 @@ pub struct TraceEnvelope {
     pub event: TraceEvent,
 }
 
+const MAX_TOOL_OUTPUT_KIB: usize = 64;
+const MAX_TOOL_OUTPUT_BYTES: usize = MAX_TOOL_OUTPUT_KIB * 1024;
+
+impl TraceEvent {
+    pub fn tool_executed(turn: usize, arguments: Value, result: &ToolExecutionResult) -> Self {
+        let output_bytes = result.output.len();
+        let prefix = truncate_utf8_bytes(&result.output, MAX_TOOL_OUTPUT_BYTES);
+        let output_truncated = prefix.len() != output_bytes;
+        let output = if output_truncated {
+            format!("{prefix}\n...[trace output truncated at {MAX_TOOL_OUTPUT_KIB} KiB]")
+        } else {
+            prefix.to_owned()
+        };
+        Self::ToolExecuted {
+            turn,
+            call_id: result.call_id.clone(),
+            tool_name: result.tool_name.clone(),
+            arguments,
+            ok: result.ok,
+            is_edit_format_failure: result.is_edit_format_failure,
+            output_bytes,
+            output_truncated,
+            output,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum TraceEnd {
+    Finished,
+    Interrupted,
+    PartialRecord,
+}
+
+/// Stream complete JSONL records. Never silently skip corrupt terminated lines.
+/// Leave any unfinished tail untouched for inspection.
+pub fn replay(mut input: impl BufRead, mut accept: impl FnMut(TraceEnvelope)) -> Result<TraceEnd, TraceError> {
+    let mut line = Vec::new();
+    let mut end = TraceEnd::Interrupted;
+    loop {
+        line.clear();
+        if input.read_until(b'\n', &mut line)? == 0 {
+            return Ok(end);
+        }
+        if !line.ends_with(b"\n") {
+            return Ok(TraceEnd::PartialRecord);
+        }
+        let envelope: TraceEnvelope = serde_json::from_slice(&line)?;
+        end = if matches!(envelope.event, TraceEvent::RunFinished { .. }) {
+            TraceEnd::Finished
+        } else {
+            TraceEnd::Interrupted
+        };
+        accept(envelope);
+    }
+}
+
 pub struct TraceRecorder {
     run_id: String,
     trace_file: PathBuf,
-    events: Vec<TraceEnvelope>,
+    file: Option<File>,
     sink: Option<Arc<dyn EventSink>>,
 }
 
@@ -118,13 +204,18 @@ impl TraceRecorder {
         sink: Option<Arc<dyn EventSink>>,
     ) -> Result<Self, TraceError> {
         let run_id = Uuid::new_v4().to_string();
-        let run_dir = traces_root.as_ref().join(&run_id);
-        fs::create_dir_all(&run_dir)?;
+        let root_ref = traces_root.as_ref();
+        let mut builder = DirBuilder::new();
+        builder.recursive(true).mode(0o700);
+        builder.create(root_ref)?;
+        let run_dir = root_ref.join(&run_id);
+        builder.recursive(false).create(&run_dir)?;
         let trace_file = run_dir.join("trace.jsonl");
+        let file = OpenOptions::new().create_new(true).append(true).mode(0o600).open(&trace_file)?;
         Ok(Self {
             run_id,
             trace_file,
-            events: Vec::new(),
+            file: Some(file),
             sink,
         })
     }
@@ -137,10 +228,6 @@ impl TraceRecorder {
         &self.trace_file
     }
 
-    pub fn events(&self) -> &[TraceEnvelope] {
-        &self.events
-    }
-
     pub fn emit_stream_delta(&self, card_id: &str, delta: &str, is_thinking: bool) {
         if let Some(sink) = &self.sink {
             sink.on_stream_delta(card_id, delta, is_thinking);
@@ -148,20 +235,67 @@ impl TraceRecorder {
     }
 
     pub fn record(&mut self, event: TraceEvent) -> Result<(), TraceError> {
+        let envelope = TraceEnvelope { timestamp: Utc::now(), event };
+        let mut line = serde_json::to_vec(&envelope)?;
+        line.push(b'\n');
+        // A failed append may leave a partial record. Stop this recorder
+        // permanently so no later event can turn that tail into a middle line.
+        let mut file = self.file.take().ok_or_else(|| io::Error::other("previous trace write failed"))?;
+        file.write_all(&line)?;
+        file.sync_data()?;
+        self.file = Some(file);
         if let Some(sink) = &self.sink {
-            sink.on_event(&event);
+            sink.on_event(&envelope.event);
         }
-        let envelope = TraceEnvelope {
-            timestamp: Utc::now(),
-            event,
-        };
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.trace_file)?;
-        let line = serde_json::to_string(&envelope)?;
-        writeln!(file, "{line}")?;
-        self.events.push(envelope);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clelie_core::capability::Provenance;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    fn event() -> TraceEvent {
+        let output = "界".repeat(MAX_TOOL_OUTPUT_BYTES / "界".len() + 1);
+        TraceEvent::tool_executed(1, Value::Null, &ToolExecutionResult {
+            call_id: "example".into(), tool_name: "read_file".into(), ok: true,
+            is_edit_format_failure: false, output, provenance: Provenance::TrustedUser,
+        })
+    }
+
+    #[test]
+    fn replay_only_accepts_complete_records() {
+        let mut data = serde_json::to_vec(&TraceEnvelope { timestamp: Utc::now(), event: event() }).unwrap();
+        data.push(b'\n');
+        assert_eq!(replay(&data[..], |_| {}).unwrap(), TraceEnd::Interrupted);
+        data.extend_from_slice(b"{\"timestamp\":");
+        let mut count = 0;
+        let end = replay(&data[..], |row| {
+            count += 1;
+            let TraceEvent::ToolExecuted { output_truncated, output_bytes, output, .. } = row.event else { panic!() };
+            assert!(output_truncated && output_bytes > MAX_TOOL_OUTPUT_BYTES);
+            assert!(output.ends_with("KiB]"));
+        }).unwrap();
+        assert_eq!((count, end), (1, TraceEnd::PartialRecord));
+        data.push(b'\n');
+        assert!(replay(&data[..], |_| {}).is_err());
+    }
+
+    #[test]
+    fn failed_write_never_reaches_live_sink() {
+        struct Sink(AtomicBool);
+        impl EventSink for Sink {
+            fn on_event(&self, _: &TraceEvent) { self.0.store(true, Ordering::SeqCst); }
+        }
+        let sink = Arc::new(Sink(AtomicBool::new(false)));
+        let base = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let mut recorder = TraceRecorder::create_with_sink(&base, Some(sink.clone())).unwrap();
+        recorder.file = Some(File::open(recorder.trace_file()).unwrap()); // read-only
+        assert!(recorder.record(event()).is_err());
+        assert!(recorder.record(event()).is_err());
+        assert!(!sink.0.load(Ordering::SeqCst));
+        std::fs::remove_dir_all(base).unwrap();
     }
 }

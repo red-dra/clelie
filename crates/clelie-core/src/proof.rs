@@ -95,13 +95,17 @@ impl PrivilegeProof {
     }
 }
 
-/// Proof-gated sensitive sink signature:
-/// It is a **compile error** to call this with `Tainted<String>` or `QuarantinedToken`.
-pub fn prove_sensitive_action<'a>(
-    payload: Clean<&'a str>,
-    _auth: &PrivilegedToken,
+/// Proof-gated CaMeL Split-Brain handoff witness:
+/// Compiles ONLY when the caller proves:
+/// 1. The payload has been declassified into `Clean<String>`,
+/// 2. The reader held a `QuarantinedToken`, AND
+/// 3. The downstream executor holds a `PrivilegedToken`.
+pub fn prove_split_brain_handoff<'a>(
+    clean_brief: &'a Clean<String>,
+    _reader_proof: QuarantinedToken,
+    _planner_proof: PrivilegedToken,
 ) -> &'a str {
-    payload.into_inner()
+    clean_brief.as_ref()
 }
 
 /// Polymorphic Prompt Assembling (PPA) boundary guard:
@@ -114,19 +118,48 @@ pub struct PpaBoundary {
 
 impl PpaBoundary {
     pub fn new(tag: impl Into<String>) -> Self {
-        Self { tag: tag.into() }
+        let candidate = tag.into();
+        let valid = !candidate.is_empty()
+            && candidate
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+        let tag = if valid {
+            candidate
+        } else {
+            "CLELIE_BOUNDARY".to_string()
+        };
+        Self { tag }
     }
 
     pub fn tag(&self) -> &str {
         &self.tag
     }
 
-    /// Sanitizes any forged delimiter occurrences and wraps the payload as inert data.
+    /// Sanitizes any forged delimiter occurrences (case-insensitively) and wraps the payload as inert data.
     pub fn wrap_untrusted_output(&self, raw: &str) -> String {
-        let scrubbed = raw.replace(&self.tag, "[SCRUBBED_BOUNDARY_NONCE]");
+        let tag_bytes = self.tag.as_bytes();
+        let tag_len = tag_bytes.len();
+        let bytes = raw.as_bytes();
+        let mut scrubbed = String::with_capacity(raw.len());
+        let mut last = 0;
+        let mut i = 0;
+        while i + tag_len <= bytes.len() {
+            if bytes[i..i + tag_len].eq_ignore_ascii_case(tag_bytes) {
+                scrubbed.push_str(&raw[last..i]);
+                scrubbed.push_str("[SCRUBBED_BOUNDARY_NONCE]");
+                i += tag_len;
+                last = i;
+            } else {
+                i += 1;
+            }
+        }
+        scrubbed.push_str(&raw[last..]);
         format!("<{0}>\n{scrubbed}\n</{0}>", self.tag)
     }
 }
+
+mod workspace;
+pub use workspace::{VerifiedWorkspacePath, WorkspaceRoot};
 
 // --- Compile-time zero-overhead witness proofs (checked by rustc on every build!) ---
 const _: () = {

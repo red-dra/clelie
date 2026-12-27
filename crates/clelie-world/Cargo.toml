@@ -1,0 +1,17 @@
+[package]
+name = "clelie-world"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clelie-core = { path = "../clelie-core" }
+clelie-providers = { path = "../clelie-providers" }
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
+uuid.workspace = true

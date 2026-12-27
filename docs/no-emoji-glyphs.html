@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Clelie — No-Emoji Terminal Glyph Styles</title>
+<style>
+  :root {
+    --bg: #070a0e;
+    --card: #0d131a;
+    --border: #23575a;
+    --text: #e4f7f5;
+    --muted: #7aa3a1;
+    --cyan: #66fcf1;
+    --teal: #45a29e;
+    --pink: #ff2e93;
+    --gold: #ffd166;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    max-width: 920px;
+    margin: 0 auto;
+    padding: 26px 18px 60px;
+  }
+  h1 { font-size: 1.9rem; margin-bottom: 6px; color: var(--cyan); }
+  .sub { color: var(--muted); font-size: 1.02rem; margin-bottom: 18px; }
+
+  .why {
+    background: linear-gradient(135deg, rgba(102,252,241,0.12), rgba(255,46,147,0.1));
+    border: 2px solid var(--cyan);
+    border-radius: 16px;
+    padding: 14px 18px;
+    margin-bottom: 20px;
+    font-size: 0.93rem;
+  }
+  .why b { color: var(--cyan); }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(390px, 1fr));
+    gap: 15px;
+  }
+  @media (max-width: 500px) {
+    .grid { grid-template-columns: 1fr; }
+  }
+  .skin {
+    background: var(--card);
+    border: 1.5px solid var(--border);
+    border-radius: 16px;
+    padding: 16px;
+    transition: border-color 0.2s, box-shadow 0.2s;
+  }
+  .skin:hover {
+    border-color: var(--cyan);
+    box-shadow: 0 0 28px rgba(102,252,241,0.14);
+  }
+  .head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 8px;
+  }
+  .num {
+    font-size: 0.72rem;
+    font-weight: 800;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: rgba(102,252,241,0.15);
+    color: var(--cyan);
+    text-transform: uppercase;
+  }
+  .tag { font-size: 0.76rem; color: var(--gold); font-weight: 700; }
+  .skin h2 { font-size: 1.12rem; margin-bottom: 5px; }
+  .desc { font-size: 0.83rem; color: var(--muted); margin-bottom: 11px; }
+
+  .preview {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+    background: #05070a;
+    border: 1px solid #1b383b;
+    border-radius: 11px;
+    padding: 12px 13px;
+    font-size: 0.81rem;
+    line-height: 1.55;
+    white-space: pre;
+    overflow-x: auto;
+  }
+  .c { color: var(--cyan); font-weight: 700; }
+  .p { color: var(--pink); font-weight: 700; }
+  .t { color: var(--teal); }
+  .m { color: var(--muted); }
+  .g { color: var(--gold); font-weight: 700; }
+</style>
+</head>
+<body>
+
+  <h1>✦ Ditching Emojis: 4 Cleaner Terminal Styles</h1>
+  <p class="sub">Emojis can look cartoonish and take 2 weird columns in terminals. Every option below is <b>razor-sharp &amp; 1-column exact</b>:</p>
+
+  <div class="why">
+    <b>⚡ Bonus Win:</b> All 4 styles below work on <b>every Mac terminal out of the box</b> (zero extra fonts to install) and never misalign mouse clicks!
+  </div>
+
+  <div class="grid">
+    <!-- Option 1 -->
+    <div class="skin">
+      <div class="head"><span class="num">Option 1</span><span class="tag">★ Best Fit for Midnight Mycelium</span></div>
+      <h2>Astral &amp; Alchemy Sigils</h2>
+      <p class="desc">Crisp geometric math symbols (<code>◈ ◉ ✦ ⌬ ⧗ ∿ ▸ ↝</code>). Mysterious, surreal, zero cartoon vibes.</p>
+      <div class="preview"><span class="c">◈ clelie ✦ midnight mycelium</span>
+<span class="c">[◉ Solo]</span> <span class="m">[✦ Relay]</span> <span class="p">[⌬ Shell:OFF]</span> <span class="t">[▾ Thoughts]</span>
+<span class="t">∿</span> <span class="m">▾ Thinking spore (2 lines):</span>
+<span class="m">  · verified HashSpan 12:a3..14:0f</span>
+<span class="p">⌬</span> <span class="p">[MORPH]</span> Hashline ↝ StrReplace
+<span class="c">✦</span> <span class="c">[PROVED]</span> ProvedGate crystallized (0 goals)
+<span class="c">◈</span> Fixed triple(x) -&gt; x * 3▍</div>
+    </div>
+
+    <!-- Option 2 -->
+    <div class="skin">
+      <div class="head"><span class="num">Option 2</span><span class="tag">Living Organic Dots</span></div>
+      <h2>Braille Spore Matrix</h2>
+      <p class="desc">Uses 8-dot Braille sub-pixels (<code>⠋ ⠙ ⠿ ⣿ ⠁ ⊶</code>) that ripple like living glowing spores.</p>
+      <div class="preview"><span class="c">⣿ clelie :: spore matrix</span>
+<span class="c">[⠿ Solo]</span> <span class="m">[⠶ Relay]</span> <span class="p">[⚿ Shell:OFF]</span> <span class="t">[▾ Thoughts]</span>
+<span class="t">⠇</span> <span class="m">▾ Spore trace (2 lines):</span>
+<span class="m">  ⠁ verified HashSpan 12:a3..14:0f</span>
+<span class="p">⊶</span> <span class="p">[MORPH]</span> Hashline -&gt; StrReplace
+<span class="c">⣿</span> <span class="c">[PROVED]</span> ProvedGate locked (0 goals)
+<span class="c">⠿</span> Fixed triple(x) -&gt; x * 3▍</div>
+    </div>
+
+    <!-- Option 3 -->
+    <div class="skin">
+      <div class="head"><span class="num">Option 3</span><span class="tag">Zen of Python Pure</span></div>
+      <h2>Swiss Typographic ASCII</h2>
+      <p class="desc">Zero symbols—pure brackets, colons, &amp; bioluminescent color (<code>:: &gt;&gt; [OK] [~]</code>). Ultra-minimal.</p>
+      <div class="preview"><span class="c">:: clelie // midnight mycelium</span>
+<span class="c">[Solo]</span> <span class="m">[Relay]</span> <span class="p">[Shell:OFF]</span> <span class="t">[Thoughts:OPEN]</span>
+<span class="m">.. [-] Thinking (2 lines):</span>
+<span class="m">   | verified HashSpan 12:a3..14:0f</span>
+<span class="p">&lt;&gt; [MORPH]</span> Hashline -&gt; StrReplace
+<span class="c">== [PROVED]</span> ProvedGate locked (0 goals)
+<span class="c">&gt;&gt;</span> Fixed triple(x) -&gt; x * 3_</div>
+    </div>
+
+    <!-- Option 4 -->
+    <div class="skin">
+      <div class="head"><span class="num">Option 4</span><span class="tag">Sci-Fi Synth Hardware</span></div>
+      <h2>Block &amp; Lattice Bars</h2>
+      <p class="desc">Precision hardware meters &amp; box-drawing rails (<code>▐ ░▒▓█ ├─ ╰─ ■ □</code>) like a Teenage Engineering synth.</p>
+      <div class="preview"><span class="c">▐▓▌ clelie ─══─ cockpit</span>
+<span class="c">[■ Solo]</span> <span class="m">[□ Relay]</span> <span class="p">[▐ Shell:OFF]</span> <span class="t">[▾ Thoughts]</span>
+<span class="m">├─ ▾ Thinking (2 lines)</span>
+<span class="m">│  ╰─ verified HashSpan 12:a3..14:0f</span>
+<span class="p">╠═ [MORPH]</span> Hashline ──▶ StrReplace
+<span class="c">▐█ [PROVED]</span> ProvedGate ▓▓▓▓▓ 100%
+<span class="c">▐▌</span> Fixed triple(x) -&gt; x * 3█</div>
+    </div>
+  </div>
+
+</body>
+</html>

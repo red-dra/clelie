@@ -16,6 +16,23 @@ pub enum ProviderError {
     Parse(String),
     #[error("unsupported provider configuration: {0}")]
     UnsupportedProvider(String),
+    #[error("ChatGPT needs sign-in. Open Models → OpenAI to reconnect through Codex.")]
+    ChatGptSignInRequired,
+    #[error("ChatGPT via Codex: {0}")]
+    Codex(String),
+    #[error("Antigravity needs sign-in. Open Models → Antigravity to reconnect.")]
+    AgySignInRequired,
+    #[error("Antigravity via agy: {0}")]
+    Agy(&'static str),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountModel {
+    pub model: String,
+    pub display_name: String,
+    #[serde(default)]
+    pub(crate) hidden: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -34,6 +51,8 @@ pub struct CompletionRequest {
 pub struct CompletionResponse {
     pub content: Vec<ContentBlock>,
     pub usage: TokenUsage,
+    #[serde(default)]
+    pub truncated_by_max_tokens: bool,
 }
 
 impl CompletionResponse {
@@ -41,7 +60,9 @@ impl CompletionResponse {
         self.content
             .iter()
             .filter_map(|b| match b {
-                ContentBlock::ToolUse { id, name, input } => Some(ToolInvocation {
+                ContentBlock::ToolUse {
+                    id, name, input, ..
+                } => Some(ToolInvocation {
                     call_id: id.clone(),
                     tool_name: name.clone(),
                     arguments: input.clone(),
@@ -52,14 +73,7 @@ impl CompletionResponse {
     }
 
     pub fn text(&self) -> String {
-        self.content
-            .iter()
-            .filter_map(|b| match b {
-                ContentBlock::Text { text } => Some(text.as_str()),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
+        clelie_core::message::public_text(&self.content)
     }
 }
 
@@ -88,7 +102,7 @@ pub trait ModelProvider: Send + Sync {
         let resp = self.complete(request).await?;
         for block in &resp.content {
             match block {
-                ContentBlock::Thinking { thinking } => {
+                ContentBlock::Thinking { thinking, .. } => {
                     on_delta(StreamDelta::Thinking(thinking.clone()))
                 }
                 ContentBlock::Text { text } => on_delta(StreamDelta::Text(text.clone())),

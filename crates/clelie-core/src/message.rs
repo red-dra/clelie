@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// Shared approximation for message size and the history byte budget.
+pub const ESTIMATED_BYTES_PER_TOKEN: usize = 4;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
@@ -17,11 +20,15 @@ pub enum ContentBlock {
     },
     Thinking {
         thinking: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thought_signature: Option<String>,
     },
     ToolUse {
         id: String,
         name: String,
         input: Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thought_signature: Option<String>,
     },
     ToolResult {
         tool_use_id: String,
@@ -35,6 +42,18 @@ pub enum ContentBlock {
 pub struct Message {
     pub role: Role,
     pub content: Vec<ContentBlock>,
+}
+
+/// Join only public text blocks in the order supplied by the provider.
+pub fn public_text(content: &[ContentBlock]) -> String {
+    content
+        .iter()
+        .filter_map(|b| match b {
+            ContentBlock::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 impl Message {
@@ -69,30 +88,37 @@ impl Message {
         }
     }
 
-    pub fn text_summary(&self) -> String {
-        self.content
-            .iter()
-            .filter_map(|b| match b {
-                ContentBlock::Text { text } => Some(text.as_str()),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
+    /// Batches all tool results for a multi-call assistant turn into a single `Role::Tool` message.
+    pub fn tool_results(results: Vec<ContentBlock>) -> Self {
+        Self {
+            role: Role::Tool,
+            content: results,
+        }
     }
 
-    /// Rough token estimator (~4 chars per token) for prefix-budget decisions.
+    pub fn has_tool_use(&self) -> bool {
+        self.content
+            .iter()
+            .any(|b| matches!(b, ContentBlock::ToolUse { .. }))
+    }
+
+    pub fn text_summary(&self) -> String {
+        public_text(&self.content)
+    }
+
+    /// Rough byte-based token estimator for prefix-budget decisions.
     pub fn estimated_tokens(&self) -> usize {
-        let chars: usize = self
+        let bytes: usize = self
             .content
             .iter()
             .map(|b| match b {
                 ContentBlock::Text { text } => text.len(),
-                ContentBlock::Thinking { thinking } => thinking.len(),
+                ContentBlock::Thinking { thinking, .. } => thinking.len(),
                 ContentBlock::ToolUse { name, input, .. } => name.len() + input.to_string().len(),
                 ContentBlock::ToolResult { content, .. } => content.len(),
             })
             .sum();
-        (chars / 4).max(1)
+        (bytes / ESTIMATED_BYTES_PER_TOKEN).max(1)
     }
 }
 

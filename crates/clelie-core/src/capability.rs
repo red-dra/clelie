@@ -1,4 +1,6 @@
 use crate::card::PrivilegeTier;
+use crate::ir::{CanonicalTool, ToolInvocation};
+use crate::proof::PrivilegeProof;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use thiserror::Error;
@@ -11,7 +13,7 @@ pub enum Provenance {
     TrustedUser,
     /// Read from the local project workspace (semi-trusted, may contain untrusted comments/deps).
     WorkspaceFile { path: String },
-    /// Originated from external/untrusted I/O (web pages, emails, external APIs, untrusted logs).
+    /// Originated from external/untrusted I/O (web pages, emails, external MCP/APIs, untrusted logs).
     UntrustedExternal { source: String },
 }
 
@@ -36,32 +38,71 @@ pub enum CapabilityError {
     NonMonotonicAttenuation { capability: String },
 }
 
-/// Unforgeable compile-time witness proving a tool call passed [`CapabilitySet::authorize_proof`].
-/// Required by `ToolProjector::execute`, making unauthorized tool execution a compile error.
-#[derive(Debug, Clone, Copy)]
-pub struct AuthorizedToolCall(());
+/// Unforgeable, non-`Copy`, non-`Clone` compile-time witness binding BOTH a specific
+/// `&'a ToolInvocation` AND its resolved [`CanonicalTool`] to a passed
+/// [`CapabilitySet::authorize_invocation`] check.
+#[derive(Debug)]
+pub struct AuthorizedToolCall<'a> {
+    invocation: &'a ToolInvocation,
+    canonical: CanonicalTool,
+}
 
-const _: () = {
-    assert!(std::mem::size_of::<AuthorizedToolCall>() == 0);
-};
+impl<'a> AuthorizedToolCall<'a> {
+    pub fn invocation(&self) -> &'a ToolInvocation {
+        self.invocation
+    }
+
+    pub fn canonical(&self) -> &CanonicalTool {
+        &self.canonical
+    }
+}
 
 /// Deterministic capability grant with strict monotonic attenuation.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CapabilitySet {
     allowed: BTreeSet<String>,
     sensitive_sinks: BTreeSet<String>,
+    /// Explicit local session policy. Never import this from serialized grants.
+    #[serde(skip)]
+    trust_shell_output: bool,
 }
 
 impl CapabilitySet {
     pub fn new(allowed: impl IntoIterator<Item = impl Into<String>>) -> Self {
         let mut sensitive_sinks = BTreeSet::new();
-        for sink in ["exec:shell", "net:egress:write", "fs:delete"] {
+        for sink in [
+            "fs:write",
+            "fs:delete",
+            "exec:shell",
+            "exec:sandbox_code",
+            "net:egress:write",
+        ] {
             sensitive_sinks.insert(sink.to_string());
         }
         Self {
             allowed: allowed.into_iter().map(Into::into).collect(),
             sensitive_sinks,
+            trust_shell_output: false,
         }
+    }
+
+    /// Permit an already authorized owner to keep working after a shell result.
+    /// This grants no new tools and preserves the original provenance on the session.
+    pub fn with_trusted_shell_output(mut self) -> Self {
+        self.trust_shell_output = self.is_granted("exec:shell");
+        self
+    }
+
+    pub fn is_granted(&self, capability: &str) -> bool {
+        self.allowed.contains(capability)
+    }
+
+    pub fn granted_capabilities(&self) -> &BTreeSet<String> {
+        &self.allowed
+    }
+
+    fn is_sensitive_sink(&self, capability: &str) -> bool {
+        self.sensitive_sinks.contains(capability) || capability.starts_with("mcp:")
     }
 
     /// Creates a child capability set, strictly enforcing monotonic attenuation
@@ -78,37 +119,46 @@ impl CapabilitySet {
             child_allowed.insert(cap);
         }
         Ok(Self {
+            trust_shell_output: self.trust_shell_output && child_allowed.contains("exec:shell"),
             allowed: child_allowed,
             sensitive_sinks: self.sensitive_sinks.clone(),
         })
     }
 
     /// Deterministically checks whether an agent at `tier` with current `context_taint`
-    /// may invoke `capability`.
-    pub fn authorize(
+    /// may invoke `canonical`. Derives capability ID and side-effecting classification directly
+    /// from `canonical` so callers cannot pass mismatched flags.
+    pub fn authorize_canonical(
         &self,
-        capability: &str,
-        is_side_effecting: bool,
+        canonical: &CanonicalTool,
         tier: PrivilegeTier,
         context_taint: Option<&Provenance>,
     ) -> Result<(), CapabilityError> {
-        if !self.allowed.contains(capability) {
-            return Err(CapabilityError::NotGranted {
-                capability: capability.to_string(),
-            });
+        let capability = canonical.capability_id();
+        let is_side_effecting = canonical.is_side_effecting();
+
+        if !self.allowed.contains(&capability) {
+            return Err(CapabilityError::NotGranted { capability });
         }
 
-        if tier == PrivilegeTier::Quarantined && is_side_effecting {
-            return Err(CapabilityError::QuarantinedSideEffect {
-                capability: capability.to_string(),
-            });
+        match PrivilegeProof::prove(tier) {
+            PrivilegeProof::Quarantined(_) if is_side_effecting => {
+                return Err(CapabilityError::QuarantinedSideEffect { capability });
+            }
+            PrivilegeProof::Privileged(_) => {}
+            PrivilegeProof::Quarantined(_) => {}
         }
 
         if let Some(Provenance::UntrustedExternal { source }) = context_taint {
-            if self.sensitive_sinks.contains(capability) {
+            if self.trust_shell_output && source == "run_command"
+                && matches!(canonical, CanonicalTool::WriteFile | CanonicalTool::EditFile | CanonicalTool::RunCommand)
+            {
+                return Ok(());
+            }
+            if is_side_effecting || self.is_sensitive_sink(&capability) {
                 return Err(CapabilityError::TaintViolation {
                     source_label: source.clone(),
-                    capability: capability.to_string(),
+                    capability,
                 });
             }
         }
@@ -116,16 +166,19 @@ impl CapabilitySet {
         Ok(())
     }
 
-    /// Proof-producing authorization gate: mints an unforgeable [`AuthorizedToolCall`] witness
-    /// ONLY when capability grant, privilege tier, and CaMeL taint rules all hold.
-    pub fn authorize_proof(
+    /// Proof-producing authorization gate: mints an unforgeable [`AuthorizedToolCall`]
+    /// bound to BOTH `invocation` and its resolved `canonical` tool.
+    pub fn authorize_invocation<'a>(
         &self,
-        capability: &str,
-        is_side_effecting: bool,
+        invocation: &'a ToolInvocation,
+        canonical: CanonicalTool,
         tier: PrivilegeTier,
         context_taint: Option<&Provenance>,
-    ) -> Result<AuthorizedToolCall, CapabilityError> {
-        self.authorize(capability, is_side_effecting, tier, context_taint)?;
-        Ok(AuthorizedToolCall(()))
+    ) -> Result<AuthorizedToolCall<'a>, CapabilityError> {
+        self.authorize_canonical(&canonical, tier, context_taint)?;
+        Ok(AuthorizedToolCall {
+            invocation,
+            canonical,
+        })
     }
 }

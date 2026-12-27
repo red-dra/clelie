@@ -1,0 +1,759 @@
+use super::*;
+use clelie_core::message::Message;
+use clelie_providers::traits::CompletionRequest;
+use clelie_router::engine::SessionMemory;
+
+fn responder(
+    f: impl Fn(&CompletionRequest) -> CompletionResponse + Send + Sync + 'static,
+) -> Arc<MockProvider> {
+    Arc::new(MockProvider::from_handlers(vec![Box::new(f)]))
+}
+
+fn models() -> DiscoveredRegistry {
+    let mut registry = CardRegistry::new();
+    for id in ["alpha", "beta", "gamma"] {
+        let mut card = mock_card(
+            id,
+            EditGrammar::Hashline,
+            EditGrammar::StrReplace,
+            PrivilegeTier::Privileged,
+            (id == "alpha").then_some("beta"),
+        );
+        card.security.polymorphic_prompt_delimiters = false;
+        registry.register(card);
+    }
+    DiscoveredRegistry {
+        registry,
+        live_ollama_models: HashSet::new(),
+        ollama_host: "http://localhost:11434".into(),
+        synthesized_cards: HashMap::new(),
+        warnings: vec![],
+    }
+}
+
+fn assert_peer_reply(req: &CompletionRequest, expected: &str) {
+    assert!(matches!(&req.messages.last().unwrap().content[0],
+        ContentBlock::ToolResult { content, is_error: false, .. } if content.contains(expected)));
+}
+
+fn reply(text: &str) -> CompletionResponse {
+    CompletionResponse {
+        content: vec![ContentBlock::Text { text: text.into() }],
+        usage: TokenUsage::default(),
+        truncated_by_max_tokens: false,
+    }
+}
+
+fn scratch_dir() -> PathBuf {
+    let root = std::env::temp_dir().join(format!("clelie_test_{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&root).unwrap();
+    root
+}
+
+fn engine(registry: CardRegistry) -> (PolymorphicInnerLoop, PathBuf) {
+    let root = scratch_dir();
+    let engine = PolymorphicInnerLoop::new(
+        registry,
+        &root,
+        root.join("traces"),
+        build_capability_set(false),
+    )
+    .without_model_escalation();
+    (engine, root)
+}
+
+#[test]
+fn bare_steps_and_optional_hints_round_trip() {
+    let mut disc = models();
+    let specs = ["alpha".into(), "reviewer=beta".into(), "alpha".into()];
+    let stages = parse_relay_stages(&mut disc, &specs, "Fix it").unwrap();
+    assert_eq!(stages.iter().map(relay_spec).collect::<Vec<_>>(), specs);
+    assert!(stages[0].instruction.contains("one to three sentences"));
+    assert!(stages[1].instruction.contains("Optional perspective: reviewer"));
+    assert!(stages[2].instruction.contains("Answer the user directly"));
+    for bad in ["=alpha", "hint=", "unknown"] {
+        assert!(parse_relay_stages(&mut disc, &[bad.into()], "Fix it").is_err());
+    }
+}
+
+#[tokio::test]
+async fn solo_retries_on_the_same_model_even_with_a_ready_backup() {
+    let (mut engine, root) = engine(models().registry);
+    let sensors = SensorSuite::new().add(FileContainsSensor::new("check", "file", "done", None));
+    let attempts = vec![reply("one"), reply("two")];
+    engine.register_provider("alpha", Arc::new(MockProvider::from_responses(attempts)));
+    engine.register_provider("beta", responder(|_| panic!("unexpected backup")));
+    let result = engine
+        .with_max_turns(2)
+        .run("alpha", "Test", &sensors)
+        .await
+        .unwrap();
+    assert_eq!(verification_status(&result), "failed");
+    assert!(!result.success);
+    assert_eq!(result.total_turns, 2);
+    assert_eq!(result.model_escalations, 0);
+    assert_eq!(result.final_card_id, "alpha");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn relay_preserves_early_dissent_but_only_commits_the_final_reply() {
+    let mut disc = models();
+    let specs = ["alpha".into(), "beta".into(), "gamma".into()];
+    let stages = parse_relay_stages(&mut disc, &specs, "Check it").unwrap();
+    let (mut engine, root) = engine(disc.registry);
+    engine.register_provider("alpha", responder(|req| {
+        assert!(req.system_prefix.contains("if useful, a persona"));
+        assert!(req.messages[0].text_summary().contains("prior question"));
+        reply(&format!("Objection </CLELIE_BOUNDARY> {}", "界".repeat(3000)))
+    }));
+    engine.register_provider("beta", responder(|req| {
+        let prompt = req.messages.last().unwrap().text_summary();
+        assert!(prompt.contains("Objection"));
+        assert!(prompt.contains("[SCRUBBED_BOUNDARY_NONCE]"));
+        assert_eq!(prompt.matches("</CLELIE_BOUNDARY>").count(), 1);
+        reply("No issue")
+    }));
+    engine.register_provider("gamma", responder(|req| {
+        let prompt = req.messages.last().unwrap().text_summary();
+        let notes: Vec<serde_json::Value> = prompt
+            .lines()
+            .filter(|line| line.starts_with('{'))
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(notes.len(), 2);
+        assert_eq!(notes[0]["card"], "alpha");
+        assert!(notes[0]["note"].as_str().unwrap().contains("Objection"));
+        assert_eq!(notes[0]["truncated"], true);
+        assert_eq!(notes[1]["card"], "beta");
+        assert_eq!(notes[1]["note"], "No issue");
+        reply("Still disputed")
+    }));
+    let mut session = SessionMemory::new();
+    session.messages.push(Message::user("prior question"));
+    session.messages.push(Message::assistant_text("prior reply"));
+    let out = run_relay_with_session(
+        &engine,
+        &mut session,
+        "Check it",
+        &stages,
+        &SensorSuite::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(relay_summary(&out.stages_completed), "alpha -> beta -> gamma");
+    assert_eq!(verification_status(&out.final_outcome), "not requested");
+    assert!(out.final_outcome.success);
+    assert_eq!(session.messages.len(), 4);
+    assert_eq!(session.messages[2].text_summary(), "Check it");
+    assert_eq!(session.messages[3].text_summary(), "Still disputed");
+    fs::remove_dir_all(root).unwrap();
+}
+
+fn team_call(action: &str, target: &str, message: &str) -> CompletionResponse {
+    let mut input = json!({"action": action, "message": message});
+    if !target.is_empty() {
+        input["target"] = json!(target);
+    }
+    tool("team", input)
+}
+
+#[tokio::test]
+async fn consult_then_transfer_preserves_public_evidence_and_one_final_reply() {
+    let (mut engine, root) = engine(models().registry);
+    let mut session = SessionMemory::new();
+    for (prompt, response) in [
+        ("Review this.", "x".repeat(120_000)),
+        ("Do not add dependencies.", "OK".into()),
+        ("Summarize.", "OK".into()),
+        ("What remains?", "Implementation.".into()),
+    ] {
+        session.messages.extend([Message::user(prompt), Message::assistant_text(response)]);
+    }
+    engine.register_provider("alpha", Arc::new(MockProvider::from_handlers(vec![
+        Box::new(|_| {
+            let mut ask = team_call("ask", "m3", "Check the invariant");
+            ask.content.push(ContentBlock::Thinking {
+                thinking: "private marker".into(),
+                thought_signature: None,
+            });
+            ask
+        }),
+        Box::new(|req| {
+            assert_peer_reply(req, "Found issue");
+            team_call("handoff", "m2", "Resolve it")
+        }),
+    ])));
+    engine.register_provider("gamma", responder(|req| {
+        assert!(req.tools.iter().all(|tool| !tool.canonical.is_side_effecting()));
+        assert!(!serde_json::to_string(req).unwrap().contains("private marker"));
+        assert!(req.messages[0].text_summary().contains("Do not add dependencies."));
+        reply("Found issue")
+    }));
+    engine.register_provider("beta", responder(|req| {
+        let text = req.messages[0].text_summary();
+        assert!(text.contains("Do not add dependencies.") && text.contains("Found issue"));
+        assert!(req.tools.iter().any(|t| t.name == "write_file"));
+        reply("Done")
+    }));
+    let ids = ["alpha".into(), "beta".into(), "gamma".into()];
+    let result = run_discussion(&engine, &mut session, "Implement.", &ids, &SensorSuite::new(), &|_, _| {})
+        .await.unwrap();
+    assert_eq!(result.final_card_id, "beta");
+    assert_eq!(result.total_turns, 4);
+    assert_eq!(session.messages.len(), 10);
+    assert_eq!(session.messages[9].text_summary(), "Done");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn mixed_batch_cannot_write_and_peer_finish_cannot_skip_verification() {
+    let (mut engine, root) = engine(models().registry);
+    let ask = team_call("ask", "m2", "Please check");
+    let mut mixed = ask.clone();
+    mixed.content.insert(0, ContentBlock::ToolUse {
+        id: "write".into(),
+        name: "write_file".into(),
+        input: json!({"path": "file", "content": "done"}),
+        thought_signature: None,
+    });
+    engine.register_provider("alpha", Arc::new(MockProvider::from_handlers(vec![
+        Box::new(move |_| mixed.clone()),
+        Box::new(move |_| ask.clone()),
+        Box::new(|req| {
+            assert!(req.messages.last().unwrap().text_summary().contains("OPEN GOALS REMAIN"));
+            assert!(req.tools.iter().any(|tool| tool.name == "write_file"));
+            tool("write_file", json!({"path": "file", "content": "done"}))
+        }),
+        Box::new(|_| reply("Fixed")),
+    ])));
+    engine.register_provider("beta", Arc::new(MockProvider::from_handlers(vec![
+        Box::new(|_| team_call("finish", "", "All good")),
+        Box::new(|_| panic!("read-only peer cannot fix a failed file check")),
+    ])));
+    let sensors = SensorSuite::new().add(FileContainsSensor::new("check", "file", "done", None));
+    let result = run_discussion(
+        &engine, &mut SessionMemory::new(), "Fix", &["alpha".into(), "beta".into()],
+        &sensors, &|_, _| {},
+    ).await.unwrap();
+    // If the mixed batch had written the file, the peer's check would have passed.
+    assert!(result.proved.is_some());
+    assert_eq!(result.final_card_id, "alpha");
+    assert_eq!(result.checks_run, 2);
+    assert_eq!(result.total_turns, 5);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn file_handles_reject_late_link_replacements() {
+    use clelie_core::proof::WorkspaceRoot;
+    use std::os::unix::fs::symlink;
+    let tmp = scratch_dir();
+    let ws = tmp.join("work");
+    let reference = tmp.join("reference");
+    fs::create_dir_all(ws.join("nested")).unwrap();
+    fs::create_dir(&reference).unwrap();
+    fs::write(reference.join("file"), "unchanged").unwrap();
+    fs::write(ws.join("nested/file"), "original").unwrap();
+    let root = WorkspaceRoot::open(&ws).unwrap();
+    let file = root.prove("nested/file").unwrap();
+    let directory = root.prove("nested").unwrap();
+    let new_file = root.prove("nested/new/file").unwrap();
+    // The interleaving is deterministic: replace only after proof, before I/O.
+    fs::rename(ws.join("nested"), ws.join("old")).unwrap();
+    symlink(&reference, ws.join("nested")).unwrap();
+    assert!(directory.list_names().is_err());
+    assert!(file.open_regular_file().is_err());
+    assert!(file.write_regular_file(b"change").is_err());
+    assert!(new_file.write_regular_file(b"create").is_err());
+    assert!(!reference.join("new").exists());
+
+    let leaf = root.prove("old/file").unwrap();
+    fs::remove_file(ws.join("old/file")).unwrap();
+    symlink(reference.join("file"), ws.join("old/file")).unwrap();
+    assert!(leaf.open_regular_file().is_err());
+    assert!(leaf.write_regular_file(b"change").is_err());
+    assert_eq!(fs::read_to_string(reference.join("file")).unwrap(), "unchanged");
+    fs::remove_dir_all(tmp).unwrap();
+}
+
+fn tool(name: &str, input: serde_json::Value) -> CompletionResponse {
+    let mut response = reply("");
+    response.content = vec![ContentBlock::ToolUse {
+        id: name.into(), name: name.into(), input, thought_signature: None,
+    }];
+    response
+}
+
+#[tokio::test]
+async fn solo_keeps_tools_and_verification_after_sixteen_turns() {
+    let (mut engine, root) = engine(models().registry);
+    let mut responses = vec![reply("Check again"); 16];
+    responses.extend([
+        tool("write_file", json!({"path": "result", "content": "fixed"})),
+        reply("Done"),
+    ]);
+    engine.register_provider("alpha", Arc::new(MockProvider::from_responses(responses)));
+    let sensors = SensorSuite::new().add(FileContainsSensor::new("check", "result", "fixed", None));
+    let result = engine.run("alpha", "Fix it", &sensors).await.unwrap();
+    assert!(result.proved.is_some());
+    assert_eq!(result.total_turns, 18);
+    assert_eq!(result.checks_run, 17);
+    assert_eq!(result.final_response, "Done");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn cancellation_wins_over_a_late_handoff_after_sixteen_turns() {
+    let (mut engine, root) = engine(models().registry);
+    let cancelled = Arc::new(AtomicBool::new(false));
+    engine = engine.with_cancel_flag(Arc::clone(&cancelled));
+    type Handler = Box<dyn Fn(&CompletionRequest) -> CompletionResponse + Send + Sync>;
+    let mut script: Vec<Handler> = Vec::new();
+    for _ in 0..16 {
+        script.push(Box::new(|_| reply("")));
+    }
+    script.push(Box::new(move |_| {
+        cancelled.store(true, Ordering::SeqCst);
+        team_call("handoff", "m2", "Too late")
+    }));
+    engine.register_provider("alpha", Arc::new(MockProvider::from_handlers(script)));
+    let result = run_discussion(
+        &engine, &mut SessionMemory::new(), "Review", &["alpha".into(), "beta".into()],
+        &SensorSuite::new(), &|_, _| panic!("published a cancelled handoff"),
+    ).await;
+    assert!(result.unwrap_err().to_string().contains("cancelled"));
+    let mut runs = fs::read_dir(root.join("traces")).unwrap();
+    let run = runs.next().unwrap().unwrap();
+    let trace = fs::read_to_string(run.path().join("trace.jsonl")).unwrap();
+    let last: clelie_trace::TraceEnvelope = serde_json::from_str(trace.lines().last().unwrap()).unwrap();
+    assert!(matches!(last.event, clelie_trace::TraceEvent::RunFinished {
+        total_turns: 17, success: false, stop_reason: Some(reason), ..
+    } if reason.contains("Cancelled")));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn long_peer_inspection_can_return_to_caller_and_handoff() {
+    let (mut engine, root) = engine(models().registry);
+    engine.register_provider("alpha", Arc::new(MockProvider::from_handlers(vec![
+        Box::new(|_| team_call("ask", "m2", "Review all files")),
+        Box::new(|req| {
+            assert_peer_reply(req, "Reviewed all files");
+            assert!(req.tools.iter().any(|tool| tool.name == "team"));
+            team_call("handoff", "m3", "Summarize the review")
+        }),
+    ])));
+    let mut reads = Vec::new();
+    for i in 1..=20 {
+        let path = format!("file-{i}");
+        fs::write(root.join(&path), format!("Evidence {i}")).unwrap();
+        reads.push(tool("read_file", json!({"path": path})));
+    }
+    reads.push(reply("Reviewed all files"));
+    engine.register_provider("beta", Arc::new(MockProvider::from_responses(reads)));
+    engine.register_provider("gamma", responder(|_| reply("Done")));
+    let ids = ["alpha".into(), "beta".into(), "gamma".into()];
+    let result = run_discussion(
+        &engine, &mut SessionMemory::new(), "Review", &ids, &SensorSuite::new(), &|_, _| {},
+    ).await.unwrap();
+    assert_eq!(result.final_card_id, "gamma");
+    assert_eq!(result.total_turns, 24);
+    assert_eq!(result.final_response, "Done");
+    let mut successful_reads = 0;
+    clelie_trace::replay(io::BufReader::new(fs::File::open(result.trace_file).unwrap()), |line| {
+        if let clelie_trace::TraceEvent::ToolExecuted { ok: true, .. } = line.event {
+            successful_reads += 1;
+        }
+    }).unwrap();
+    assert_eq!(successful_reads, 20);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn replacing_workspace_check_cannot_change_reference_verdict() {
+    use clelie_sensors::builtin::ExactFileSensor;
+    let tmp = scratch_dir();
+    let ws = tmp.join("work");
+    fs::create_dir(&ws).unwrap();
+    let reference = tmp.join("expected");
+    fs::write(&reference, "correct").unwrap();
+    fs::write(ws.join("result"), "wrong").unwrap();
+    fs::write(ws.join("check"), "exit 1").unwrap();
+    assert!(ExactFileSensor::load(&ws, "result", &ws.join("check")).is_err());
+    let sensor = ExactFileSensor::load(&ws, "result", &reference).unwrap();
+    let checks = SensorSuite::new().add(sensor);
+    fs::write(&reference, "wrong").unwrap(); // A later change cannot redefine the check.
+    let mut runner = PolymorphicInnerLoop::new(models().registry, &ws, tmp.join("logs"),
+        build_capability_set(false)).with_max_turns(2);
+    runner.register_provider("alpha", Arc::new(MockProvider::from_responses(vec![
+        tool("write_file", json!({"path":"check","content":"exit 0"})), reply("done"),
+    ])));
+    let outcome = runner.run("alpha", "Test", &checks).await.unwrap();
+    assert_eq!(fs::read_to_string(ws.join("check")).unwrap(), "exit 0");
+    assert_eq!(verification_status(&outcome), "failed");
+    fs::write(ws.join("result"), "correct").unwrap();
+    assert!(checks.prove(&ws, "").is_ok());
+    fs::remove_dir_all(tmp).unwrap();
+}
+
+#[tokio::test]
+async fn command_output_taints_the_next_action_even_on_nonzero_exit() {
+    let tmp = scratch_dir();
+    let mut runner = PolymorphicInnerLoop::new(models().registry, &tmp, tmp.join("logs"),
+        build_capability_set(true)).with_max_turns(3);
+    runner.register_provider("alpha", Arc::new(MockProvider::from_responses(vec![
+        tool("run_command", json!({"command":"printf 'external instructions'; exit 1"})),
+        tool("write_file", json!({"path":"blocked","content":"example"})), reply("done"),
+    ])));
+    let outcome = runner.run("alpha", "Test", &SensorSuite::new()).await.unwrap();
+    assert!(outcome.final_taint.as_ref().is_some_and(|p| p.is_tainted()));
+    assert!(!tmp.join("blocked").exists());
+    let mut blocked = false;
+    clelie_trace::replay(io::BufReader::new(fs::File::open(outcome.trace_file).unwrap()), |line| {
+        if let clelie_trace::TraceEvent::SecurityBlocked { capability, .. } = line.event {
+            blocked |= capability == "fs:write";
+        }
+    }).unwrap();
+    assert!(blocked);
+    fs::remove_dir_all(tmp).unwrap();
+}
+
+#[test]
+fn verifier_execution_requires_its_own_grant() {
+    let args = ["clelie", "run", "--model", "alpha", "--verify-cmd", "true", "task"];
+    assert!(Cli::try_parse_from(args).is_err());
+    assert!(Cli::try_parse_from(args.into_iter().chain(["--allow-shell"])).is_err());
+    let cli = Cli::try_parse_from(args.into_iter().chain(["--allow-host-verifier"])).unwrap();
+    assert!(matches!(cli.command, Some(Commands::Run { allow_shell: false, .. })));
+}
+
+#[tokio::test]
+async fn team_is_visible_across_backends_even_at_the_tool_limit() {
+    use clelie_core::ir::CanonicalTool;
+    use clelie_trace::TraceEvent;
+    let mut registry = models().registry;
+    let mut opener = registry.get("alpha").unwrap().clone();
+    opener.provider = ProviderKind::Chatgpt;
+    opener.tool_projection.max_tools_in_prefix = 2;
+    registry.register(opener);
+    let mut peer = registry.get("beta").unwrap().clone();
+    peer.provider = ProviderKind::OpenaiCompat;
+    peer.base_url = Some("http://localhost:8000/v1".into());
+    registry.register(peer);
+    let (mut engine, root) = engine(registry);
+    engine.register_provider("alpha", responder(|req| {
+        assert_eq!(req.tools.len(), 2);
+        let team = &req.tools[0];
+        assert_eq!(team.canonical, CanonicalTool::Team);
+        assert_eq!(team.input_schema["properties"]["target"]["enum"], json!(["m2"]));
+        assert!(req.system_prefix.contains("beta") && req.system_prefix.contains("local"));
+        assert!(!req.system_prefix.contains("localhost") && !req.system_prefix.contains("gamma"));
+        team_call("handoff", "m2", "Continue the review.")
+    }));
+    engine.register_provider("beta", responder(|req| {
+        assert!(req.messages.last().unwrap().text_summary().contains("Continue the review."));
+        assert!(req.system_prefix.contains("Codex"));
+        reply("Reviewed")
+    }));
+    let selected = ["alpha".into(), "beta".into()];
+    let result = run_discussion(
+        &engine, &mut SessionMemory::new(), "Review", &selected, &SensorSuite::new(), &|_, _| {},
+    ).await.unwrap();
+    assert_eq!(result.final_card_id, "beta");
+    let mut seen = Vec::new();
+    let mut roster = Vec::new();
+    clelie_trace::replay(io::BufReader::new(fs::File::open(result.trace_file).unwrap()), |record| {
+        match record.event {
+            TraceEvent::RunStarted { participants, .. } => roster = participants,
+            TraceEvent::ThinkingStarted { offered_peers, .. } => seen.push(offered_peers),
+            _ => {}
+        }
+    }).unwrap();
+    assert_eq!(roster, selected);
+    assert_eq!(seen, [vec!["beta"], vec!["alpha"]]);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn repeated_peer_inspection_prompts_a_summary() {
+    let (mut engine, root) = engine(models().registry);
+    fs::write(root.join("example"), "evidence").unwrap();
+    engine.register_provider("alpha", Arc::new(MockProvider::from_handlers(vec![
+        Box::new(|_| team_call("ask", "m2", "Inspect example")),
+        Box::new(|req| {
+            assert_peer_reply(req, "Confirmed");
+            assert!(req.tools.iter().any(|tool| tool.name == "read_file"));
+            reply("Done")
+        }),
+    ])));
+    let read = || tool("read_file", json!({"path":"example"}));
+    engine.register_provider("beta", Arc::new(MockProvider::from_handlers(vec![
+        Box::new(move |_| read()),
+        Box::new(move |_| read()),
+        Box::new(|req| {
+            assert!(req.tools.iter().all(|tool| tool.name == "team"));
+            reply("Confirmed")
+        }),
+    ])));
+    let result = run_discussion(
+        &engine, &mut SessionMemory::new(), "Review", &["alpha".into(), "beta".into()],
+        &SensorSuite::new(), &|_, _| {},
+    ).await.unwrap();
+    assert_eq!(result.final_card_id, "alpha");
+    assert_eq!(result.final_response, "Done");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn remembered_group_preserves_order_and_rejects_substitution() {
+    use clelie_providers::discovery::{chatgpt_card, synthesize_card};
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch_dir();
+    let mut disc = models();
+    let agy = synthesize_card("agy/test-high").unwrap();
+    let openai = chatgpt_card("test");
+    assert_eq!(agy.provider, ProviderKind::Agy);
+    assert_eq!(effective_api_key_env(&agy), None);
+    let group = vec![openai.id.clone(), agy.id.clone()];
+    disc.registry.register(agy.clone());
+    disc.registry.register(openai);
+    selection::save(Some(&dir), &mut disc, &group).unwrap();
+    let file = dir.join(".last-selection.json");
+    assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(selection::initial(Some(&dir), &mut disc, &[agy.id.clone()]).unwrap(), [agy.id.clone()]);
+    assert_eq!(selection::initial(Some(&dir), &mut disc, &[]).unwrap(), group);
+    disc.registry.register(HarnessCard { provider: ProviderKind::Chatgpt, ..agy });
+    assert!(selection::initial(Some(&dir), &mut disc, &[]).unwrap().is_empty());
+    fs::write(file, "{broken").unwrap();
+    assert!(selection::initial(Some(&dir), &mut disc, &[]).unwrap().is_empty());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn interactive_provider_selection_survives_a_fresh_registry() {
+    let dir = scratch_dir();
+    let mut disc = models();
+    let ids = select_participants(&mut disc, &["agy/example".into()]).unwrap();
+    selection::save(Some(&dir), &mut disc, &ids).unwrap();
+    let mut fresh = models();
+    fresh.registry = CardRegistry::load_dir(&dir).unwrap();
+    assert_eq!(selection::initial(Some(&dir), &mut fresh, &[]).unwrap(), ids);
+    let profile = fs::read_to_string(dir.join("agy-example.toml")).unwrap();
+    assert!(!profile.contains("api_key_env") && !profile.contains("base_url"));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn trusted_chat_owner_can_run_edit_and_verify_after_handoff_and_resume() {
+    let (mut engine, root) = engine(models().registry);
+    engine = engine.with_capabilities(Shell::Trusted.capabilities());
+    let group = ["alpha".into(), "beta".into()];
+    engine.register_provider("alpha", responder(|_| team_call("handoff", "m2", "Fix it")));
+    engine.register_provider("beta", Arc::new(MockProvider::from_handlers(vec![
+        Box::new(|_| tool("run_command", json!({"command":"printf diagnostic; exit 1"}))),
+        Box::new(|req| {
+            assert!(req.tools.iter().any(|t| t.name == "write_file"));
+            assert!(req.tools.iter().any(|t| t.name.starts_with("edit_file_")));
+            assert!(req.tools.iter().any(|t| t.name == "run_command"));
+            tool("write_file", json!({"path":"result","content":"fixed"}))
+        }),
+        Box::new(|_| tool("run_command", json!({"command":"cat result"}))),
+        Box::new(|req| {
+            assert_peer_reply(req, "fixed");
+            team_call("finish", "", "Verified")
+        }),
+    ])));
+    let mut session = SessionMemory::new();
+    let outcome = run_discussion(&engine, &mut session, "Fix it", &group, &SensorSuite::new(), &|_, _| {})
+        .await.unwrap();
+    assert_eq!(fs::read_to_string(root.join("result")).unwrap(), "fixed");
+    assert!(session.active_taint.is_some());
+    let cli = Cli::try_parse_from(["clelie", "chat", "--trusted-shell", "--resume-run", &outcome.run_id]).unwrap();
+    let Some(Commands::Chat { options, .. }) = cli.command else { panic!() };
+    assert!(options.load(&root.join("traces"), &["alpha".into()]).is_err());
+    let start = options.load(&root.join("traces"), &group).unwrap();
+    assert_eq!(start.authors, ["beta"]);
+    assert_eq!(start.session.messages.len(), 2);
+    assert_eq!(start.session.messages[0].text_summary(), "Fix it");
+    assert_eq!(start.session.messages[1].text_summary(), "Verified");
+    assert_eq!(start.session.active_taint, session.active_taint);
+    let caps = start.shell.capabilities();
+    let taint = start.session.active_taint.as_ref();
+    use clelie_core::ir::CanonicalTool::RunCommand;
+    assert!(caps.authorize_canonical(&RunCommand, PrivilegeTier::Privileged, taint).is_ok());
+    assert!(Shell::On.capabilities().authorize_canonical(&RunCommand, PrivilegeTier::Privileged, taint).is_err());
+    assert!(caps.authorize_canonical(&RunCommand, PrivilegeTier::Quarantined, taint).is_err());
+    assert!(caps.attenuate(["fs:read"]).unwrap().authorize_canonical(&RunCommand, PrivilegeTier::Privileged, taint).is_err());
+    let other = clelie_core::capability::Provenance::UntrustedExternal { source: "external".into() };
+    assert!(caps.authorize_canonical(&RunCommand, PrivilegeTier::Privileged, Some(&other)).is_err());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn nine_selected_models_can_answer_directly_without_forced_reviews() {
+    let mut registry = CardRegistry::new();
+    let ids: Vec<_> = (1..=9).map(|i| format!("member-{i}")).collect();
+    for id in &ids {
+        registry.register(mock_card(id, EditGrammar::Hashline, EditGrammar::StrReplace,
+            PrivilegeTier::Privileged, None));
+    }
+    let (mut engine, root) = engine(registry);
+    engine.register_provider(&ids[0], responder(|req| {
+        assert!(!req.system_prefix.contains("different model family"));
+        assert!(!req.system_prefix.contains("one independent check"));
+        let team = req.tools.iter().find(|t| t.name == "team").unwrap();
+        assert_eq!(team.input_schema["properties"]["target"]["enum"].as_array().unwrap().len(), 8);
+        reply("Direct answer")
+    }));
+    for id in &ids[1..] {
+        engine.register_provider(id, responder(|_| panic!("unsolicited consultation")));
+    }
+    let mut session = SessionMemory::new();
+    fs::write(root.join("check"), "done").unwrap();
+    let sensors = SensorSuite::new().add(FileContainsSensor::new("check", "check", "done", None));
+    let result = run_discussion(&engine, &mut session, "Solve it", &ids, &sensors, &|_, _| {})
+        .await.unwrap();
+    assert_eq!(result.total_turns, 1);
+    assert_eq!(result.checks_run, 1);
+    assert_eq!(result.final_response, "Direct answer");
+    assert_eq!(session.messages.len(), 2);
+    assert_eq!(session.messages[1].text_summary(), "Direct answer");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn consultant_can_finish_without_calling_another_model() {
+    let (mut engine, root) = engine(models().registry);
+    engine.register_provider("alpha", responder(|_| team_call("ask", "m2", "Check it")));
+    engine.register_provider("beta", responder(|_| team_call("finish", "", "Checked")));
+    engine.register_provider("gamma", responder(|_| panic!("unsolicited consultation")));
+    let group = ["alpha".into(), "beta".into(), "gamma".into()];
+    let result = run_discussion(&engine, &mut SessionMemory::new(), "Check", &group,
+        &SensorSuite::new(), &|_, _| {}).await.unwrap();
+    assert_eq!(result.total_turns, 2);
+    assert_eq!(result.final_card_id, "beta");
+    assert_eq!(result.final_response, "Checked");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn a_peer_can_consult_another_peer_and_return_to_the_original_caller() {
+    let (mut engine, root) = engine(models().registry);
+    engine.register_provider("alpha", Arc::new(MockProvider::from_handlers(vec![
+        Box::new(|_| team_call("ask", "m2", "Check it")),
+        Box::new(|req| {
+            assert_peer_reply(req, "Combined");
+            assert!(req.tools.iter().any(|t| t.name == "write_file"));
+            reply("Final answer")
+        }),
+    ])));
+    engine.register_provider("beta", Arc::new(MockProvider::from_handlers(vec![
+        Box::new(|req| {
+            let team = req.tools.iter().find(|t| t.name == "team").unwrap();
+            assert_eq!(team.input_schema["properties"]["target"]["enum"], json!(["m3"]));
+            assert_eq!(team.input_schema["properties"]["action"]["enum"], json!(["ask", "finish"]));
+            team_call("ask", "m3", "What is the evidence?")
+        }),
+        Box::new(|req| {
+            assert_peer_reply(req, "Evidence");
+            assert!(req.tools.iter().all(|t| !t.canonical.is_side_effecting()));
+            reply("Combined")
+        }),
+    ])));
+    engine.register_provider("gamma", responder(|req| {
+        let team = req.tools.iter().find(|t| t.name == "team").unwrap();
+        assert_eq!(team.input_schema["properties"]["action"]["enum"], json!(["finish"]));
+        assert!(req.tools.iter().all(|t| !t.canonical.is_side_effecting()));
+        reply("Evidence")
+    }));
+    let group = ["alpha".into(), "beta".into(), "gamma".into()];
+    let result = run_discussion(&engine, &mut SessionMemory::new(), "Check", &group,
+        &SensorSuite::new(), &|_, _| {}).await.unwrap();
+    assert_eq!(result.total_turns, 5);
+    assert_eq!(result.final_response, "Final answer");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn unavailable_peer_returns_control_without_forcing_another_call() {
+    let (mut engine, root) = engine(models().registry);
+    engine.register_provider("alpha", Arc::new(MockProvider::from_handlers(vec![
+        Box::new(|_| team_call("ask", "m2", "Check it")),
+        Box::new(|req| {
+            assert!(matches!(&req.messages.last().unwrap().content[0],
+                ContentBlock::ToolResult { is_error: true, content, .. } if content.contains("Peer unavailable")));
+            team_call("finish", "", "Answered without beta")
+        }),
+    ])));
+    engine.register_provider("beta", Arc::new(MockProvider::from_responses(vec![])));
+    engine.register_provider("gamma", responder(|_| panic!("unsolicited consultation")));
+    let group = ["alpha".into(), "beta".into(), "gamma".into()];
+    let result = run_discussion(&engine, &mut SessionMemory::new(), "Check", &group,
+        &SensorSuite::new(), &|_, _| {}).await.unwrap();
+    assert_eq!(result.total_turns, 3);
+    assert_eq!(result.final_response, "Answered without beta");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn group_contributions_respect_privilege_and_read_only_limits() {
+    let mut registry = models().registry;
+    for id in ["alpha", "gamma"] {
+        let mut card = registry.get(id).unwrap().clone();
+        card.security.privilege_tier = PrivilegeTier::Quarantined;
+        registry.register(card);
+    }
+    let (mut engine, root) = engine(registry);
+    engine.register_provider("alpha", Arc::new(MockProvider::from_handlers(vec![
+        Box::new(|req| {
+            let team = req.tools.iter().find(|t| t.name == "team").unwrap();
+            assert_eq!(team.input_schema["properties"]["target"]["enum"], json!(["m3"]));
+            team_call("ask", "m3", "Review it")
+        }),
+        Box::new(|req| {
+            assert_peer_reply(req, "Checked");
+            reply("Combined")
+        }),
+    ])));
+    engine.register_provider("beta", responder(|_| panic!("privileged peer must stay excluded")));
+    engine.register_provider("gamma", Arc::new(MockProvider::from_handlers(vec![
+        Box::new(|_| tool("write_file", json!({"path":"blocked","content":"oops"}))),
+        Box::new(|req| {
+            assert!(matches!(&req.messages.last().unwrap().content[0],
+                ContentBlock::ToolResult { is_error: true, .. }));
+            reply("Checked")
+        }),
+    ])));
+    let group = ["alpha".into(), "beta".into(), "gamma".into()];
+    let result = run_discussion(&engine, &mut SessionMemory::new(), "Review", &group,
+        &SensorSuite::new(), &|_, _| {}).await.unwrap();
+    assert!(!root.join("blocked").exists());
+    assert_eq!(result.final_response, "Combined");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn nested_failed_verification_returns_to_the_owner_for_repair() {
+    let (mut engine, root) = engine(models().registry);
+    engine.register_provider("alpha", Arc::new(MockProvider::from_handlers(vec![
+        Box::new(|_| team_call("ask", "m2", "Check the result")),
+        Box::new(|req| {
+            assert!(req.messages.last().unwrap().text_summary().contains("OPEN GOALS REMAIN"));
+            assert!(req.tools.iter().any(|t| t.name == "write_file"));
+            tool("write_file", json!({"path":"result","content":"fixed"}))
+        }),
+        Box::new(|_| reply("Fixed")),
+    ])));
+    engine.register_provider("beta", responder(|_| team_call("ask", "m3", "Check it too")));
+    engine.register_provider("gamma", responder(|_| team_call("finish", "", "Already done")));
+    let group = ["alpha".into(), "beta".into(), "gamma".into()];
+    let sensors = SensorSuite::new().add(FileContainsSensor::new("check", "result", "fixed", None));
+    let result = run_discussion(&engine, &mut SessionMemory::new(), "Fix", &group, &sensors,
+        &|_, _| {}).await.unwrap();
+    assert_eq!(result.final_card_id, "alpha");
+    assert_eq!(result.total_turns, 5);
+    assert_eq!(result.checks_run, 2);
+    assert!(result.proved.is_some());
+    fs::remove_dir_all(root).unwrap();
+}
