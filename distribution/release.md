@@ -1,3 +1,7 @@
+## Codex connection update
+
+Alpha 3 retries a temporary Codex account check failure once before starting a model request. The retry applies only to a read-only status check. Clelie also gives more specific connection errors and keeps account details out of diagnostics. The standalone browser game is unchanged from Alpha 2.
+
 ## Bring your models into Aether Isles
 
 In this preview, every selected model gets a turn in group chat. In Walk 3D, pick **Crew** to ask everyone who has joined. The crew takes turns presenting the shared answer. Open a name under the reply to read that character’s contribution, or choose one character for a direct chat.

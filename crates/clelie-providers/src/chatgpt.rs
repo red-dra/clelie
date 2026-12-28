@@ -12,6 +12,7 @@ use tokio::{
 };
 
 const RPC_TIMEOUT: Duration = Duration::from_secs(40);
+const ACCOUNT_RETRY_DELAY: Duration = Duration::from_millis(750);
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(300);
 const TURN_IDLE_TIMEOUT: Duration = Duration::from_secs(180);
 
@@ -29,24 +30,51 @@ fn codex_failure(operation: &str, failure: &Value) -> ProviderError {
     })
 }
 
-// A final notification can carry a better explanation than the preceding
-// error event, or vice versa. Keep the first specific diagnosis.
-fn classify_failure(operation: &str, failure: &Value) -> Option<ProviderError> {
+fn failure_details(failure: &Value) -> (&str, Option<u64>) {
     let data = failure.get("data").unwrap_or(failure);
     let info = data.get("codexErrorInfo").unwrap_or(data);
-    let kind = info.as_str().or_else(|| info["type"].as_str()).unwrap_or_default();
+    let kind = info.as_str().or_else(|| info["type"].as_str()).or_else(|| {
+        // Codex represents some variants as a single externally tagged object.
+        let fields = info.as_object()?;
+        (fields.len() == 1 && fields.values().next()?.is_object())
+            .then(|| fields.keys().next().unwrap().as_str())
+    }).unwrap_or_default();
     let status = info["httpStatusCode"].as_u64().or_else(|| {
         info.as_object()?.values().find_map(|v| v["httpStatusCode"].as_u64())
     });
+    (kind, status)
+}
+
+fn mentions(failure: &Value, hints: &[&str]) -> bool {
+    ["message", "additionalDetails"].iter().any(|key| {
+        let message = failure[*key].as_str().unwrap_or_default().to_ascii_lowercase();
+        hints.iter().any(|hint| message.contains(hint))
+    })
+}
+
+fn sign_in_required(failure: &Value, kind: &str, status: Option<u64>) -> bool {
+    kind == "unauthorized" || status == Some(401) || failure["code"] == 401
+        || mentions(failure, &["401 unauthorized", "token has expired", "token is expired",
+            "refresh_token_reused", "please log out and sign in again"])
+}
+
+const LIMIT_ERRORS: &[&str] = &["usage limit", "rate limit"];
+
+fn transient_account_error(failure: &Value) -> bool {
+    let (kind, status) = failure_details(failure);
+    failure["code"] == -32603
+        && matches!(kind, "" | "internalServerError" | "httpConnectionFailed" | "serverOverloaded")
+        && matches!(status, None | Some(500..=599))
+        && !mentions(failure, LIMIT_ERRORS)
+        && !sign_in_required(failure, kind, status)
+}
+
+// A final notification can carry a better explanation than the preceding
+// error event, or vice versa. Keep the first specific diagnosis.
+fn classify_failure(operation: &str, failure: &Value) -> Option<ProviderError> {
+    let (kind, status) = failure_details(failure);
     let code = failure["code"].as_i64();
-    let message = ["message", "additionalDetails"].map(|key| {
-        failure[key].as_str().unwrap_or_default().to_ascii_lowercase()
-    });
-    let mentions = |hints: &[&str]| hints.iter().any(|hint| message.iter().any(|s| s.contains(hint)));
-    if kind == "unauthorized" || status == Some(401) || code == Some(401)
-        || mentions(&["401 unauthorized", "token has expired", "token is expired", "refresh_token_reused",
-            "please log out and sign in again"])
-    {
+    if sign_in_required(failure, kind, status) {
         return Some(ProviderError::ChatGptSignInRequired);
     }
     let reason = match kind {
@@ -66,16 +94,18 @@ fn classify_failure(operation: &str, failure: &Value) -> Option<ProviderError> {
         _ if status == Some(403) => "Access denied. Check model and workspace permissions.",
         _ if status == Some(429) => "Request limit reached. Try again later.",
         _ if let Some(status) = status => return Some(error(&format!("{operation} failed (HTTP {status})."))),
-        _ if let Some(code) = code => return Some(error(&format!("{operation} failed (RPC {code})."))),
-        _ if ["httpConnectionFailed", "responseStreamConnectionFailed", "responseStreamDisconnected",
-             "responseTooManyFailedAttempts"].iter().any(|k| info.get(k).is_some())
-             || mentions(&["stream disconnected", "connection reset", "connection closed", "network error"]) =>
+        _ if matches!(kind, "httpConnectionFailed" | "responseStreamConnectionFailed" |
+             "responseStreamDisconnected" | "responseTooManyFailedAttempts")
+             || mentions(failure, &["stream disconnected", "connection reset", "connection closed", "network error"]) =>
             "Connection interrupted. Check your network and retry.",
-        _ if mentions(&["timed out", "timeout"]) => "The Codex request timed out.",
-        _ if mentions(&["context window", "maximum context length"]) => "The model context is full.",
-        _ if mentions(&["internal server error", "server had an error processing"]) =>
+        _ if mentions(failure, &["timed out", "timeout"]) => "The Codex request timed out.",
+        _ if mentions(failure, &["context window", "maximum context length"]) => "The model context is full.",
+        _ if mentions(failure, &["internal server error", "server had an error processing"]) =>
             "Codex reported a server error. Try again shortly.",
-        _ if mentions(&["usage limit", "rate limit"]) => "The provider reported a usage or rate limit.",
+        _ if mentions(failure, LIMIT_ERRORS) => "The provider reported a usage or rate limit.",
+        _ if operation == "account/read" && code == Some(-32603) =>
+            "Codex could not check the ChatGPT session (RPC -32603). Check your connection and retry. If this continues, run codex login status.",
+        _ if let Some(code) = code => return Some(error(&format!("{operation} failed (RPC {code})."))),
         _ => return None,
     };
     Some(error(&format!("{operation} failed. {reason}")))
@@ -135,12 +165,28 @@ impl Server {
     }
 
     async fn call(&mut self, method: &str, params: Value) -> Result<Value> {
+        let mut reply = self.exchange(method, &params).await?;
+        // A read-only account probe can fail transiently even while signed in.
+        // Never replay a forced refresh, login, prompt, or tool request here.
+        if method == "account/read" && params["refreshToken"] == false
+            && reply.get("error").is_some_and(transient_account_error)
+        {
+            tokio::time::sleep(ACCOUNT_RETRY_DELAY).await;
+            reply = self.exchange(method, &params).await?;
+        }
+        if let Some(failure) = reply.get("error") {
+            return Err(codex_failure(method, failure));
+        }
+        Ok(reply["result"].take())
+    }
+
+    async fn exchange(&mut self, method: &str, params: &Value) -> Result<Value> {
         self.sequence += 1;
         let id = self.sequence;
         self.send(json!({"id":id, "method":method, "params":params})).await?;
         timeout(RPC_TIMEOUT, async {
             loop {
-                let mut msg = self.next().await?;
+                let msg = self.next().await?;
                 if msg.get("method").is_some() {
                     if msg.get("id").is_some() {
                         return Err(error("Unexpected Codex permission request."));
@@ -148,10 +194,7 @@ impl Server {
                     continue;
                 }
                 if msg["id"] != id { continue; }
-                if msg.get("error").is_some() {
-                    return Err(codex_failure(method, &msg["error"]));
-                }
-                return Ok(msg["result"].take());
+                return Ok(msg);
             }
         }).await.map_err(|_| error(&format!("{method} timed out. Check your connection and retry.")))?
     }
@@ -324,5 +367,70 @@ impl ModelProvider for ChatGptProvider {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
         let mut server = Server::start().await?;
         server.authenticated(request, Server::complete).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A stdio peer with one scripted response per request. No account access.
+    fn scripted(responses: Vec<Value>) -> Server {
+        let script = responses.into_iter().map(|r| {
+            format!("read -r line || exit 1; printf '%s\\n' '{}'", r)
+        }).collect::<Vec<_>>().join("\n");
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", &script]).stdin(Stdio::piped()).stdout(Stdio::piped())
+            .kill_on_drop(true).spawn().unwrap();
+        Server {
+            input: child.stdin.take().unwrap(),
+            output: BufReader::new(child.stdout.take().unwrap()).lines(),
+            _child: child, sequence: 0,
+        }
+    }
+
+    fn failed(id: usize) -> Value {
+        json!({"id":id, "error":{"code":-32603,"message":"redacted fixture detail"}})
+    }
+
+    #[tokio::test]
+    async fn account_probe_recovers_once_with_a_fresh_request_id() {
+        let mut server = scripted(vec![failed(1), json!({"id":2,"result":{"account":{"type":"chatgpt"}}})]);
+        assert!(server.signed_in(false).await.unwrap());
+        assert_eq!(server.sequence, 2);
+    }
+
+    #[tokio::test]
+    async fn account_retry_is_bounded_and_private() {
+        let mut server = scripted(vec![failed(1), failed(2)]);
+        let message = server.signed_in(false).await.unwrap_err().to_string();
+        assert!(message.contains("codex login status") && message.contains("-32603"));
+        assert!(!message.contains("fixture detail"));
+        assert_eq!(server.sequence, 2);
+    }
+
+    #[tokio::test]
+    async fn account_recovery_never_replays_refresh_login_or_turns() {
+        for method in ["account/read", "account/login/start", "turn/start", "thread/start"] {
+            let mut server = scripted(vec![failed(1)]);
+            let params = json!({"refreshToken":method == "account/read"});
+            assert!(server.call(method, params).await.is_err());
+            assert_eq!(server.sequence, 1);
+        }
+    }
+
+    #[test]
+    fn explicit_authentication_errors_and_limits_are_not_transient() {
+        for data in [json!({"codexErrorInfo":"unauthorized"}), json!({"httpStatusCode":403}),
+                     json!({"httpStatusCode":429}), json!({"codexErrorInfo":"usageLimitExceeded"})] {
+            assert!(!transient_account_error(&json!({"code":-32603,"data":data})));
+        }
+        assert!(!transient_account_error(&json!({"code":-32603, "message":"rate limit"})));
+        let expired = json!({"code":-32603, "message":"token has expired"});
+        assert!(!transient_account_error(&expired));
+        assert!(matches!(codex_failure("account/read", &expired), ProviderError::ChatGptSignInRequired));
+        let timeout = json!({"code":-32603, "message":"request timed out with private data"});
+        let label = codex_failure("account/read", &timeout).to_string();
+        assert!(label.contains("timed out") && !label.contains("private data"));
     }
 }

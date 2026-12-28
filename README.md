@@ -217,6 +217,10 @@ storage and a loopback model fixture.
 **Sign in with ChatGPT** and finish in your browser. Select one of the names returned
 by Codex and press **Enter** to start. In plain mode, type `openai` at the model prompt.
 
+If Codex reports an internal error during a read-only account check, Clelie
+retries the check once before starting inference. If the problem persists,
+check connectivity and run `codex login status` in the same terminal.
+
 Codex handles sign-in and token refresh. Clelie saves a local model profile without
 credentials. The available models and usage limits depend on your account and workspace.
 This connection uses the [Codex App Server](https://developers.openai.com/codex/app-server/)

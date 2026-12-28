@@ -1,4 +1,4 @@
-Clelie · Aether Isles  |  Apple silicon Mac preview · Alpha 2
+Clelie · Aether Isles  |  Apple silicon Mac preview · Alpha 3
 
 Unzip the whole folder. Start Clelie.command opens the local world in your
 default browser and keeps Terminal open as its host. The equivalent command

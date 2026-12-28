@@ -20,7 +20,7 @@ This project uses AI-assisted code and AI-generated artwork. It renders the 3D w
 
 ## Live crew on Apple silicon Mac
 
-Download Alpha 2 at https://github.com/Ismail-Mokoena/clelie-play/releases/tag/v0.1.0-alpha.2 and extract the folder. Open Terminal in the Clelie folder, run ./clelie, select your models, then choose F6 → Walk 3D → Meet your models.
+Download Alpha 3 at https://github.com/Ismail-Mokoena/clelie-play/releases/tag/v0.1.0-alpha.3 and extract the folder. Open Terminal in the Clelie folder, run ./clelie, select your models, then choose F6 → Walk 3D → Meet your models.
 
 Every joined model contributes to Crew chat. Open a name beneath the shared answer to read its contribution, or chat directly with one character. Check Activity for token usage by model and set recurring work in Tasks.
 
