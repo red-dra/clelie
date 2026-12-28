@@ -1,5 +1,5 @@
 //! Request-scoped collaboration. A persona is just a perspective the model
-//! chooses in its own context. Only an explicit tool call can contact a peer.
+//! chooses in its own context. Further consultations use explicit team calls.
 use crate::context::ContextEngine;
 use crate::engine::RouterError;
 use crate::team::{peer_notes, PeerNote, NOTE_BUDGET};
@@ -73,6 +73,7 @@ pub(crate) struct Discussion<'a> {
     // Suspended callers, outermost first. A waiting model cannot be called again.
     pending: Vec<Pending>,
     public: Vec<PeerNote>,
+    pub(super) invited: Vec<&'a HarnessCard>,
     owners: HashSet<String>,
     // Some compatible providers reuse positional call IDs on subsequent turns.
     calls: HashSet<(String, String, String)>,
@@ -138,6 +139,43 @@ impl<'a> Discussion<'a> {
             owners: HashSet::from([first.clone()]),
             ..Self::default()
         })
+    }
+
+    /// Rotation cannot change the privilege tier granted to the original owner.
+    pub fn invite_all(&mut self, round: usize) -> String {
+        let tier = self.roster[0].security.privilege_tier;
+        let eligible: Vec<_> = self.roster.iter().filter(|c| c.security.privilege_tier == tier).collect();
+        let presenter = eligible[round % eligible.len()].id.clone();
+        self.owners = HashSet::from([presenter.clone()]);
+        self.invited = self.roster.iter().copied().filter(|c| c.id != presenter).collect();
+        presenter
+    }
+
+    pub fn contribute(&mut self, tracer: &mut TraceRecorder, turn: usize, from: &str,
+                      to: &str, reply: Option<&str>) -> Result<(), RouterError> {
+        let (action, text) = match reply {
+            Some(text) => {
+                self.public.push(PeerNote::new(turn, from, text));
+                ("contribution", text)
+            }
+            None => ("unavailable", "No complete contribution received."),
+        };
+        self.publish_event(tracer, turn, format!("round-{turn}"), from, to, (action, text))
+    }
+
+    /// Only retry an initial provider failure, before any edits or handoffs.
+    /// Select a contributor with the same permissions, never a new model.
+    pub fn alternate(&mut self, current: &HarnessCard) -> Option<&'a HarnessCard> {
+        let peer = self.invited.iter().copied().find(|card|
+            card.security.privilege_tier == current.security.privilege_tier
+                && self.public.iter().any(|note| note.card == card.id)
+        )?;
+        self.owners = HashSet::from([peer.id.clone()]);
+        Some(peer)
+    }
+
+    pub fn observations(&self) -> String {
+        peer_notes(&self.public, NOTE_BUDGET)
     }
 
     pub fn consulting(&self) -> bool {
@@ -316,13 +354,18 @@ impl<'a> Discussion<'a> {
             call.arguments["action"].as_str().unwrap_or_default(),
             call.arguments["message"].as_str().unwrap_or_default(),
         ));
+        self.publish_event(tracer, turn, call.call_id.clone(), from, to, (action, text))
+    }
+
+    fn publish_event(&self, tracer: &mut TraceRecorder, turn: usize, call_id: String,
+                     from: &str, to: &str, (action, text): (&str, &str)) -> Result<(), RouterError> {
         let message = if action == "finish" { String::new() }
             else { text.trim().chars().take(NOTE_BUDGET).collect() };
         if let Some(publish) = self.publish.filter(|_| action != "finish") {
             publish(from, &format!("{action} → {to} · {message}"));
         }
         tracer.record(TraceEvent::Collaboration {
-            turn, call_id: call.call_id.clone(), from_card: from.into(), to_card: to.into(),
+            turn, call_id, from_card: from.into(), to_card: to.into(),
             action: action.into(), message,
         })?;
         Ok(())

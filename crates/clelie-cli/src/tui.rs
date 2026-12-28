@@ -3,10 +3,13 @@
 //! - Zero emojis: 1-cell geometric & astral sigils (`◈ ◉ ● ○ ✦ ⌬ ⧗ ∿ ▸ ▾ ↝ ⎘ ↻ ✕ ⏎`).
 //! - Output holds prompts and final replies. Activity summarizes usage. Trace follows model turns.
 //! - Website-style mouse interaction: click models & pills (with hover glow), two-finger
-//!   trackpad scroll, click thoughts to fold, and click-and-drag anywhere in `output` to
+//!   trackpad scroll, and click-and-drag anywhere in `output` to
 //!   highlight text and auto-copy directly to the macOS clipboard (`pbcopy` + OSC 52 fallback).
 
 mod activity;
+mod sky;
+mod quests;
+use quests::Quest;
 mod picker;
 mod world;
 mod transcript;
@@ -56,19 +59,21 @@ use tokio::sync::mpsc::{self, UnboundedSender};
 use tokio::task::JoinHandle;
 
 // --- Palette ---
-const VOID_BG: Color = Color::Rgb(7, 10, 14);
-const PANEL_BG: Color = Color::Rgb(11, 15, 20);
-const PILL_BG: Color = Color::Rgb(16, 23, 32);
-const HOVER_BG: Color = Color::Rgb(26, 46, 56);
-const ACTIVE_BG: Color = Color::Rgb(18, 52, 56);
+const GOLD: Color = Color::Rgb(255, 211, 123);
+const LAVENDER: Color = Color::Rgb(190, 167, 255);
+const VOID_BG: Color = Color::Rgb(8, 11, 28);
+const PANEL_BG: Color = Color::Rgb(14, 19, 42);
+const PILL_BG: Color = Color::Rgb(29, 36, 68);
+const HOVER_BG: Color = Color::Rgb(49, 57, 103);
+const ACTIVE_BG: Color = Color::Rgb(24, 65, 81);
 const ACTIVE_PINK_BG: Color = Color::Rgb(54, 18, 39);
 const SEL_BG: Color = Color::Rgb(38, 88, 96);
-const BORDER_TEAL: Color = Color::Rgb(35, 87, 90);
+const BORDER_TEAL: Color = Color::Rgb(76, 88, 142);
 const SPORE_CYAN: Color = Color::Rgb(102, 252, 241);
-const SUB_TEAL: Color = Color::Rgb(69, 162, 158);
-const NEON_MAGENTA: Color = Color::Rgb(255, 46, 147);
+const SUB_TEAL: Color = Color::Rgb(121, 199, 203);
+const NEON_MAGENTA: Color = Color::Rgb(255, 128, 173);
 const BONE_WHITE: Color = Color::Rgb(228, 247, 245);
-const GHOST_MUTED: Color = Color::Rgb(122, 163, 161);
+const GHOST_MUTED: Color = Color::Rgb(161, 175, 210);
 
 const NATIVE_COPY_TIMEOUT: Duration = Duration::from_millis(300);
 const COPY_POLL_INTERVAL: Duration = Duration::from_millis(10);
@@ -222,13 +227,13 @@ pub(crate) fn slice_columns(line: &str, start_col: usize, end_col_inclusive: usi
 
 #[derive(Clone, PartialEq, Eq)]
 enum HitTarget {
+    Quests,
     Models,
     TownSquare,
     ToggleUsage,
     ModeSolo,
     ModeRelay,
     ToggleShell,
-    ToggleThoughts,
     ToggleTrace,
     CopySelectionOrReply,
     PulseRipple,
@@ -247,7 +252,6 @@ enum UiMsg {
     },
     StreamDelta {
         epoch: u64,
-        card_id: String,
         delta: String,
         is_thinking: bool,
     },
@@ -280,10 +284,9 @@ impl EventSink for ChannelEventSink {
         });
     }
 
-    fn on_stream_delta(&self, card_id: &str, delta: &str, is_thinking: bool) {
+    fn on_stream_delta(&self, _card_id: &str, delta: &str, is_thinking: bool) {
         let _ = self.tx.send(UiMsg::StreamDelta {
             epoch: self.epoch,
-            card_id: card_id.to_string(),
             delta: delta.to_string(),
             is_thinking,
         });
@@ -307,7 +310,19 @@ enum GateVisual {
     Stopped,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct Resume {
+    #[serde(default)]
+    stars: quests::Progress,
+    input: String,
+    history: History,
+    output: Vec<(Option<String>, String)>,
+    world: Option<world::Resume>,
+    world_open: bool,
+}
+
 struct CockpitState {
+    quests: quests::Board,
     picker: Option<Picker>,
     world: Option<world::WorldPanel>,
     world_open: bool,
@@ -318,7 +333,6 @@ struct CockpitState {
     verification: Verification,
     shell: Shell,
     busy: bool,
-    thinking_card: Option<String>,
     live_grammar: EditGrammar,
     activity: activity::Activity,
     gate_visual: GateVisual,
@@ -344,6 +358,36 @@ fn trim_outer_blank_lines(s: &str) -> &str {
 }
 
 impl CockpitState {
+    fn restart_snapshot(&self) -> Result<crate::restart::Snapshot> {
+        let ui = Resume {
+            stars: self.quests.progress,
+            input: self.input.clone(),
+            history: self.history.clone(),
+            output: self.output.public_entries(),
+            world: self.world.as_ref().map(world::WorldPanel::snapshot),
+            world_open: self.world_open,
+        };
+        crate::restart::Snapshot::capture(&self.disc, &self.participants, &self.relay_steps,
+            &self.session, &self.verification, Some(ui))
+    }
+
+    fn restore_ui(&mut self, saved: Resume) {
+        self.quests.progress = saved.stars;
+        self.check_crew();
+        self.input = saved.input;
+        self.history = saved.history;
+        for (author, text) in saved.output {
+            match author {
+                Some(model) => self.trace.publish(&mut self.output, model, &text),
+                None => self.output.prompt(&text),
+            }
+        }
+        self.world = saved.world.map(world::WorldPanel::restore);
+        if saved.world_open { self.open_world(); }
+        self.trace.log.push("↻", LineTone::Cyan, "Updated and restarted. Shell off.");
+        self.flash("Updated · Shell off");
+    }
+
     fn is_hovered(&self, rect: Rect) -> bool {
         self.mouse_pos
             .is_some_and(|(col, row)| rect_contains(rect, col, row))
@@ -440,7 +484,6 @@ impl CockpitState {
             }
         }
         self.busy = false;
-        self.thinking_card = None;
         self.trace.thinking.clear();
         self.trace.draft.clear();
     }
@@ -458,6 +501,7 @@ impl CockpitState {
     fn toggle_trace(&mut self) {
         self.clear_selection();
         self.trace.expanded = !self.trace.expanded;
+        if self.trace.expanded { self.earn(Quest::Trace); }
     }
 
     fn check_idle(&mut self) -> bool {
@@ -483,6 +527,7 @@ impl CockpitState {
         let panel = self.world.get_or_insert_with(world::WorldPanel::new);
         panel.open(models);
         self.world_open = true;
+        self.earn(Quest::Visit);
     }
 
     fn open_picker(&mut self) {
@@ -557,6 +602,8 @@ impl CockpitState {
         self.participants = ids;
         self.remember_models();
         self.relay_steps = None;
+        self.constellation_scroll = 0;
+        self.check_crew();
         trigger_morph_ripple(effects);
         self.trace.log.push("⌬", LineTone::Cyan, self.participants.join(" + "));
     }
@@ -615,10 +662,18 @@ pub async fn run_mycelium_cockpit(
     workspace: PathBuf,
     verification: Verification,
     options: ChatOptions,
+    mut watcher: Option<crate::restart::Watcher>,
+    mut previous: Option<crate::restart::Snapshot>,
 ) -> Result<()> {
     let mut disc = load_registry_with_discovery(cards_dir).await;
-    let participants = crate::selection::initial(cards_dir, &mut disc, &initial_models)?;
-    let start = options.load(traces_dir, &participants)?;
+    let saved_ui = previous.as_mut().and_then(|snapshot| snapshot.ui.take());
+    let (participants, relay_steps, start) = if let Some(snapshot) = previous {
+        snapshot.restore(&mut disc)
+    } else {
+        let ids = crate::selection::initial(cards_dir, &mut disc, &initial_models)?;
+        let start = options.load(traces_dir, &ids)?;
+        (ids, None, start)
+    };
     let initial_grammar = participants.first()
         .and_then(|id| disc.registry.get(id).ok())
         .map(|c| c.tool_projection.primary_edit_grammar)
@@ -626,17 +681,17 @@ pub async fn run_mycelium_cockpit(
 
 
     let mut state = CockpitState {
+        quests: quests::Board::default(),
         world: None,
         world_open: false,
         picker: participants.is_empty().then(|| Picker::new(Vec::new(), &disc)),
         disc,
         participants,
         cards_dir: cards_dir.map(Path::to_owned),
-        relay_steps: None,
+        relay_steps,
         verification,
         shell: start.shell,
         busy: false,
-        thinking_card: None,
         live_grammar: initial_grammar,
         activity: activity::Activity::default(),
         gate_visual: GateVisual::Armed,
@@ -665,7 +720,7 @@ pub async fn run_mycelium_cockpit(
     state.trace.log.push(
         "·",
         LineTone::Muted,
-        "F2 Models  ·  F6 Town Square  ·  + / − to change the group  ·  click a name for solo",
+        "F2 Models · F6 Town Square · Groups call every selected model · Click a name for solo",
     );
     for (pair, author) in state.session.messages.chunks_exact(2).zip(start.authors) {
         state.output.prompt(&pair[0].text_summary());
@@ -675,10 +730,15 @@ pub async fn run_mycelium_cockpit(
         state.trace.log.push("⌬", LineTone::Magenta, state.shell.notice());
     }
     state.push_registry_warnings();
+    if let Some(saved) = saved_ui {
+        state.restore_ui(saved);
+    } else {
+        state.check_crew();
+    }
 
     let (tx, mut rx) = mpsc::unbounded_channel::<UiMsg>();
     let mut terminal = ratatui::init();
-    let _restore_guard = TerminalRestoreGuard;
+    let mut restore_guard = Some(TerminalRestoreGuard);
     execute!(std::io::stdout(), EnableBracketedPaste, EnableMouseCapture)?;
     let mut effects: EffectManager<()> = EffectManager::default();
     spawn_boot_coalesce(&mut effects);
@@ -705,12 +765,10 @@ pub async fn run_mycelium_cockpit(
                     }
                     UiMsg::StreamDelta {
                         epoch,
-                        card_id,
                         delta,
                         is_thinking,
                     } => {
                         if epoch == state.session_epoch {
-                            state.thinking_card = Some(card_id);
                             state.activity.streaming(is_thinking);
                             if is_thinking {
                                 state.trace.thinking.push_str(&delta);
@@ -733,7 +791,6 @@ pub async fn run_mycelium_cockpit(
                         state.active_task = None;
                         state.session = updated_session;
                         state.busy = false;
-                        state.thinking_card = None;
                         state.gate_visual = gate;
                         let incomplete = matches!(gate, GateVisual::OpenGoals | GateVisual::Stopped);
                         if incomplete {
@@ -741,6 +798,7 @@ pub async fn run_mycelium_cockpit(
                             state.trace.commit_draft();
                         } else {
                             state.activity.finish("Done");
+                            if !response.trim().is_empty() { state.earn(Quest::Reply); }
                             state.trace.publish(&mut state.output, model, &response);
                         }
                         let tone = if incomplete { LineTone::Magenta } else { LineTone::Teal };
@@ -759,7 +817,6 @@ pub async fn run_mycelium_cockpit(
                         state.session = updated_session;
                         state.trace.commit_draft();
                         state.busy = false;
-                        state.thinking_card = None;
                         state.activity.finish("Failed");
                         if state.trace.log.last() != Some(error.as_str()) {
                             state.trace.log.push("✗", LineTone::Magenta, error);
@@ -777,10 +834,38 @@ pub async fn run_mycelium_cockpit(
             if let Some(world) = &mut state.world {
                 world.poll().await;
             }
+            // Do not interrupt inference, a sign-in flow, or buffered input.
+            let idle = !state.quests.open && !state.busy && state.active_task.is_none() && state.picker.is_none()
+                && !state.world.as_ref().is_some_and(world::WorldPanel::busy)
+                && state.pressed.is_none() && !state.selection.dragging;
+            let ready = watcher.as_mut().and_then(|watch| {
+                (idle && !event::poll(Duration::ZERO).unwrap_or(true) && watch.ready()).then_some(watch)
+            });
+            if let Some(watch) = ready {
+                let result = state.restart_snapshot().and_then(|snapshot| {
+                    watch.replace(&snapshot, || {
+                        state.activity.present_bars()?;
+                        drop(restore_guard.take());
+                        Ok(())
+                    })
+                });
+                // exec only returns on failure. Resume the old UI and avoid
+                // retrying the same broken install on every frame.
+                if restore_guard.is_none() {
+                    terminal = ratatui::init();
+                    restore_guard = Some(TerminalRestoreGuard);
+                    execute!(std::io::stdout(), EnableBracketedPaste, EnableMouseCapture)?;
+                }
+                if let Err(e) = result {
+                    state.trace.log.push("!", LineTone::Magenta, format!("Auto-restart skipped: {e}"));
+                }
+            }
             let drawn = terminal.draw(|frame| {
                 let area = frame.area();
                 if state.world_open {
                     if let Some(world) = &mut state.world { world.draw(frame); }
+                } else if state.quests.open {
+                    state.quests.draw(frame);
                 } else if let Some(picker) = &mut state.picker {
                     picker.draw(frame, &state.disc);
                 } else {
@@ -796,16 +881,23 @@ pub async fn run_mycelium_cockpit(
                 let mut quit_requested = false;
                 loop {
                     let event = event::read()?;
+                    if state.quests.open {
+                        state.quest_event(event);
+                        break;
+                    }
                     if state.world_open {
                         if let Some(world) = &mut state.world {
                             world.handle(event);
-                            world.start_requested(&state.disc.registry, traces_dir);
+                            world.start_requested(&state.disc.registry, traces_dir).await;
                             if world.go_back {
                                 state.world_open = false;
                                 if world.pick_models && state.picker.is_none() {
                                     state.open_picker();
                                 }
                             }
+                        }
+                        if state.world.as_mut().is_some_and(world::WorldPanel::take_saved_task) {
+                            state.earn(Quest::Task);
                         }
                         break;
                     }
@@ -885,6 +977,7 @@ pub async fn run_mycelium_cockpit(
                                 state.pulse_ripple(&mut effects);
                             } else {
                                 match key.code {
+                                    KeyCode::F(1) => state.show_quests(),
                                     KeyCode::F(6) => state.open_world(),
                                     KeyCode::F(2) => state.open_picker(),
                                     KeyCode::F(3) => state.activity.toggle(),
@@ -987,6 +1080,7 @@ async fn handle_mouse_click(
     tx: &UnboundedSender<UiMsg>,
 ) -> bool {
     match target {
+        HitTarget::Quests => state.show_quests(),
         HitTarget::TownSquare => state.open_world(),
         HitTarget::Models => state.open_picker(),
         HitTarget::ToggleTrace => state.toggle_trace(),
@@ -1000,9 +1094,6 @@ async fn handle_mouse_click(
         }
         HitTarget::ModeRelay => state.toggle_relay(effects),
         HitTarget::ToggleShell => state.set_shell(if state.shell.enabled() { Shell::Off } else { Shell::Trusted }),
-        HitTarget::ToggleThoughts => {
-            state.trace.show_thoughts = !state.trace.show_thoughts;
-        }
         HitTarget::CopySelectionOrReply => state.copy_selection_or_reply(),
         HitTarget::PulseRipple => state.pulse_ripple(effects),
         HitTarget::RefreshModels => state.refresh_models(cards_dir, effects).await,
@@ -1044,12 +1135,11 @@ fn handle_trace_event(
             edit_grammar,
             ..
         } => {
-            state.thinking_card = Some(card_id.clone());
             state.live_grammar = edit_grammar;
             state.trace.start_turn(turn, card_id, edit_grammar);
         }
-        TraceEvent::ModelTurn { tool_calls, content, .. } => {
-            state.trace.finish_turn(&content, tool_calls);
+        TraceEvent::ModelTurn { card_id, tool_calls, content, .. } => {
+            state.trace.finish_turn(&card_id, &content, tool_calls);
         }
         TraceEvent::ToolExecuted {
             tool_name,
@@ -1062,7 +1152,12 @@ fn handle_trace_event(
             state.trace.log.push("⧗", tone, format!("{tool_name} · {status} ({output_bytes} B)"));
         }
         TraceEvent::Collaboration { from_card, to_card, action, message, .. } => {
-            if action == "reply" {
+            if action == "unavailable" {
+                state.trace.draft.clear();
+                state.trace.log.push("!", LineTone::Magenta, format!("{from_card} · {message}"));
+            } else if action == "contribution" {
+                state.trace.commit_note(&from_card);
+            } else if action == "reply" {
                 state.trace.commit_note(&format!("{from_card} → {to_card}"));
             } else {
                 let detail = if message.is_empty() { String::new() } else { format!(" · {message}") };
@@ -1098,7 +1193,6 @@ fn handle_trace_event(
         } => {
             state.trace.thinking.clear();
             state.trace.draft.clear();
-            state.thinking_card = Some(restored_card.clone());
             state.trace.log.push(
                 "↩",
                 LineTone::Magenta,
@@ -1167,13 +1261,12 @@ async fn handle_submit(
                 state.clear_conversation().await;
             }
             "/copy" => state.copy_selection_or_reply(),
+            "/quests" => state.show_quests(),
             "/world" => state.open_world(),
-            "/thoughts" => {
-                state.trace.show_thoughts = !state.trace.show_thoughts;
-            }
+            "/thoughts" => if !state.trace.expanded { state.toggle_trace(); },
             "/ripple" => state.pulse_ripple(effects),
             "/help" => {
-                state.trace.log.push("✦", LineTone::Cyan, "Controls & Commands:");
+                state.trace.log.push("✦", LineTone::Cyan, "F1 or /quests  session quests");
                 state.trace.log.push("·", LineTone::Bone, "F3  session / request usage   Shift+↑↓  scroll activity");
                 state.trace.log.push("·", LineTone::Bone, "F4  expand trace   Shift+PgUp/PgDn  scroll trace");
                 state.trace.log.push("·", LineTone::Bone, "F6 or /world  open Town Square   Esc  return to chat");
@@ -1182,7 +1275,7 @@ async fn handle_submit(
                 state.trace.log.push("·", LineTone::Bone, "/models  list models         /use <model ...>  select");
                 state.trace.log.push("·", LineTone::Bone, "/relay <model ...>  team        /solo  single model");
                 state.trace.log.push("·", LineTone::Bone, "/verify <cmd|off> sensor     /shell on|off|trusted  shell access");
-                state.trace.log.push("·", LineTone::Bone, "/copy (Ctrl+Y)   copy        /thoughts  fold thoughts");
+                state.trace.log.push("·", LineTone::Bone, "/copy (Ctrl+Y)   copy        /thoughts  expand trace");
                 state.trace.log.push("·", LineTone::Bone, "/refresh         rescan      /clear  reset   /exit (Esc)");
             }
             "/status" => {
@@ -1250,6 +1343,7 @@ async fn handle_submit(
                             trigger_morph_ripple(effects);
                             state.trace.log.push("✦", LineTone::Cyan, format!("relay ↝ {}", canonical.join(" ↝ ")));
                             state.relay_steps = Some(canonical);
+                            state.check_crew();
                         }
                         Err(e) => state.trace.log.push("✗", LineTone::Magenta, e.to_string()),
                     }
@@ -1520,7 +1614,7 @@ fn draw_top_bar(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut CockpitS
         Span::styled("  ·  ", Style::default().fg(GHOST_MUTED)),
         Span::styled(
             format!("{:?}", state.live_grammar),
-            Style::default().fg(NEON_MAGENTA),
+            Style::default().fg(LAVENDER),
         ),
         Span::styled("  ·  ", Style::default().fg(GHOST_MUTED)),
         gate_span,
@@ -1554,13 +1648,9 @@ fn draw_top_bar(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut CockpitS
             accent: NEON_MAGENTA,
         },
         PillSpec {
-            label: if !state.trace.show_thoughts {
-                "[▸ Thoughts]".to_string()
-            } else {
-                "[▾ Thoughts]".to_string()
-            },
-            target: HitTarget::ToggleThoughts,
-            active: state.trace.show_thoughts,
+            label: "[Thoughts ON]".into(),
+            target: HitTarget::ToggleTrace,
+            active: true,
             accent: SUB_TEAL,
         },
         PillSpec {
@@ -1612,7 +1702,7 @@ fn draw_top_bar(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut CockpitS
 
     let block = Block::default()
         .title(Span::styled(
-            " ◈ clelie ",
+            if area.width >= 48 { " ◈ clelie  /  Observatory " } else { " ◈ clelie " },
             Style::default().fg(SPORE_CYAN).add_modifier(Modifier::BOLD),
         ))
         .borders(Borders::ALL)
@@ -1620,6 +1710,15 @@ fn draw_top_bar(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut CockpitS
         .border_style(Style::default().fg(BORDER_TEAL))
         .style(Style::default().bg(PANEL_BG));
 
+    let badge = state.quests.progress.badge(area.width >= 54);
+    let width = Span::raw(&badge).width() as u16;
+    let block = if area.width >= width + 13 {
+        let rect = Rect::new(area.right()-width-1, area.y, width, 1);
+        let bg = if state.is_hovered(rect) { HOVER_BG } else { PILL_BG };
+        state.hit_boxes.push((rect, HitTarget::Quests));
+        block.title_top(Line::styled(badge, Style::default().fg(GOLD).bg(bg)
+            .add_modifier(Modifier::BOLD)).right_aligned())
+    } else { block };
     frame.render_widget(
         Paragraph::new(vec![status_line, pill_line]).block(block),
         area,
@@ -1753,8 +1852,9 @@ fn draw_output_stream(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut Co
         .title(Span::styled(title, Style::default().fg(SPORE_CYAN)))
         .border_style(Style::default().fg(BORDER_TEAL))
         .style(Style::default().bg(PANEL_BG));
+    let welcome = lines.is_empty() && !state.busy;
     frame.render_widget(Paragraph::new(lines).block(block), area);
-
+    if welcome { quests::welcome(frame, panel_inner(area), state); }
 }
 
 fn draw_right_sidebar(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut CockpitState) {
@@ -1763,7 +1863,9 @@ fn draw_right_sidebar(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut Co
     const TRACE_HEIGHT_DIVISOR: u16 = 4;
     const MIN_TRACE_ROWS: u16 = 5;
     const MIN_ACTIVITY_ROWS: u16 = 4;
+    let active_ids = state.active_mind_ids();
     let models_height = (area.height / MODEL_HEIGHT_DIVISOR)
+        .max((active_ids.len().min(7) as u16 + 2).min(area.height.saturating_sub(11)))
         .clamp(*MODEL_ROWS.start(), *MODEL_ROWS.end());
     let trace_height = (area.height / TRACE_HEIGHT_DIVISOR).max(MIN_TRACE_ROWS);
     let chunks = Layout::default()
@@ -1778,7 +1880,6 @@ fn draw_right_sidebar(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut Co
     // 1) Models pane
     state.constellation_area = chunks[0];
     let const_area = chunks[0];
-    let active_ids = state.active_mind_ids();
     let ordered = ordered_cards(
         &state.disc.registry,
         &state.disc.live_ollama_models,
@@ -1790,10 +1891,12 @@ fn draw_right_sidebar(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut Co
     let max_const_scroll = ordered.len().saturating_sub(visible_slots);
     state.constellation_scroll = state.constellation_scroll.min(max_const_scroll);
 
+    // Keep each model's picker number while putting the active crew in selection order.
+    let mut roster: Vec<_> = ordered.iter().enumerate().collect();
+    roster.sort_by_key(|(_, card)| active_ids.iter().position(|id| id == &card.id).unwrap_or(usize::MAX));
     let mut model_lines = Vec::new();
-    for (vis_row, (idx, card)) in ordered
-        .iter()
-        .enumerate()
+    for (vis_row, (idx, card)) in roster
+        .into_iter()
         .skip(state.constellation_scroll)
         .take(visible_slots)
         .enumerate()
@@ -1808,7 +1911,7 @@ fn draw_right_sidebar(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut Co
             .hit_boxes
             .push((row_rect, HitTarget::SelectModel(card.id.clone())));
 
-        let is_thinking = state.thinking_card.as_deref() == Some(card.id.as_str());
+        let is_thinking = state.activity.active(&card.id);
         let is_awake = active_ids.iter().any(|id| id == &card.id);
         let ready = card_is_ready(
             card,
@@ -1840,7 +1943,7 @@ fn draw_right_sidebar(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut Co
         };
         let fg = if hovered && !is_awake { BONE_WHITE } else { color };
 
-        let prefix = format!(" {:>2}.{glyph}", idx + 1);
+        let prefix = if inner.width < 18 { glyph.to_string() } else { format!(" {:>2}.{glyph}", idx + 1) };
         let toggle_width = Span::raw(&prefix).width() as u16;
         // Hit boxes are searched in reverse order. Only the prefix toggles membership.
         state.hit_boxes.push((
@@ -1848,7 +1951,7 @@ fn draw_right_sidebar(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut Co
             HitTarget::ToggleParticipant(card.id.clone()),
         ));
         let tag_width = "active".len();
-        let suffix = format!(" {tag:<tag_width$}");
+        let suffix = if inner.width < 24 { String::new() } else { format!(" {tag:<tag_width$}") };
         let size = usize::from(row_rect.width).saturating_sub(usize::from(toggle_width) + 1 + suffix.len());
         model_lines.push(Line::from(vec![
             Span::styled(
@@ -1873,8 +1976,10 @@ fn draw_right_sidebar(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut Co
         ]));
     }
 
+    let roster_title = if inner.width < 24 { " Crew ".into() }
+        else { format!(" ✦ Crew · {} selected ", active_ids.len()) };
     let models_block = Block::default()
-        .title(Span::styled(" ✦ models ", Style::default().fg(SPORE_CYAN)))
+        .title(Span::styled(roster_title, Style::default().fg(LAVENDER)))
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(BORDER_TEAL))
@@ -1882,7 +1987,7 @@ fn draw_right_sidebar(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut Co
     frame.render_widget(Paragraph::new(model_lines).block(models_block), const_area);
 
     state.trace.draw(frame, chunks[2], &mut state.hit_boxes);
-    state.activity.draw(frame, chunks[1], state.verification.label(), state.shell);
+    state.activity.draw(frame, chunks[1], state.verification.label(), state.shell, &active_ids);
     state.hit_boxes.push((
         Rect { height: 1, ..chunks[1] },
         HitTarget::ToggleUsage,
@@ -1919,6 +2024,7 @@ fn draw_input_bar(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut Cockpi
 
     let border_col = if state.busy { NEON_MAGENTA } else { SPORE_CYAN };
     let block = Block::default()
+        .title(Span::styled(if state.busy { " Draft " } else { " Message " }, Style::default().fg(border_col)))
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(border_col))

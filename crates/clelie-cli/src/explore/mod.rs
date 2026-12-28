@@ -1,0 +1,465 @@
+//! Local owner endpoint and explicitly enabled, revocable guest rooms.
+mod characters;
+mod room;
+mod share;
+mod worker;
+
+use crate::{live_world, CardRegistry};
+use anyhow::{ensure, Result};
+use clelie_world::v2::{
+    board::{self, Control, Mode},
+    isles,
+};
+use http_body_util::{BodyExt, Full, Limited};
+use hyper::{
+    body::{Bytes, Incoming},
+    header,
+    server::conn::http1,
+    service::service_fn,
+    Method, Request, Response, StatusCode,
+};
+use hyper_util::rt::TokioIo;
+use serde::Deserialize;
+use serde_json::json;
+use std::{convert::Infallible, path::PathBuf, sync::Arc};
+use tokio::{net::TcpListener, sync::Mutex};
+use worker::Runner;
+
+type Reply = Response<Full<Bytes>>;
+struct App {
+    dir: PathBuf,
+    traces: PathBuf,
+    registry: CardRegistry,
+    models: Vec<String>,
+    conversation: Mutex<characters::CrewChat>,
+    usage: Arc<crate::usage::WorldUsage>,
+    casting: Mutex<()>,
+    runner: Mutex<Runner>,
+    sharing: Mutex<Option<share::Share>>,
+}
+enum Access {
+    Owner(Arc<App>),
+    Guest(Arc<Mutex<room::Room>>),
+}
+struct Endpoint {
+    host: String,
+    origin: String,
+    root: String,
+    access: Access,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum Command {
+    Crew,
+    Character {
+        slot: usize,
+        resume: Option<uuid::Uuid>,
+        expected: Option<uuid::Uuid>,
+    },
+    Talk {
+        slot: Option<usize>,
+        text: String,
+        expected: Option<uuid::Uuid>,
+        world: Box<characters::WorldView>,
+    },
+    Read,
+    Share {
+        reach: share::Reach,
+        scene: room::Frame,
+    },
+    Publish {
+        scene: room::Frame,
+        pos: room::Position,
+        after: u64,
+        note: Option<room::Note>,
+    },
+    Unshare,
+    Sharing,
+    LoadIsles,
+    SaveIsles {
+        revision: Option<u64>,
+        layout: isles::Layout,
+    },
+    Add {
+        text: String,
+        mode: Mode,
+    },
+    Control {
+        task: u64,
+        action: Control,
+    },
+    Start {
+        limit: Option<u32>,
+    },
+    Stop,
+}
+
+impl App {
+    async fn board(self: &Arc<Self>, cmd: Command) -> Result<serde_json::Value> {
+        match cmd {
+            Command::Crew => return self.roster(false),
+            Command::Character {
+                slot,
+                resume,
+                expected,
+            } => return self.character(slot, resume, expected).await,
+            Command::Talk {
+                slot,
+                text,
+                expected,
+                world,
+            } => return self.talk(slot, text, expected, *world).await,
+            Command::Share { reach, scene } => {
+                let _guard = self
+                    .casting
+                    .try_lock()
+                    .map_err(|_| anyhow::anyhow!("Wait for the crew to finish."))?;
+                let mut sharing = self.sharing.lock().await;
+                ensure!(
+                    sharing.as_mut().is_none_or(|s| !s.alive()),
+                    "Already sharing. End the current invitation first."
+                );
+                let active = share::Share::start(reach, scene, self.roster(true)?).await?;
+                let reply = json!({"url":active.url});
+                *sharing = Some(active);
+                return Ok(reply);
+            }
+            Command::Publish {
+                scene,
+                pos,
+                after,
+                note,
+            } => {
+                let mut sharing = self.sharing.lock().await;
+                if let Some(active) = sharing.as_mut().filter(|s| s.alive()) {
+                    return active.publish(scene, pos, after, note).await;
+                }
+                return Ok(json!({"ended":true}));
+            }
+            Command::Unshare => {
+                self.sharing.lock().await.take();
+                return Ok(json!({}));
+            }
+            Command::Sharing => {
+                let mut share = self.sharing.lock().await;
+                if share.as_mut().is_some_and(|s| !s.alive()) {
+                    share.take();
+                }
+                return Ok(match share.as_mut() {
+                    Some(s) => s.info().await,
+                    None => json!({"url":null}),
+                });
+            }
+            Command::Read => {}
+            Command::LoadIsles => return Ok(json!(isles::load(&self.dir)?)),
+            Command::SaveIsles { revision, layout } => {
+                layout.check_roster(
+                    if self.models.is_empty() {
+                        3
+                    } else {
+                        self.models.len()
+                    },
+                    false,
+                )?;
+                return Ok(json!({"revision":isles::save(&self.dir, revision,layout)?}));
+            }
+            Command::Add { text, mode } => {
+                ensure!(mode != Mode::Local, "Choose a board task type");
+                board::add(&self.dir, text, mode)?;
+            }
+            Command::Control { task, action } => {
+                board::control(&self.dir, task, action)?;
+                self.runner.lock().await.cancel_pass(task);
+            }
+            Command::Start { limit } => self.runner.lock().await.start(self.clone(), limit)?,
+            Command::Stop => self.runner.lock().await.stop(),
+        }
+        let runner = self.runner.lock().await;
+        Ok(json!({
+            "usage": self.usage.snapshot(),
+            "items": board::list(&self.dir)?, "models": self.models,
+            "progress":runner.active.map(|_|runner.progress.status()),
+            "running": runner.enabled, "active": runner.active,
+            "remaining": runner.remaining, "message": runner.message,
+        }))
+    }
+}
+impl Endpoint {
+    fn new(host: String, secure: bool, access: Access) -> Arc<Self> {
+        let origin = format!("{}://{host}", if secure { "https" } else { "http" });
+        let prefix = if matches!(access, Access::Guest(_)) {
+            "/visit"
+        } else {
+            ""
+        };
+        let root = format!("{prefix}/{}/", uuid::Uuid::new_v4());
+        Arc::new(Self {
+            host,
+            origin,
+            root,
+            access,
+        })
+    }
+    fn url(&self) -> String {
+        format!("{}{}", self.origin, self.root)
+    }
+    async fn serve(self: Arc<Self>, req: Request<Incoming>) -> Result<Reply, Infallible> {
+        let mut reply = self.route(req).await;
+        let headers = reply.headers_mut();
+        for (name, value) in [
+            ("referrer-policy", "no-referrer"), ("cache-control", "no-store"),
+            ("x-frame-options", "DENY"), ("x-content-type-options", "nosniff"),
+            ("content-security-policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"),
+        ] { headers.insert(name, value.parse().unwrap()); }
+        Ok(reply)
+    }
+
+    async fn route(self: &Arc<Self>, req: Request<Incoming>) -> Reply {
+        let header = |name| {
+            req.headers()
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+        };
+        let missing = || response(StatusCode::NOT_FOUND, "text/plain", "Not found");
+        if header(header::HOST) != self.host {
+            return missing();
+        }
+        let Some(path) = req.uri().path().strip_prefix(&self.root) else {
+            return missing();
+        };
+        if req.method() == Method::GET {
+            let js = |body: &'static [u8]| response(StatusCode::OK, "text/javascript", body);
+            return match path {
+                "ready" if matches!(self.access, Access::Guest(_)) => {
+                    response(StatusCode::NO_CONTENT, "text/plain", "")
+                }
+                "" => response(
+                    StatusCode::OK,
+                    "text/html; charset=utf-8",
+                    include_str!("../../../../docs/aether/index.html"),
+                ),
+                "copy.js" => js(include_bytes!("../../../../docs/aether/copy.js")),
+                "characters.js" => js(include_bytes!("../../../../docs/aether/characters.js")),
+                "room.js" => js(include_bytes!("../../../../docs/aether/room.js")),
+                "world.js" => js(include_bytes!("../../../../docs/aether/world.js")),
+                "board.js" => js(include_bytes!("../../../../docs/aether/board.js")),
+                "scene.js" => js(include_bytes!("../../../../docs/aether/scene.js")),
+                "materials.js" => js(include_bytes!("../../../../docs/aether/materials.js")),
+                "world.css" => response(
+                    StatusCode::OK,
+                    "text/css",
+                    include_str!("../../../../docs/aether/world.css"),
+                ),
+                "vendor/three.module.min.js" => js(include_bytes!(
+                    "../../../../docs/aether/vendor/three.module.min.js"
+                )),
+                "vendor/three.core.min.js" => js(include_bytes!(
+                    "../../../../docs/aether/vendor/three.core.min.js"
+                )),
+                "vendor/THREE-LICENSE" => response(
+                    StatusCode::OK,
+                    "text/plain",
+                    include_str!("../../../../docs/aether/vendor/THREE-LICENSE"),
+                ),
+                _ => missing(),
+            };
+        }
+        if req.method() != Method::POST
+            || path
+                != match self.access {
+                    Access::Owner(_) => "board",
+                    Access::Guest(_) => "room",
+                }
+            || header(header::ORIGIN) != self.origin
+            || header(header::CONTENT_TYPE) != "application/json"
+        {
+            return missing();
+        }
+        let limit = match &self.access {
+            Access::Owner(app) => 8192 + app.models.len() * 64,
+            Access::Guest(_) => 8192,
+        };
+        let Ok(body) = Limited::new(req.into_body(), limit).collect().await else {
+            return missing();
+        };
+        let bytes = body.to_bytes();
+        let command = match &self.access {
+            Access::Owner(app) => match serde_json::from_slice(&bytes) {
+                Ok(cmd) => app.board(cmd).await,
+                Err(_) => Err(anyhow::anyhow!("Invalid world command")),
+            },
+            Access::Guest(room) => match serde_json::from_slice(&bytes) {
+                Ok(cmd) => room.lock().await.guest(cmd),
+                Err(_) => Err(anyhow::anyhow!("Invalid guest command")),
+            },
+        };
+        let value = command.unwrap_or_else(|e| json!({"error":e.to_string()}));
+        response(StatusCode::OK, "application/json", value.to_string())
+    }
+}
+
+fn response(status: StatusCode, mime: &str, body: impl Into<Bytes>) -> Reply {
+    Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, mime)
+        .body(Full::new(body.into()))
+        .unwrap()
+}
+
+pub(crate) struct Host {
+    url: String,
+    app: Arc<App>,
+    server: tokio::task::JoinHandle<Result<()>>,
+}
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        self.server.abort();
+    }
+}
+
+impl Host {
+    pub(crate) fn busy(&self) -> bool {
+        self.app.conversation.try_lock().is_err()
+            || self.app.casting.try_lock().is_err()
+            || self
+                .app
+                .sharing
+                .try_lock()
+                .map(|mut s| s.as_mut().is_some_and(|a| a.alive()))
+                .unwrap_or(true)
+            || self
+                .app
+                .runner
+                .try_lock()
+                .map(|r| r.enabled)
+                .unwrap_or(true)
+    }
+
+    fn url(&self) -> &str {
+        &self.url
+    }
+
+    pub(crate) async fn open(
+        handle: &mut Option<Self>,
+        dir: &std::path::Path,
+        traces: &std::path::Path,
+        registry: &CardRegistry,
+        models: &[String],
+    ) -> Result<()> {
+        if let Some(existing) = handle {
+            if existing.app.models != models || existing.server.is_finished() {
+                ensure!(
+                    !existing.busy(),
+                    "Wait for chat to finish, end sharing and stop the worker before switching models."
+                );
+                *handle = None;
+            }
+        }
+        if handle.is_none() {
+            *handle = Some(
+                Self::bind(
+                    dir.to_owned(),
+                    traces.to_owned(),
+                    registry.clone(),
+                    models.to_vec(),
+                )
+                .await?,
+            );
+        }
+        handle.as_ref().unwrap().open_browser().await
+    }
+
+    async fn open_browser(&self) -> Result<()> {
+        let url = self.url();
+        let opener = if cfg!(target_os = "macos") {
+            "/usr/bin/open"
+        } else {
+            "xdg-open"
+        };
+        let status = tokio::process::Command::new(opener)
+            .arg(url)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .await;
+        ensure!(status.is_ok_and(|s| s.success()), "Open {url}");
+        Ok(())
+    }
+
+    async fn bind(
+        dir: PathBuf,
+        traces: PathBuf,
+        registry: CardRegistry,
+        models: Vec<String>,
+    ) -> Result<Self> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let host = listener.local_addr()?.to_string();
+        let app = Arc::new(App {
+            dir,
+            traces,
+            registry,
+            models,
+            sharing: Mutex::default(),
+            conversation: Mutex::default(),
+            usage: Arc::default(),
+            casting: Mutex::default(),
+            runner: Mutex::default(),
+        });
+        let endpoint = Endpoint::new(host, false, Access::Owner(app.clone()));
+        let url = endpoint.url();
+        let server = tokio::spawn(Self::listen(listener, endpoint));
+        Ok(Self { app, server, url })
+    }
+
+    fn listen(
+        listener: TcpListener,
+        app: Arc<Endpoint>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send>> {
+        Box::pin(async move {
+            let mut connections = tokio::task::JoinSet::new();
+            loop {
+                while connections.try_join_next().is_some() {}
+                let (stream, _) = listener.accept().await?;
+                if connections.len() >= 96 {
+                    continue;
+                }
+                let app = app.clone();
+                connections.spawn(async move {
+                    let owner = matches!(app.access, Access::Owner(_));
+                    let handler = service_fn(move |req| app.clone().serve(req));
+                    let _ = tokio::time::timeout(
+                        std::time::Duration::from_secs(if owner { 140 } else { 45 }),
+                        http1::Builder::new()
+                            .keep_alive(false)
+                            .serve_connection(TokioIo::new(stream), handler),
+                    )
+                    .await;
+                });
+            }
+        })
+    }
+}
+
+pub async fn serve(
+    dir: PathBuf,
+    traces: PathBuf,
+    registry: CardRegistry,
+    models: Vec<String>,
+    open: bool,
+) -> Result<()> {
+    let mut host = Host::bind(dir, traces, registry, models).await?;
+    println!(
+        "Clelie · {}\nPrivate local world. Live task worker off. Ctrl+C stops the server.",
+        host.url()
+    );
+    if open {
+        if let Err(error) = host.open_browser().await {
+            eprintln!("{error}");
+        }
+    }
+    (&mut host.server).await?
+}

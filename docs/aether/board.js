@@ -1,0 +1,489 @@
+export async function request(command, endpoint = 'board') {
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(command),
+    keepalive: ['save_isles', 'leave'].includes(command.op),
+    signal: AbortSignal.timeout(
+      ['talk', 'character'].includes(command.op) ? 130000 : command.op === 'share' ? 36000 : 8000,
+    ),
+  })
+  if (!response.ok) throw new Error('World server disconnected')
+  const result = await response.json()
+  if (result.error) throw new Error(result.error)
+  return result
+}
+
+// Serialize construction choices in queue order. Construction animations are
+// local and replay from the beginning for unfinished buildings.
+export class IslandSession {
+  async restore() {
+    try {
+      const { layout, revision } = window.aetherCopy || (await request({ op: 'load_isles' }))
+      this.revision = revision
+      if (layout) {
+        this.place(layout)
+        log('Town Square', 'Restored ' + layout.projects.length + ' projects')
+        nextJob = sim + 25
+        if (queue.length) start(queue.shift())
+        else update()
+      } else seedPlaza()
+      this.saved = JSON.stringify(this.layout(true))
+      this.ready = true
+    } catch (error) {
+      toast('Local island only · ' + error.message)
+      seedPlaza()
+    }
+  }
+  // Both the journal and guest scene snapshots feed the same project objects.
+  place(layout) {
+    auto = layout.auto
+    $('switch').setAttribute('aria-checked', String(auto))
+    const existing = sites.map((s) => s.job)
+    for (const s of sites) s.job = null
+    job = null
+    queue.length = outputs.length = 0
+    for (const saved of layout.projects) {
+      const s = sites[saved.site]
+      const old = existing[s.id]
+      const lead =
+        crew.find((p) => p.characterId && p.characterId === saved.builder) ||
+        people[saved.lead] ||
+        crew[0]
+      const j =
+        old?.plan.id === saved.plan && old.lead === lead && old.own === saved.own
+          ? old
+          : project(s, plans[saved.plan], lead, saved.own)
+      j.builder = saved.builder
+      s.job = j
+      if (saved.done) {
+        Object.assign(j, { phase: 4, progress: 1, completed: 0 })
+        outputs.push(j)
+      } else {
+        j.phase = -1
+        queue.push(j)
+      }
+    }
+  }
+  layout(privateIds = false) {
+    const work = [...outputs, ...(job ? [job] : []), ...queue]
+    return {
+      auto,
+      projects: work.map((j) => ({
+        site: j.site.id,
+        plan: j.plan.id,
+        lead: j.lead.id,
+        builder: privateIds ? j.builder || j.lead.characterId : undefined,
+        own: j.own,
+        done: j.phase === 4,
+      })),
+    }
+  }
+  async remember() {
+    if (window.aetherCopy || !this.ready || this.saving) return
+    this.saving = true
+    try {
+      for (;;) {
+        const layout = this.layout(true)
+        const data = JSON.stringify(layout)
+        if (data === this.saved) break
+        const result = await request({ op: 'save_isles', revision: this.revision, layout })
+        this.revision = result.revision
+        this.saved = data
+      }
+    } catch (error) {
+      log('Island save failed', error.message)
+      toast(error.message)
+    } finally {
+      this.saving = false
+    }
+  }
+}
+
+// Model output can select a known blueprint only. A player commits the
+// proposal through the same construction queue as a manually chosen plan.
+const proposalTitle = (site) => 'Aether Isles design for ' + site.name + '.'
+function addProposalControl(item) {
+  const site = sites.find((s) => item.text.startsWith(proposalTitle(s)))
+  if (!site) return
+  const match = item.result.trim().match(/(?:^|\n)Blueprint (\d+)$/i)
+  const plan = match && plans[Number(match[1])]
+  if (!plan) return
+  const button = document.createElement('button')
+  button.id = 'applyPlan'
+  button.className = 'primary'
+  button.disabled = !!site.job
+  button.textContent = site.job
+    ? site.name + ' is occupied'
+    : 'Build ' + plan.name + ' at ' + site.name
+  button.onclick = () => {
+    if (site.job) return
+    dlg.close()
+    assign(site, plan, window.isles.characters?.actor(item.author) || crew[site.id % crew.length])
+    log('Design by ' + item.author, plan.name + ' · ' + site.name)
+  }
+  $('answer').after(button)
+}
+
+// Same session/request summaries as F3. Counts are provider-reported.
+// Context is estimated against the card's compaction threshold.
+class UsagePanel {
+  constructor() {
+    this.scope = 'session'
+    $('activity').hidden = true
+    $('activity').replaceChildren()
+    $('list').insertAdjacentHTML(
+      'beforebegin',
+      `
+      <div id="usageScope" role="group" aria-label="Usage period">
+        <button data-scope="session">Session</button>
+        <button data-scope="request">Request</button>
+      </div>`,
+    )
+    $('activity').insertAdjacentHTML(
+      'afterend',
+      `
+      <div id="usagePanel">
+        <div class="usagePhase"><b>Connecting…</b><time></time></div>
+        <div id="tokenTotals"></div>
+        <div id="toolTotals"></div>
+        <div id="usageModels" aria-label="Usage by model" tabindex="0"></div>
+      </div>`,
+    )
+    for (const button of $('usageScope').children) {
+      button.onclick = () => {
+        this.scope = button.dataset.scope
+        $('usageModels').scrollTop = 0
+        if (this.board) this.render(this.board)
+      }
+    }
+  }
+
+  static count(meter, value) {
+    if (!meter || meter.turns === meter.missing) return '—'
+    return value.toLocaleString() + (meter.missing ? '+' : '')
+  }
+
+  static meter(label, used, limit) {
+    const ratio = limit ? (used / limit) * 100 : 0
+    const percent = !limit ? '—' : ratio > 0 && ratio < 1 ? '&lt;1%' : Math.round(ratio) + '%'
+    const title =
+      label === 'Context'
+        ? 'Estimated context / compaction threshold'
+        : 'Share of reported input and output tokens'
+    return `<div class="usageBar" title="${title} · ${used.toLocaleString()} / ${limit.toLocaleString()}">
+      ${label}<span><i style="width:${Math.min(100, ratio)}%"></i></span><b>${percent}</b></div>`
+  }
+
+  render(board) {
+    this.board = board
+    const { usage, models } = board
+    const { total, agents, failed, blocked } = usage[this.scope]
+    for (const button of $('usageScope').children)
+      button.setAttribute('aria-pressed', String(this.scope === button.dataset.scope))
+    const seconds = this.scope === 'request' ? usage.duration : usage.elapsed
+    const phase = $('usagePanel').querySelector('.usagePhase')
+    phase.classList.toggle('working', !!usage.running)
+    const waiting = usage.request.waiting
+    phase.querySelector('b').textContent = waiting.length
+      ? 'Thinking · ' + (waiting.length > 1 ? waiting.length + ' models' : waiting[0])
+      : (usage.phase || 'Idle') +
+        (usage.owner ? ' · ' + usage.owner : '') +
+        (usage.running && !usage.owner ? ' · ' + usage.running + ' running' : '')
+    phase.querySelector('time').textContent =
+      Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
+    const tokens = total.tokens
+    const counts = [
+      ['Input', tokens.input_tokens],
+      ['Output', tokens.output_tokens],
+      ['Cached', tokens.cached_input_tokens],
+    ]
+    $('tokenTotals').innerHTML = counts
+      .map(([label, value]) => `<div><b>${UsagePanel.count(total, value)}</b>${label}</div>`)
+      .join('')
+    const stats = [
+      total.turns + ' turns',
+      total.calls + ' tools',
+      failed + ' errors',
+      blocked + ' blocked',
+    ]
+    if (total.missing) stats.push(total.missing + ' missing usage')
+    $('toolTotals').textContent = stats.join(' · ')
+    const ids = Object.keys(agents)
+    const rows = ids.length ? ids : models
+    const sum = tokens.input_tokens + tokens.output_tokens
+    const container = $('usageModels')
+    const markup = rows
+      .map((id) => {
+        const agent = Object.hasOwn(agents, id) ? agents[id] : null
+        const value = agent ? agent.tokens.input_tokens + agent.tokens.output_tokens : 0
+        const name = window.isles.characters?.actor(id)?.name
+        return `<div class="usageModel" data-active="${waiting.includes(id)}">
+        <div class="usageName"><b title="${esc(id)}">${esc(name ? name + ' · ' + id : id)}</b>
+        <span>${agent?.turns || 0}t · ${UsagePanel.count(agent, value)} tok</span></div>
+        <div class="usageBars">
+        ${UsagePanel.meter('Context', agent?.context || 0, agent?.threshold || 0)}
+        ${UsagePanel.meter('Share', value, sum)}
+        </div></div>`
+      })
+      .join('')
+    if (markup !== this.markup) {
+      this.markup = markup
+      container.innerHTML = markup || 'Choose models in Clelie to see usage.'
+    }
+  }
+}
+
+class ModelActivity {
+  constructor(board) {
+    this.board = board
+    this.usage = new UsagePanel()
+    window.isles.onPicker = () => {
+      $('commit').insertAdjacentHTML(
+        'afterend',
+        '<button class="ghost" id="design">Ask models for a design</button>',
+      )
+      $('design').onclick = () => {
+        const site = sites[Number($('plot').value)]
+        const choices = plans.map((p) => p.id + ' = ' + p.name + ' (' + p.desc + ')').join('\n')
+        board.show()
+        $('taskText').value =
+          proposalTitle(site) +
+          ' Choose one of these blueprints. Give a short rationale, then end with a line containing only Blueprint N, replacing N with its number.\n' +
+          choices
+        $('feedback').textContent =
+          'Add the design task. After a live pass, review the suggestion in Outputs.'
+      }
+    }
+    $('activity').insertAdjacentHTML(
+      'beforebegin',
+      '<button id="liveActivity" hidden><b></b><small></small></button>',
+    )
+    $('liveActivity').onclick = () => board.show()
+    document.addEventListener('click', (e) => {
+      const result = e.target.closest('[data-result]')
+      if (result) this.open(Number(result.dataset.result))
+    })
+    channel('models', 'Models', 'Draft a task for selected models…', (text) => {
+      board.show()
+      $('taskText').value = text
+      $('taskText').focus()
+      $('feedback').textContent = board.data?.running
+        ? 'Adding will queue live work.'
+        : 'Add your task, then start live work.'
+    })
+    if (!window.isles.characters?.live)
+      for (const p of crew) p.row.querySelector('small').textContent = 'Sim'
+  }
+  open(id) {
+    const item = modelOutputs.find((i) => i.id === id)
+    if (!item) return
+    show(
+      'Model output',
+      '<small id="byline"></small><h3 id="subject"></h3><pre id="answer"></pre><button class="ghost" id="returnBoard">Task board</button>',
+    )
+    $('byline').textContent =
+      '#' + id + ' · ' + [item.author, ...item.peers].join(' + ') + ' · Pass ' + item.passes
+    $('subject').textContent = item.text
+    $('answer').textContent = item.result
+    addProposalControl(item)
+    $('returnBoard').onclick = () => this.board.show()
+  }
+  render(b, previous) {
+    this.usage.render(b)
+    const task = b.items.find((item) => item.id === b.active)
+    const button = $('liveActivity')
+    button.hidden = !b.running
+    button.querySelector('b').textContent = task
+      ? '#' + task.id + ' · ' + task.text
+      : 'Model worker'
+    button.querySelector('small').textContent = b.progress || b.message
+    if (b.active && (previous?.active !== b.active || previous.progress !== b.progress)) {
+      log('Task #' + b.active, b.progress || 'Started model work', '#79f5df')
+    }
+    const latest = b.items.filter((i) => i.result).sort((a, b) => b.last_pass - a.last_pass)
+    const signature = latest.map((i) => i.last_pass).join(',')
+    if (signature === this.signature) return
+    this.signature = signature
+    modelOutputs.splice(0, modelOutputs.length, ...latest)
+    if (previous) {
+      const seen = new Set(previous.items.map((item) => item.last_pass))
+      for (const item of latest.slice().reverse()) {
+        if (seen.has(item.last_pass)) continue
+        log(
+          [item.author, ...item.peers].join(' + ') + ' · #' + item.id,
+          'Pass ' + item.passes + ' ready in Outputs',
+          '#79f5df',
+        )
+        const actor = window.isles.characters?.actor(item.author)
+        if (actor) bubble(actor, 'Task #' + item.id + ' · Ready in Outputs', 6)
+        toast((actor?.name || item.author) + ' · Task #' + item.id + ' ready in Outputs')
+      }
+    }
+    feed()
+  }
+}
+
+// A view on Clelie's shared Rust board. No task state lives in localStorage.
+export class TaskBoard {
+  constructor(ui) {
+    this.ui = ui
+    this.button = ui.board
+    this.button.onclick = () => this.show()
+    this.activity = new ModelActivity(this)
+    this.sequence = 0
+    this.sync()
+    setInterval(() => this.sync(), 1800)
+  }
+
+  async sync(command = { op: 'read' }) {
+    if (this.posting) return
+    const revision = ++this.sequence
+    this.posting = command.op !== 'read'
+    try {
+      const board = await request(command)
+      if (revision !== this.sequence) return
+      this.activity.render(board, this.data)
+      this.data = board
+      this.button.classList.toggle('live', board.running)
+      this.button.querySelector('span').textContent = board.running ? 'Worker on' : 'Tasks'
+      this.ui.footer.textContent = board.running
+        ? 'Live board · ' + board.message
+        : window.isles.characters?.live
+          ? 'Live chat uses provider quota · Tasks off'
+          : 'Simulated world · Live worker off'
+      if (this.visible()) this.refresh()
+      return true
+    } catch (error) {
+      this.ui.footer.textContent = 'Board unavailable · ' + error.message
+      if (this.visible()) $('feedback').textContent = error.message
+    } finally {
+      if (revision === this.sequence) this.posting = false
+    }
+  }
+
+  visible() {
+    return this.ui.dialog.open && $('boardForm')
+  }
+
+  show() {
+    this.ui.show(
+      'Task board',
+      `
+            <p>One-time work gets the next free turn. Permanent tasks rotate when the queue is empty. Each pass uses the last answer and has a 60-second cooldown.</p>
+            <form id="boardForm">
+                <textarea id="taskText" placeholder="What should the crew work on?" aria-label="Task description" maxlength="1000" required></textarea>
+                <div class="between">
+                    <select id="kind" aria-label="Task type">
+                        <option value="once">One-time</option><option value="permanent">Permanent</option>
+                    </select>
+                    <button class="primary">Add task</button>
+                </div>
+            </form>
+            <div class="worker">
+                <h3>Live model worker</h3>
+                <p id="roster"></p>
+                <p id="budgetNote">Each pass calls all selected models and uses provider quota. Follow-up calls can use more. The worker runs while this server is open, even if you close the tab. No shell or file access.</p>
+                <div class="between"><select id="limit" aria-label="Worker budget">
+                    <option value="1">1 pass</option><option value="5">5 passes</option><option value="0">Until stopped</option>
+                </select><button id="workToggle" disabled></button></div>
+                <div id="runState"></div>
+            </div>
+            <div role="status" id="feedback"></div><div id="tasks"></div>`,
+    )
+    $('boardForm').onsubmit = async (e) => {
+      e.preventDefault()
+      const text = $('taskText').value.trim()
+      if (!text) return
+      const field = $('taskText')
+      if (
+        (await this.sync({ op: 'add', text, mode: $('kind').value })) &&
+        this.visible() &&
+        field === $('taskText')
+      ) {
+        if (field.value.trim() === text) field.value = ''
+        if ($('to').value === 'models' && $('msg').value.trim() === text) $('msg').value = ''
+        $('feedback').textContent = 'Task saved to Town Square'
+      }
+    }
+    $('workToggle').onclick = () =>
+      this.sync(
+        this.data.running
+          ? { op: 'stop' }
+          : { op: 'start', limit: Number($('limit').value) || null },
+      )
+    $('tasks').onclick = (e) => {
+      const btn = e.target.closest('[data-action]')
+      if (!btn) return
+      this.sync({ op: 'control', task: Number(btn.dataset.id), action: btn.dataset.action })
+    }
+    this.rendered = null
+    if (this.data) this.refresh()
+    this.sync()
+  }
+
+  refresh() {
+    const b = this.data
+    $('roster').textContent = b.models.length
+      ? b.models.join('  +  ')
+      : 'No models selected. Choose models in Clelie and reopen this world.'
+    const run = $('workToggle')
+    run.disabled =
+      !b.running &&
+      (!b.models.length || !b.items.some((t) => ['permanent', 'queued'].includes(t.status)))
+    run.textContent = b.running ? 'Stop worker' : 'Start live work'
+    $('limit').disabled = b.running
+    $('runState').textContent =
+      (b.progress || b.message || 'Off') +
+      (b.running ? ' · ' + (b.remaining ?? 'Unlimited') + ' passes remaining' : '')
+    const signature = JSON.stringify([b.items, b.active])
+    if (signature === this.rendered) return
+    this.rendered = signature
+    const expanded = new Set(
+      [...$('tasks').querySelectorAll('details[open]')].map((el) => el.dataset.id),
+    )
+    $('tasks').replaceChildren()
+    for (const item of b.items.slice().reverse()) {
+      const row = document.createElement('article')
+      const running = item.id === b.active
+      const summary = document.createElement('small')
+      const state = running ? 'running' : item.status === 'permanent' ? 'ready' : item.status
+      summary.textContent =
+        '#' +
+        item.id +
+        ' · ' +
+        (item.mode === 'once' ? 'one-time' : item.mode) +
+        ' · ' +
+        state +
+        ' · ' +
+        item.passes +
+        (item.passes === 1 ? ' pass' : ' passes')
+      const title = document.createElement('h3')
+      title.textContent = item.text
+      row.append(summary, title)
+      if (item.result) {
+        const detail = document.createElement('details')
+        detail.dataset.id = item.id
+        detail.open = expanded.has(String(item.id))
+        detail.innerHTML = '<summary>Latest output</summary><pre></pre>'
+        detail.querySelector('summary').textContent =
+          'Latest output · ' + [item.author, ...item.peers].join(' + ')
+        detail.querySelector('pre').textContent = item.result
+        row.append(detail)
+        const openResult = document.createElement('button')
+        openResult.dataset.result = item.id
+        openResult.textContent = 'View output'
+        row.append(openResult)
+      }
+      const controls = item.status === 'done' ? [] : [item.status === 'paused' ? 'resume' : 'pause']
+      for (const action of [...controls, 'archive']) {
+        const btn = document.createElement('button')
+        btn.textContent = action
+        btn.dataset.action = action
+        btn.dataset.id = item.id
+        row.append(btn)
+      }
+      $('tasks').append(row)
+    }
+  }
+}

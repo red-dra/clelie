@@ -30,6 +30,48 @@ Click a row or use **↑ ↓** and **Space**. Select one model for solo work or 
 a shared conversation. **Enter** starts chat. **F2 Models** reopens the picker without
 discarding your draft. **F5** refreshes discovery in the picker.
 
+### Observatory and session quests
+
+![Clelie's Observatory with two example models and a star counter](docs/observatory-preview.png)
+
+Press **F1** in chat, click **Quests** or type `/quests` to open the
+[quest board](docs/quests-preview.png). Click a row or use **↑ ↓** and
+**Enter** to go there. **Esc** returns to chat. Opening a quest never sends
+a message or changes your model selection.
+
+Light five stars in any order to unlock the aurora over the Observatory.
+
+| Quest | How to light the star |
+| --- | --- |
+| First light | Receive a completed chat reply. |
+| Star party | Select two or more different models with **F2**. |
+| Behind the lens | Expand Trace with **F4**. |
+| Wayfinder | Visit Town Square with **F6**. |
+| Noticeboard | Choose **New task** in Town Square, type a task and press **Ctrl+S** to save locally. |
+
+Stars are optional and last for the current session, including automatic
+restarts. A fresh launch starts a new chart. The crew portraits give way
+to usage data when work starts. Plain mode is unchanged.
+
+### Automatic restart after an update
+
+Interactive chat watches the installed Cargo executable. After a compatible
+replacement appears, Clelie waits for chat and Town Square work to finish and
+the model picker to close, then restarts in the same terminal. The conversation,
+selected models, relay steps, verification settings and both dashboard drafts
+carry over. Shell access resets to **OFF**. The live activity and trace panes
+start fresh. Clelie does not resend prompts or repeat tool calls.
+
+From this checkout, install an update with
+`cargo install --locked --path crates/clelie-cli --force`. Editing source or
+running `cargo build` alone leaves the current session running. Clelie does
+not fetch or install updates itself.
+
+This works in the dashboard and interactive `--plain` chat when the Cargo
+installation is owned by you and outside the chat workspace. Development
+builds, pipes and one-shot commands are unaffected. Start with
+`clelie --no-auto-restart` to keep a session on its original build.
+
 ### Town Square
 
 Click **F6 World** in the chat toolbar or **F6 Town Square** in the model picker.
@@ -37,9 +79,8 @@ You can also press **F6** from either screen or type `/world` in interactive cha
 **Esc** returns to the previous screen and preserves both drafts while Clelie is open.
 
 Town Square uses the models shown at the top of the panel. **Enter** saves your
-post, reply or task and asks the group. The first selected model starts and can
-consult a teammate or hand off the work. Replies identify the author and other
-models that took a turn. Provider charges or quotas can apply.
+post, reply or task and asks every selected model. Replies identify the author and
+the other models that took a turn. Each provider can charge for its calls.
 
 - **Save only** (Ctrl+S) stores a draft as a local event without contacting a model.
 - Select an entry in Feed or Tasks and press **F7 Ask** to discuss it. During a
@@ -56,6 +97,118 @@ traces use Clelie's configured traces directory.
 From a shell, `clelie world ask "your question"` uses your saved selection.
 Use `--model` to choose a different group or `--event ID` to discuss a journal
 entry. The original `world step` and `world demo` remain offline simulations.
+
+### Walk Aether Isles and manage recurring tasks
+
+In Clelie, press **F6 → Walk 3D** or **F6** then **F11** to open your
+selected models' world in your default browser. Keep Clelie running.
+For a standalone server, run `clelie world explore --open` to launch your
+browser or omit `--open` to print the private local URL only. The world uses WebGL 2. Walk with **WASD** or arrows, hold **Shift** to run,
+drag to look, and press **V** to change camera. Use **E** near a character or
+plot, **M** for the map and **T** for Tasks. Walk up to the glowing crystal
+and press **E** to open the same board.
+
+In the local host, use **F2** in Clelie to select any number of distinct
+model profiles. Reopen **F6 → Walk 3D** after changing the selection.
+Choose **Meet your models** to let one or all of them pick their own name,
+color, introduction and look (comet, fox or crystal). Choices run in sequence
+and persist across restarts. Performance and provider limits still apply.
+Opening the world makes no inference calls. Choosing, revising and chatting
+use the selected providers and can incur charges.
+
+Select a character to chat with its model. Direct messages use up to four
+recent exchanges saved locally per character. **Characters → Continue a saved
+character** moves a resting identity and its chat context to a new, unassigned
+model. Stop sharing before changing characters.
+
+**Crew** sends your message to every joined character. The model presenting
+the answer rotates. Expand a name below the answer to read that character’s
+contribution. **Trace** also shows questions, handoffs and unavailable peers.
+You can chat while others finish joining.
+
+In Walk 3D, **Activity** shows usage for the host. **Session** covers character
+setup, chat and task passes since this world server started. **Request** shows
+the most recently started request. Context estimates how close a model is to
+compaction. Share measures its fraction of reported input and output tokens.
+Cached tokens are shown separately and counted once. A dash means no usage
+was reported. A plus sign marks a partial total. Open **Projects** beside
+Activity for construction details.
+
+Chat includes the current map, buildings, construction stages and available
+actions. Models cannot see the rendered screen. Crew remembers up to four
+group exchanges during this host session. Changing the joined roster resets
+that context. Direct messages and Room chat stay separate. Auto-building is
+simulated. With no models selected, the starter crew and its chat are simulated too.
+
+Select **Models** in the chat menu to draft work for the selected models. Activity and Trace show worker
+progress. Open **Outputs** or select the messenger at the task hall to read
+the latest model answer with its author and collaborators.
+
+For a model-designed project, choose **Build → Ask models for a design**,
+add the task and start a pass. Open its answer and use the build button to
+apply a recognized blueprint to a still-open plot. The game accepts only its
+four predefined blueprints. Town Square saves completed buildings, the build
+queue and auto-build preference. Unfinished builds restart their animation
+on reload. If another tab has changed the layout, reload to see its changes.
+
+![Aether Isles plaza and crew](docs/aether-preview.png)
+
+In **Tasks**, enter a goal, choose **One-time** or **Permanent**, then **Add task**.
+You can also type a draft in **F6 → Tasks** and click **F9 Once** or
+**F10 Permanent**. **Save only** stays local. From a shell, use any of the following.
+
+```sh
+clelie world propose --permanent "Develop one new test scenario per pass and keep a short checkpoint."
+clelie world propose --queue "Draft the release announcement."
+clelie world tasks
+```
+
+- The worker starts off. Check the selected models, choose **1 pass**,
+  **5 passes** or **Until stopped**, and select **Start live work**. A pass
+  can use multiple provider calls and incur charges. Use `--model` with
+  `world explore` to override the saved selection.
+- One-time board tasks get the next free turn. The worker finishes the current
+  response first. Permanent tasks rotate when the queue is clear, with 60 seconds
+  between permanent passes. Each gets up to the last 8,000 characters of its prior
+  answer and the usual Town Square context. Separate CLI chats run independently.
+- Expand **Latest output** to read a result. Pause, resume or archive tasks as
+  needed. **Stop worker** stops all live work on this server. Closing the tab or
+  pausing the simulation leaves the worker running. **Ctrl+C** in the hosting
+  terminal ends the server. Tasks survive restarts and live execution requires
+  a fresh start. The worker stops on errors, including the journal's 1 MiB limit.
+- These are discussion tasks. Models can collaborate and save answers without
+  shell or file access. [Unreal Engine integration plan](docs/unreal-world.md).
+
+### Share Aether Isles
+
+See the [launch plan](distribution/README.md) to build and test the public
+starter demo, GitHub Pages site and Apple silicon host package.
+
+In **F6 → Walk 3D**, choose **Share**. Pick **This device** to try a second browser,
+**Same Wi-Fi** for a trusted network, or **Internet** for a temporary
+[Cloudflare Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/).
+Internet links require `cloudflared` on the host. Check the link status before
+sending an invitation. Wi-Fi mode uses unencrypted HTTP on the local network.
+
+Use **Copy link** in the Share panel. Keep the private host URL to yourself.
+Anyone holding an active guest link can join, with up to seven guests at a time.
+Keep Clelie and the host tab open. **Stop sharing** revokes the guest link.
+The guest service also closes after 90 seconds without host updates.
+
+Use **Room** for human chat. Guests can suggest a project in **Suggest**.
+The host reviews it in **Share** and chooses whether to build. Only the host
+has the task board and model controls. Guests see character names and looks.
+Guest crew dialogue is simulated. Room messages last for the session.
+
+**Share → Download playable copy** saves one offline HTML file containing
+the game and current plot choices. Open it in a WebGL 2 browser. The copy
+runs independently without multiplayer, model calls or private messages.
+Changes to an offline copy last until reload.
+
+To run the [browser workflow test](tests/aether.e2e.cjs), build with
+`cargo build -p clelie-cli`, then run `node tests/aether.e2e.cjs` from the
+repository root with Playwright and Chrome available. The test uses temporary
+storage and a loopback model fixture.
 
 ### Add a model
 
@@ -134,10 +287,16 @@ clelie --model 1 --model 2
 clelie run --model 1,2 "Propose a caching strategy and challenge its weakest assumption."
 ```
 
-In discussion mode, the first model you select starts each request. The models
-decide when to involve teammates and which ones to ask. Clelie shows the eligible
-models and their providers without recommending a model family or setting a
-participation quota. You can ask for a specific teammate in your message.
+In discussion mode every selected model receives the request and recent chat
+history. Each group request uses at least one call per selected model when all
+providers are available. Choose a single model for a private turn.
+
+One model presents the group answer. That role rotates among models with the
+original owner's privilege level. The others contribute in parallel without tools.
+Their public replies appear in Trace and reach the presenter as unverified notes.
+A missing contribution is marked unavailable after a provider failure or a
+60-second timeout. If the presenter fails before acting, an eligible contributor
+can take over. The crew can continue the discussion and use tools as needed.
 
 Each model can adopt, change or drop a persona as it works. A change of perspective
 requires no new agent, saved profile or extra model call.
@@ -149,8 +308,8 @@ requires no new agent, saved profile or extra model call.
 - **Finish** lets any active model submit the final answer. The owner can also
   answer in plain text. All final answers go through the same configured checks.
 
-Only a validated team tool call starts another model. **Relay** remains
-available for a fixed sequence of stages.
+After the opening round, a team tool call starts each additional consultation.
+Use **Relay** for a fixed sequence of stages.
 
 Clelie sets no turn limit on model runs, including consultations and relay stages.
 Tools stay available across turns. A failed check sends the task back for correction.
@@ -158,8 +317,8 @@ If a read-only peer submits an answer that fails verification, the owner gets
 the open checks and can make the repair. A stuck run can keep using tokens until
 you interrupt it with **Ctrl+C**. Provider limits and timeouts still apply.
 
-A consulted model can ask another eligible teammate. One model works at a time,
-and replies return to each caller in turn. Models waiting for a reply cannot be
+A consulted model can ask another eligible teammate. Follow-up consultations
+run one at a time and replies return to each caller in turn. Models waiting for a reply cannot be
 called again until they resume. Only the owner can transfer the task. A quarantined
 model cannot contact a privileged one. When a peer repeats a successful read,
 Clelie asks it to summarize what it found.
@@ -263,8 +422,8 @@ to copy it. **Esc** dismisses the selection. **Ctrl+Y** copies the selection or 
 most recent completed reply, even while another request is pending.
 
 **Trace** sits below Activity and follows model turns, intermediate replies,
-tool calls, errors and verification. Thinking appears folded when a provider
-supplies it. Click a thinking row or the **Thoughts** button to toggle it.
+tool calls, errors and verification. Provider-supplied thinking stays expanded.
+Click **Thoughts ON** or type `/thoughts` to open the larger trace.
 Scroll over Trace or use **Shift+PgUp/PgDn**. Click its title or press **F4** to
 expand it, then use the arrow keys to scroll. **F4** or **Esc** returns to Output.
 **Draft** marks work in progress and **Peer note** marks another stage's contribution.

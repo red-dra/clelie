@@ -1,0 +1,46 @@
+// Shared by the private host's download button and the public starter build.
+// Read only the fixed game assets. Never serialize the live DOM or host state.
+export async function playableCopy(asset, layout) {
+  const files = {
+    'isles-core': 'vendor/three.core.min.js',
+    'isles-three': 'vendor/three.module.min.js',
+    'isles-materials': 'materials.js',
+    'isles-scene': 'scene.js',
+    'isles-board': 'board.js',
+    'isles-room': 'room.js',
+    'isles-world': 'world.js',
+  }
+  const imports = Object.fromEntries(Object.keys(files).map((name) => [name, null]))
+  await Promise.all(
+    Object.entries(files).map(async ([name, path]) => {
+      let source = await asset(path)
+      for (const [key, file] of Object.entries(files)) {
+        const relative = path.startsWith('vendor/') ? file.replace('vendor/', '') : file
+        source = source
+          .replaceAll("from '" + './' + relative + "'", "from '" + key + "'")
+          .replaceAll('from"./' + relative + '"', 'from"' + key + '"')
+      }
+      const bytes = new TextEncoder().encode(source)
+      let encoded = ''
+      for (let i = 0; i < bytes.length; i += 8192)
+        encoded += String.fromCharCode(...bytes.subarray(i, i + 8192))
+      imports[name] = 'data:text/javascript;base64,' + btoa(encoded)
+    }),
+  )
+  const [html, css, license] = await Promise.all(
+    ['', 'world.css', 'vendor/THREE-LICENSE'].map(asset),
+  )
+  return html
+    .replace('<link rel="stylesheet" href="world.css">', () => '<style>' + css + '</style>')
+    .replace('<script type="module" src="world.js"></script>', () =>
+      [
+        '<!-- ' + license + ' -->',
+        '<meta http-equiv="Content-Security-Policy" content="connect-src \'none\'; object-src \'none\'">',
+        '<script>window.aetherCopy=' +
+          JSON.stringify({ layout }).replaceAll('<', '\\u003c') +
+          '</script>',
+        '<script type="importmap">' + JSON.stringify({ imports }) + '</script>',
+        '<script type="module">import "isles-world"</script>',
+      ].join('\n'),
+    )
+}

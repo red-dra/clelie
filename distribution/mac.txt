@@ -1,0 +1,29 @@
+Clelie · Aether Isles  |  Apple silicon Mac preview · Alpha 2
+
+Unzip the whole folder. Start Clelie.command opens the local world in your
+default browser and keeps Terminal open as its host. The equivalent command
+from this folder is ./clelie world explore --open
+
+This preview has no Apple Developer ID signature or notarization. macOS may
+block it. The browser demo is available separately without an installation.
+
+Keep the host URL private. To play together choose Share, then This device
+or Same Wi-Fi on a trusted network. Send only the guest invitation. Stop
+sharing to revoke it. Internet links are experimental and require cloudflared.
+
+For real model replies run ./clelie from this folder, choose your providers
+and models, then open F6 and Walk 3D. Select Meet your models to have them
+choose characters. Choose a character for direct chat or Crew for group chat.
+Crew asks every joined model. Each provider may charge for its calls.
+Expand a name below the shared answer to read a contribution. Activity
+shows token usage for the session or latest request. In Terminal, F4 opens
+Trace with provider-supplied thinking expanded. Without selected models,
+chat is simulated.
+Use Tasks for model work. Review the selected providers and task text before
+starting a pass. Providers can receive world context and charge for usage.
+The task board has no shell access. Terminal chat is separate. Leave shell
+off unless you trust the project and the selected providers.
+
+Use Stop worker to stop live tasks. Closing a browser tab does not stop the
+host. Press Control-C in the hosting Terminal to end the session. Local saves
+and settings are stored under ~/.clelie by default.

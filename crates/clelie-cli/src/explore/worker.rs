@@ -1,0 +1,120 @@
+//! One runner per server. The board owns priority, persistence and exclusion.
+//! The runner owns only live model execution, its budget and the idle interval.
+use super::*;
+use std::time::{Duration, Instant};
+use tokio::{sync::oneshot, task::JoinHandle};
+
+#[derive(Default)]
+pub(super) struct Runner {
+    pub enabled: bool,
+    round: usize,
+    pub remaining: Option<u32>,
+    pub active: Option<u64>,
+    pub message: String,
+    pub progress: Arc<live_world::Progress>,
+    handle: Option<JoinHandle<()>>,
+    cancel: Option<oneshot::Sender<()>>,
+}
+
+impl Runner {
+    pub fn cancel_pass(&mut self, task: u64) {
+        if self.active == Some(task) {
+            if let Some(cancel) = self.cancel.take() {
+                let _ = cancel.send(());
+            }
+            self.active = None;
+        }
+    }
+
+    pub fn stop(&mut self) {
+        self.cancel = None;
+        self.enabled = false;
+        self.active = None;
+        self.message = "Stopped".into();
+        if let Some(handle) = self.handle.take() {
+            handle.abort();
+        }
+    }
+
+    pub fn start(&mut self, app: Arc<App>, limit: Option<u32>) -> Result<()> {
+        ensure!(
+            !app.models.is_empty(),
+            "Select models in Clelie before starting the world."
+        );
+        ensure!(!self.enabled, "Worker already running");
+        ensure!(
+            limit.is_none_or(|n| (1..=100).contains(&n)),
+            "Invalid pass limit"
+        );
+        self.enabled = true;
+        self.remaining = limit;
+        self.message = "Waiting for work".into();
+        self.handle = Some(tokio::spawn(async move {
+            if let Err(error) = run(&app).await {
+                let mut runner = app.runner.lock().await;
+                runner.cancel = None;
+                runner.enabled = false;
+                runner.active = None;
+                runner.message = format!("Stopped · {error}");
+            }
+        }));
+        Ok(())
+    }
+}
+
+async fn run(app: &App) -> Result<()> {
+    let mut idle_after = Instant::now();
+    loop {
+        let mut runner = app.runner.lock().await;
+        let idle = Instant::now() >= idle_after;
+        if let Some(pass) = board::claim(&app.dir, idle)? {
+            let (cancel, cancelled) = oneshot::channel();
+            let progress = live_world::Progress::next(&mut runner.round).track(&app.usage);
+            runner.progress = progress.clone();
+            runner.cancel = Some(cancel);
+            runner.active = Some(pass.id);
+            runner.message = format!("Working on #{}", pass.id);
+            drop(runner);
+
+            let engine = live_world::engine(app.registry.clone(), &app.dir, &app.traces);
+            let result = tokio::select! {
+                _ = cancelled => None,
+                answer = live_world::ask(engine, &app.models, pass.question, progress) => Some(answer),
+            };
+            let mut runner = app.runner.lock().await;
+            // A control can arrive between the provider returning and reacquiring
+            // the lock. Always discard that output. Count attempted passes too.
+            if runner.cancel.take().is_some() {
+                if let Some(answer) = result {
+                    answer?.publish(&app.dir)?;
+                    runner.message = format!("Completed a pass on #{}", pass.id);
+                }
+            } else {
+                runner.message = format!("Cancelled pass on #{}", pass.id);
+            }
+            if pass.permanent {
+                idle_after = Instant::now() + Duration::from_secs(60);
+            }
+            runner.active = None;
+            if let Some(n) = &mut runner.remaining {
+                *n -= 1;
+                if *n == 0 {
+                    runner.enabled = false;
+                    return Ok(());
+                }
+            }
+        } else {
+            runner.message = if idle {
+                "Waiting for work".into()
+            } else {
+                let wait = idle_after
+                    .saturating_duration_since(Instant::now())
+                    .as_secs()
+                    + 1;
+                format!("Ready for one-time tasks · Permanent work in {wait}s")
+            };
+            drop(runner);
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}

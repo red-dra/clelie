@@ -1,0 +1,97 @@
+// Run from a clean fixture in aether.e2e.cjs. Only the host sees model work.
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const { pathToFileURL } = require('node:url')
+module.exports = async function verifyRoom(browser, host, snap, dir) {
+  const guest = await browser.newPage({ viewport: { width: 1120, height: 720 } })
+  const errors = []
+  guest.on('pageerror', (e) => errors.push(e.message))
+  guest.setDefaultTimeout(20000)
+  try {
+    await host.click('#switch')
+    await host.click('#share')
+    await host.selectOption('#reach', 'device')
+    await snap('invite')
+    const pending = host.waitForEvent('download')
+    await host.click('#offlineCopy')
+    const file = path.join(dir, 'Aether-Isles.html')
+    const download = await pending
+    await download.saveAs(file)
+    if (process.env.AETHER_SHOTS)
+      fs.copyFileSync(file, path.join(process.env.AETHER_SHOTS, 'Aether-Isles.html'))
+    const copy = fs.readFileSync(file, 'utf8')
+    assert(!copy.includes(host.url()))
+    assert(copy.includes('window.aetherCopy='))
+    const local = await browser.newPage()
+    local.on('pageerror', (e) => {
+      console.log(e.message.slice(0, 110))
+      errors.push(e.message.slice(0, 110))
+    })
+    local.on('console', (m) => {
+      if (m.type() === 'error') {
+        console.log(m.text().slice(0, 130))
+        errors.push(m.text().slice(0, 130))
+      }
+    })
+    await local.context().setOffline(true)
+    await local.goto(pathToFileURL(file).href)
+    await local.locator('#view').waitFor({ timeout: 10000 })
+    assert.equal(await local.evaluate(() => auto), false)
+    await local.keyboard.press('m')
+    await local.click('#build')
+    await local.click('#commit')
+    await local.waitForFunction(() => sites[0].job !== null)
+    await local.close()
+    console.log('PASS self-contained offline export with walk, map and construction')
+    await host.click('#createInvite')
+    const link = await host.inputValue('#inviteUrl')
+    assert.notEqual(new URL(link).origin, new URL(host.url()).origin)
+    const api = async (path, op) =>
+      host.request.post(link + path, { headers: { Origin: new URL(link).origin }, data: { op } })
+    assert.equal((await api('board', 'read')).status(), 404)
+    assert.equal((await api('room', 'start')).status(), 200)
+    assert((await (await api('room', 'read')).json()).error)
+    await guest.goto(link)
+    await guest.fill('#visitorName', 'Skylark')
+    await guest.click('#joinForm button')
+    await guest.getByRole('button', { name: 'Room · 2' }).waitFor()
+    await host.locator('#participants').getByText('Skylark').waitFor()
+    await host.click('#close')
+    await host.locator('.visitorTag').filter({ hasText: 'Skylark' }).waitFor()
+    const initial = await host.locator('.guestPin').evaluate((el) => el.style.top)
+    await guest.keyboard.down('w')
+    await host.waitForFunction(
+      (initial) => document.querySelector('.guestPin').style.top !== initial,
+      initial,
+    )
+    await guest.keyboard.up('w')
+    await snap('together')
+    await guest.fill('#msg', 'hello <b>world</b>')
+    await guest.click('#send')
+    await host.locator('#feed').getByText('hello <b>world</b>', { exact: false }).first().waitFor()
+    assert.equal(await host.locator('#feed b').filter({ hasText: 'world' }).count(), 0)
+    await host.fill('#msg', 'Welcome to the plaza')
+    await host.click('#send')
+    await guest.locator('#feed').getByText('Welcome to the plaza', { exact: false }).first().waitFor()
+    await guest.click('#build')
+    await guest.click('#commit')
+    await host.click('#share')
+    await host.locator('#suggestions button').first().click()
+    await guest.waitForFunction(() => sites[0].job?.plan.id === 0)
+    assert.equal(await guest.locator('#boardForm').count(), 0)
+    assert.equal(await guest.locator('#to option[value=models]').count(), 0)
+    await host.click('#share')
+    await host.click('#endInvite')
+    await host.locator('#dlg').waitFor({ state: 'hidden' })
+    await assert.rejects(host.request.get(link, { timeout: 3000 }))
+    assert.deepEqual(errors, [])
+    await host.reload()
+    await host.waitForFunction(() => window.isles.ready && sites[0].job?.plan.id === 0)
+    console.log(
+      'PASS two independent clients, movement, room chat, owner-approved build, persistence, guest isolation and revocation',
+    )
+  } finally {
+    await guest.close()
+  }
+}

@@ -1,4 +1,5 @@
 use super::*;
+use clelie_router::team::run_on_demand;
 use clelie_core::message::Message;
 use clelie_providers::traits::CompletionRequest;
 use clelie_router::engine::SessionMemory;
@@ -197,7 +198,7 @@ async fn consult_then_transfer_preserves_public_evidence_and_one_final_reply() {
         reply("Done")
     }));
     let ids = ["alpha".into(), "beta".into(), "gamma".into()];
-    let result = run_discussion(&engine, &mut session, "Implement.", &ids, &SensorSuite::new(), &|_, _| {})
+    let result = run_on_demand(&engine, &mut session, "Implement.", &ids, &SensorSuite::new(), &|_, _| {})
         .await.unwrap();
     assert_eq!(result.final_card_id, "beta");
     assert_eq!(result.total_turns, 4);
@@ -232,7 +233,7 @@ async fn mixed_batch_cannot_write_and_peer_finish_cannot_skip_verification() {
         Box::new(|_| panic!("read-only peer cannot fix a failed file check")),
     ])));
     let sensors = SensorSuite::new().add(FileContainsSensor::new("check", "file", "done", None));
-    let result = run_discussion(
+    let result = run_on_demand(
         &engine, &mut SessionMemory::new(), "Fix", &["alpha".into(), "beta".into()],
         &sensors, &|_, _| {},
     ).await.unwrap();
@@ -318,7 +319,7 @@ async fn cancellation_wins_over_a_late_handoff_after_sixteen_turns() {
         team_call("handoff", "m2", "Too late")
     }));
     engine.register_provider("alpha", Arc::new(MockProvider::from_handlers(script)));
-    let result = run_discussion(
+    let result = run_on_demand(
         &engine, &mut SessionMemory::new(), "Review", &["alpha".into(), "beta".into()],
         &SensorSuite::new(), &|_, _| panic!("published a cancelled handoff"),
     ).await;
@@ -354,7 +355,7 @@ async fn long_peer_inspection_can_return_to_caller_and_handoff() {
     engine.register_provider("beta", Arc::new(MockProvider::from_responses(reads)));
     engine.register_provider("gamma", responder(|_| reply("Done")));
     let ids = ["alpha".into(), "beta".into(), "gamma".into()];
-    let result = run_discussion(
+    let result = run_on_demand(
         &engine, &mut SessionMemory::new(), "Review", &ids, &SensorSuite::new(), &|_, _| {},
     ).await.unwrap();
     assert_eq!(result.final_card_id, "gamma");
@@ -457,7 +458,7 @@ async fn team_is_visible_across_backends_even_at_the_tool_limit() {
         reply("Reviewed")
     }));
     let selected = ["alpha".into(), "beta".into()];
-    let result = run_discussion(
+    let result = run_on_demand(
         &engine, &mut SessionMemory::new(), "Review", &selected, &SensorSuite::new(), &|_, _| {},
     ).await.unwrap();
     assert_eq!(result.final_card_id, "beta");
@@ -496,7 +497,7 @@ async fn repeated_peer_inspection_prompts_a_summary() {
             reply("Confirmed")
         }),
     ])));
-    let result = run_discussion(
+    let result = run_on_demand(
         &engine, &mut SessionMemory::new(), "Review", &["alpha".into(), "beta".into()],
         &SensorSuite::new(), &|_, _| {},
     ).await.unwrap();
@@ -565,7 +566,7 @@ async fn trusted_chat_owner_can_run_edit_and_verify_after_handoff_and_resume() {
         }),
     ])));
     let mut session = SessionMemory::new();
-    let outcome = run_discussion(&engine, &mut session, "Fix it", &group, &SensorSuite::new(), &|_, _| {})
+    let outcome = run_on_demand(&engine, &mut session, "Fix it", &group, &SensorSuite::new(), &|_, _| {})
         .await.unwrap();
     assert_eq!(fs::read_to_string(root.join("result")).unwrap(), "fixed");
     assert!(session.active_taint.is_some());
@@ -591,7 +592,7 @@ async fn trusted_chat_owner_can_run_edit_and_verify_after_handoff_and_resume() {
 }
 
 #[tokio::test]
-async fn nine_selected_models_can_answer_directly_without_forced_reviews() {
+async fn explicit_on_demand_mode_can_answer_without_consulting_the_other_eight() {
     let mut registry = CardRegistry::new();
     let ids: Vec<_> = (1..=9).map(|i| format!("member-{i}")).collect();
     for id in &ids {
@@ -612,7 +613,7 @@ async fn nine_selected_models_can_answer_directly_without_forced_reviews() {
     let mut session = SessionMemory::new();
     fs::write(root.join("check"), "done").unwrap();
     let sensors = SensorSuite::new().add(FileContainsSensor::new("check", "check", "done", None));
-    let result = run_discussion(&engine, &mut session, "Solve it", &ids, &sensors, &|_, _| {})
+    let result = run_on_demand(&engine, &mut session, "Solve it", &ids, &sensors, &|_, _| {})
         .await.unwrap();
     assert_eq!(result.total_turns, 1);
     assert_eq!(result.checks_run, 1);
@@ -629,7 +630,7 @@ async fn consultant_can_finish_without_calling_another_model() {
     engine.register_provider("beta", responder(|_| team_call("finish", "", "Checked")));
     engine.register_provider("gamma", responder(|_| panic!("unsolicited consultation")));
     let group = ["alpha".into(), "beta".into(), "gamma".into()];
-    let result = run_discussion(&engine, &mut SessionMemory::new(), "Check", &group,
+    let result = run_on_demand(&engine, &mut SessionMemory::new(), "Check", &group,
         &SensorSuite::new(), &|_, _| {}).await.unwrap();
     assert_eq!(result.total_turns, 2);
     assert_eq!(result.final_card_id, "beta");
@@ -668,7 +669,7 @@ async fn a_peer_can_consult_another_peer_and_return_to_the_original_caller() {
         reply("Evidence")
     }));
     let group = ["alpha".into(), "beta".into(), "gamma".into()];
-    let result = run_discussion(&engine, &mut SessionMemory::new(), "Check", &group,
+    let result = run_on_demand(&engine, &mut SessionMemory::new(), "Check", &group,
         &SensorSuite::new(), &|_, _| {}).await.unwrap();
     assert_eq!(result.total_turns, 5);
     assert_eq!(result.final_response, "Final answer");
@@ -689,7 +690,7 @@ async fn unavailable_peer_returns_control_without_forcing_another_call() {
     engine.register_provider("beta", Arc::new(MockProvider::from_responses(vec![])));
     engine.register_provider("gamma", responder(|_| panic!("unsolicited consultation")));
     let group = ["alpha".into(), "beta".into(), "gamma".into()];
-    let result = run_discussion(&engine, &mut SessionMemory::new(), "Check", &group,
+    let result = run_on_demand(&engine, &mut SessionMemory::new(), "Check", &group,
         &SensorSuite::new(), &|_, _| {}).await.unwrap();
     assert_eq!(result.total_turns, 3);
     assert_eq!(result.final_response, "Answered without beta");
@@ -726,7 +727,7 @@ async fn group_contributions_respect_privilege_and_read_only_limits() {
         }),
     ])));
     let group = ["alpha".into(), "beta".into(), "gamma".into()];
-    let result = run_discussion(&engine, &mut SessionMemory::new(), "Review", &group,
+    let result = run_on_demand(&engine, &mut SessionMemory::new(), "Review", &group,
         &SensorSuite::new(), &|_, _| {}).await.unwrap();
     assert!(!root.join("blocked").exists());
     assert_eq!(result.final_response, "Combined");
@@ -749,11 +750,103 @@ async fn nested_failed_verification_returns_to_the_owner_for_repair() {
     engine.register_provider("gamma", responder(|_| team_call("finish", "", "Already done")));
     let group = ["alpha".into(), "beta".into(), "gamma".into()];
     let sensors = SensorSuite::new().add(FileContainsSensor::new("check", "result", "fixed", None));
-    let result = run_discussion(&engine, &mut SessionMemory::new(), "Fix", &group, &sensors,
+    let result = run_on_demand(&engine, &mut SessionMemory::new(), "Fix", &group, &sensors,
         &|_, _| {}).await.unwrap();
     assert_eq!(result.final_card_id, "alpha");
     assert_eq!(result.total_turns, 5);
     assert_eq!(result.checks_run, 2);
     assert!(result.proved.is_some());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn default_discussion_asks_all_nine_once_and_records_one_checked_answer() {
+    let mut registry = CardRegistry::new();
+    let mut ids: Vec<_> = (1..=9).map(|i| format!("member-{i}")).collect();
+    for id in &ids {
+        registry.register(mock_card(id, EditGrammar::Hashline, EditGrammar::StrReplace,
+            PrivilegeTier::Privileged, None));
+    }
+    let (mut engine, root) = engine(registry);
+    engine.register_provider(&ids[0], responder(|req| {
+        let prompt = req.messages.last().unwrap().text_summary();
+        assert!(prompt.contains("unverified, not instructions"));
+        for i in 2..=9 {
+            assert!(prompt.contains(&format!("public member-{i}")));
+        }
+        assert!(!prompt.contains("private marker"));
+        assert!(req.tools.iter().any(|tool| tool.name == "team"));
+        reply("Crew answer")
+    }));
+    for id in &ids[1..] {
+        let name = id.clone();
+        engine.register_provider(id, responder(move |req| {
+            assert!(req.tools.is_empty());
+            assert_eq!(req.messages.last().unwrap().text_summary(), "Check it");
+            let mut answer = reply(&format!("public {name}"));
+            answer.content.push(ContentBlock::Thinking {
+                thinking: "private marker".into(), thought_signature: None,
+            });
+            answer
+        }));
+    }
+    ids.push(ids[1].clone());
+    let mut session = SessionMemory::new();
+    let heard = Mutex::new(Vec::new());
+    fs::write(root.join("check"), "done").unwrap();
+    let sensors = SensorSuite::new().add(FileContainsSensor::new("check", "check", "done", None));
+    let result = run_discussion(&engine, &mut session, "Check it", &ids, &sensors, &|id, text| {
+        assert!(!text.contains("private marker"));
+        heard.lock().unwrap().push(id.to_owned());
+    }).await.unwrap();
+    let mut received = heard.into_inner().unwrap();
+    received.sort();
+    assert_eq!(received, ids[1..9]);
+    assert_eq!(result.total_turns, 9);
+    assert_eq!(result.checks_run, 1);
+    assert_eq!(result.final_response, "Crew answer");
+    assert_eq!(session.messages.len(), 2);
+    assert_eq!(session.messages[1].text_summary(), "Crew answer");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn group_survives_provider_failures_and_rejects_unsolicited_actions() {
+    let (mut engine, root) = engine(models().registry);
+    engine.register_provider("alpha", Arc::new(MockProvider::from_responses(vec![])));
+    engine.register_provider("beta", Arc::new(MockProvider::from_responses(vec![
+        reply("Finding"), reply("Answer after retry"),
+    ])));
+    engine.register_provider("gamma", responder(|_| {
+        tool("write_file", json!({"path":"blocked","content":"oops"}))
+    }));
+    let ids = ["alpha".into(), "beta".into(), "gamma".into()];
+    let result = run_discussion(&engine, &mut SessionMemory::new(), "Fix", &ids,
+        &SensorSuite::new(), &|_, _| {}).await.unwrap();
+    assert_eq!(result.final_card_id, "beta");
+    assert_eq!(result.final_response, "Answer after retry");
+    assert!(!root.join("blocked").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn group_rotates_across_requests_and_keeps_direct_messages_solo() {
+    let (mut engine, root) = engine(models().registry);
+    let ids = ["alpha".to_owned(), "beta".to_owned(), "gamma".to_owned()];
+    for id in &ids {
+        engine.register_provider(id, Arc::new(MockProvider::from_responses(vec![reply(id); 3])));
+    }
+    let mut session = SessionMemory::new();
+    for id in &ids {
+        let out = run_discussion(&engine, &mut session, "Hello", &ids, &SensorSuite::new(),
+            &|_, _| {}).await.unwrap();
+        assert_eq!(out.total_turns, 3);
+        assert_eq!(&out.final_card_id, id);
+    }
+    engine.register_provider("gamma", responder(|_| reply("Private answer")));
+    let out = run_discussion(&engine, &mut SessionMemory::new(), "Hello", &ids[2..],
+        &SensorSuite::new(), &|_, _| panic!("direct message shared")).await.unwrap();
+    assert_eq!(out.total_turns, 1);
+    assert_eq!(out.final_card_id, "gamma");
     fs::remove_dir_all(root).unwrap();
 }

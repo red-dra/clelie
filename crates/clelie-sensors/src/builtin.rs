@@ -143,7 +143,7 @@ impl Sensor for FileContainsSensor {
 
 /// A host-supplied UTF-8 reference is captured once before the first model
 /// turn. No workspace code, test runner or configuration is executed.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct ExactFileSensor {
     path: String,
     expected: Arc<str>,

@@ -11,7 +11,7 @@ clelie-providers = { path = "../clelie-providers" }
 libc.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 tokio.workspace = true
-uuid.workspace = true

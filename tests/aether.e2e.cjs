@@ -1,0 +1,512 @@
+// Run from the repository root after cargo build -p clelie-cli.
+// Requires Playwright and local Chrome. Only a loopback fixture receives prompts.
+const { chromium } = require('playwright')
+const { spawn } = require('node:child_process')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const http = require('node:http')
+const assert = require('node:assert/strict')
+const { once } = require('node:events')
+
+async function main() {
+  const requests = [],
+    errors = []
+  let rejectFirst = true
+  let releaseChoice
+  const holdChoice = new Promise((resolve) => {
+    releaseChoice = resolve
+  })
+  const mock = http.createServer(async (req, res) => {
+    let data = ''
+    for await (const chunk of req) data += chunk
+    requests.push(data)
+    const n = requests.length
+    if (data.includes('delayed-job')) await new Promise((resolve) => setTimeout(resolve, 7000))
+    const { model, messages } = JSON.parse(data)
+    const input = messages.findLast((m) => m.role === 'user')?.content || ''
+    const askPeer =
+      model === 'test3' &&
+      input.includes('Player: fixture peer check') &&
+      input.includes('Peer observations') &&
+      !messages.some((m) => m.role === 'tool')
+    const codeSample = input.includes('Player: fixture code sample')
+    const character = data.includes('Create your own original character')
+    const invalid = character && model === 'test2' && rejectFirst
+    if (invalid) {
+      rejectFirst = false
+      await holdChoice
+    }
+    const text = invalid
+      ? 'bad response'
+      : character
+        ? JSON.stringify({
+            name: 'Star ' + model,
+            look: 'fox',
+            color: '#50ecdb',
+            bio: 'Hello <b>isles</b>',
+          })
+        : data.includes('Aether Isles design')
+          ? 'A pavilion for the plaza.\nBlueprint 3'
+          : 'Checkpoint ' + n + ' <b>plain text</b>'
+    const delta = askPeer
+      ? {
+          tool_calls: [
+            {
+              index: 0,
+              id: 'fixture_team',
+              type: 'function',
+              function: {
+                name: 'team',
+                arguments: JSON.stringify({
+                  action: 'ask',
+                  target: 'm2',
+                  message: 'Check plot occupancy',
+                }),
+              },
+            },
+          ],
+        }
+      : {
+          content: codeSample ? text + '\n\n' + '```' + 'python\nprint("Hello")\n' + '```' : text,
+        }
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    res.end(
+      'data: ' +
+        JSON.stringify({
+          usage: {
+            prompt_tokens: 100,
+            completion_tokens: 20,
+            prompt_tokens_details: { cached_tokens: 25 },
+          },
+          choices: [{ index: 0, delta, finish_reason: askPeer ? 'tool_calls' : 'stop' }],
+        }) +
+        '\n\ndata: [DONE]\n\n',
+    )
+  })
+  mock.listen(0, '127.0.0.1')
+  await once(mock, 'listening')
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'aether-'))
+  const dir = d + '/world'
+  const fixture = fs
+    .readFileSync('cards/gpt.toml', 'utf8')
+    .replace('https://api.openai.com', 'http://127.0.0.1:' + mock.address().port)
+    .replaceAll('gpt-5', 'test')
+  assert(!fixture.includes('https:'))
+  fs.mkdirSync(d + '/cards')
+  for (const name of ['test', 'test2', 'test3', 'test4', 'test5'])
+    fs.writeFileSync(d + '/cards/' + name + '.toml', fixture.replaceAll('"test"', '"' + name + '"'))
+  const host = (models, dir) =>
+    spawn(
+      process.env.CLELIE_BIN || 'target/debug/clelie',
+      [
+        '--cards-dir',
+        d + '/cards',
+        '--traces-dir',
+        d + '/traces',
+        'world',
+        'explore',
+        '--state-dir',
+        dir,
+        ...(models ? ['--model', models] : []),
+      ],
+      {
+        env: {
+          HOME: d,
+          PATH: process.env.PATH,
+          OPENAI_API_KEY: 'dummy',
+          OLLAMA_HOST: 'http://127.0.0.1:1',
+        },
+      },
+    )
+  const server = host('test', dir)
+  server.stderr.pipe(process.stderr)
+  let browser
+  try {
+    const url = await new Promise((resolve, reject) => {
+      server.stdout.on('data', (b) => resolve(String(b).match(/http:\S+/)[0]))
+      server.on('exit', () => reject(new Error('server failed')))
+      server.on('error', reject)
+    })
+    browser = await chromium.launch({
+      channel: 'chrome',
+      headless: true,
+      args: ['--enable-unsafe-swiftshader'],
+    })
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+    page.on('pageerror', (e) => errors.push(e.message))
+    page.on('console', (m) => {
+      if (m.type() === 'error') errors.push(m.text())
+    })
+    page.setDefaultTimeout(20000)
+    const snap = async (name) => {
+      if (process.env.AETHER_SHOTS)
+        await page.screenshot({ path: path.join(process.env.AETHER_SHOTS, name + '.png') })
+    }
+    if (process.env.CREW_ONLY)
+      return await verifyCharacters(browser, host, d, requests, releaseChoice)
+    await page.goto(url)
+    await page.locator('#view').waitFor()
+    await page.waitForFunction(() => window.isles.ready)
+    await snap('start')
+    await require('./room.e2e.cjs')(browser, page, snap, d)
+    await page.click('#build')
+    await page.click('#commit')
+    await page.waitForFunction(() => !window.isles.saving && sites[3].job)
+    await page.click('#realm')
+    await page.locator('#content [data-site="3"]').click()
+    await page.click('#release')
+    await page.click('#release')
+    await page.waitForFunction(() => !window.isles.saving && !sites[3].job)
+    await page.reload()
+    await page.waitForFunction(() => window.isles.ready)
+
+    const move = async (keys, condition) => {
+      for (const key of keys) await page.keyboard.down(key)
+      await page.waitForFunction(condition, null, { timeout: 40000 })
+      for (const key of keys) await page.keyboard.up(key)
+    }
+    await page.keyboard.down('Shift')
+    await move(['w'], () =>
+      document.querySelector('#guide').textContent.includes('Open task board'),
+    )
+    await page.keyboard.up('Shift')
+    await page.keyboard.press('e')
+    await page.locator('#boardForm').waitFor()
+    await page.click('#close')
+    await page.keyboard.press('v')
+    await page.keyboard.down('Shift')
+    await move(['s'], () => you.y >= 428)
+    await move(['s', 'a'], () => you.zone === 2)
+    await page.keyboard.up('Shift')
+    await snap('bridge')
+    await page.keyboard.press('m')
+    await page.reload()
+    await page.waitForFunction(() => window.isles.ready)
+    assert.deepEqual(await page.evaluate(() => [auto, sites[0].job?.plan.id]), [false, 0])
+    console.log('PASS task hall, bridge, map, construction and reload')
+    await page.selectOption('#to', 'models')
+    await page.fill('#msg', 'research')
+    await page.click('#send')
+    assert.equal(await page.inputValue('#taskText'), 'research')
+    const add = async (mode, text) => {
+      await page.selectOption('#kind', mode)
+      await page.fill('#taskText', text)
+      await page.click('#boardForm button')
+      await page.getByRole('heading', { name: text, exact: true }).waitFor()
+    }
+    await add('permanent', 'research')
+    await add('once', 'priority-now')
+    assert.equal(requests.length, 0)
+    await snap('board')
+    await page.selectOption('#limit', '5')
+    await page.click('#workToggle')
+    await page.getByText('Checkpoint 2', { exact: false }).first().waitFor({ state: 'attached' })
+    assert(requests[0].includes('priority-now'))
+    assert(requests[1].includes('research'))
+    assert.equal(requests.length, 2)
+    await page.click('#workToggle')
+    await page.click('#close')
+    await page.click('#outputs')
+    await page.locator('#feed [data-result]').first().click()
+    assert.equal(await page.innerText('#answer'), 'Checkpoint 2 <b>plain text</b>')
+    assert.match(await page.innerText('#byline'), /test/)
+    await page.reload()
+    await page.click('#boardButton')
+    await page.locator('#tasks article').first().waitFor()
+    await page.click('#workToggle')
+    await page.getByText('Checkpoint 3', { exact: false }).first().waitFor({ state: 'attached' })
+    assert(requests[2]?.includes('Checkpoint 2'))
+    await add('once', 'delayed-job')
+    await add('once', 'fallback-job')
+    await page.selectOption('#limit', '5')
+    await page.click('#workToggle')
+    const paused = page.locator('#tasks article').filter({ hasText: 'delayed-job' })
+    await paused.locator('small').filter({ hasText: 'running' }).waitFor()
+    assert(requests[3]?.includes('delayed-job'))
+    await paused.locator('button[data-action=pause]').click()
+    await page.getByText('Checkpoint 5', { exact: false }).first().waitFor({ state: 'attached' })
+    assert(requests[4]?.includes('fallback-job'))
+    await page.click('#workToggle')
+    assert((await paused.textContent()).includes('paused'))
+    await page.click('#close')
+    await page.click('#build')
+    await page.click('#design')
+    assert.match(await page.inputValue('#taskText'), /design for Prism/)
+    await page.click('#boardForm button')
+    await page.locator('#tasks h3').filter({ hasText: 'design for Prism' }).waitFor()
+    await page.click('#workToggle')
+    await page
+      .locator('#tasks article')
+      .filter({ hasText: 'design for Prism' })
+      .locator('[data-result]')
+      .click()
+    assert.equal(await page.textContent('#applyPlan'), 'Build Echo Hall at Prism')
+    await page.click('#applyPlan')
+    await page.waitForFunction(() => !window.isles.saving && sites[3].job?.plan.id === 3)
+    await page.reload()
+    await page.waitForFunction(() => window.isles.ready && sites[3].job?.plan.id === 3)
+    await page.locator('#messenger').waitFor()
+    await snap('model')
+    console.log('PASS blueprint suggestion, explicit build and durable plot')
+    await page.setViewportSize({ width: 390, height: 844 })
+    await snap('phone')
+    assert.deepEqual(errors, [])
+    console.log(
+      'PASS model draft, priority, cooldown, saved answer, attribution, cancellation and continuation',
+    )
+    await page.close()
+    await verifyCharacters(browser, host, d, requests, releaseChoice)
+  } finally {
+    await browser?.close()
+    server.kill()
+    mock.close()
+    fs.rmSync(d, { recursive: true, force: true })
+  }
+}
+main().catch((error) => {
+  console.error(error)
+  process.exitCode = 1
+})
+
+async function verifyCharacters(browser, host, d, requests, releaseChoice) {
+  const errors = []
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  page.setDefaultTimeout(15000)
+  page.on('pageerror', (e) => {
+    errors.push(e.message)
+    console.log(e.message)
+  })
+  const dir = d + '/characters'
+  let server
+  const start = async (models) => {
+    server?.kill()
+    server = host(models, dir)
+    server.stderr.pipe(process.stderr)
+    const url = await new Promise((resolve, reject) => {
+      server.stdout.on('data', (b) => resolve(String(b).match(/http:\S+/)[0]))
+      server.on('exit', () => reject(new Error('server failed')))
+    })
+    await page.goto(url)
+    await page.waitForFunction(() => window.isles.ready)
+  }
+  const chat = async (slot, text) => {
+    await page.selectOption('#to', String(slot))
+    await page.fill('#msg', text)
+    await page.click('#send')
+    await page.waitForFunction(() => !window.isles.characters.talking)
+    assert.equal(await page.inputValue('#msg'), '')
+    assert(await page.locator('#crewReply').isVisible())
+    assert((await page.textContent('#crewReply')).includes('Checkpoint ' + requests.length))
+    assert.equal(await page.locator('#crewReply b').count(), 0)
+    assert((await page.textContent('#feed')).includes('Checkpoint ' + requests.length))
+  }
+  const before = requests.length
+  try {
+    await start(null)
+    assert.equal(await page.locator('#crew .person').count(), 3)
+    assert.equal(await page.textContent('#characters'), 'Connect your models')
+    await start('test,test2,test3,test4')
+    assert.equal(await page.locator('#crew .person').count(), 4)
+    assert.equal(requests.length, before)
+    await page.fill('#msg', 'no crew yet')
+    await page.click('#send')
+    await page.click('#close')
+    assert.equal(await page.inputValue('#msg'), 'no crew yet')
+    assert.match(await page.textContent('#crewReply'), /Message not sent/)
+    assert.equal(requests.length, before)
+    await page.click('#characters')
+    await page.evaluate(() => {
+      document.querySelector('#chooseAll').click()
+      document.querySelector('#stopChoosing').click()
+    })
+    await page.waitForFunction(() => !window.isles.characters.busy)
+    assert.equal(requests.length, before + 1)
+    const pendingChoice = page.waitForRequest((req) => req.postData()?.includes('"op":"character"'))
+    await page.click('#chooseAll')
+    await pendingChoice
+    await page.click('#close')
+    try {
+      await chat(0, 'chat during setup')
+      assert.equal(JSON.parse(requests.at(-1)).model, 'test')
+      assert(!requests.at(-1).includes('test2'))
+    } finally {
+      releaseChoice()
+    }
+    await page.waitForFunction(() => !window.isles.characters.busy)
+    await page.click('#characters')
+    assert.equal(await page.locator('#cast h3').filter({ hasText: 'Star' }).count(), 3)
+    assert.equal(await page.locator('#cast b').count(), 0)
+    await page.click('#close')
+    await start('test2,test3,test4,test')
+    assert.equal(await page.textContent('#to option[value="0"]'), 'Crew · 3')
+    const failReply = async (route) => {
+      if (route.request().postDataJSON()?.op === 'talk') {
+        await route.abort()
+      } else await route.continue()
+    }
+    await page.route('**/board', failReply)
+    await page.fill('#msg', 'kept on failure')
+    await page.click('#send')
+    await page.getByText('Crew · No reply', { exact: true }).waitFor()
+    assert.equal(await page.inputValue('#msg'), 'kept on failure')
+    assert.match(await page.textContent('#crewReply'), /Lost contact/)
+    await page.unroute('**/board', failReply)
+    await chat(0, 'partial group')
+    assert.equal(JSON.parse(requests.at(-1)).model, 'test3')
+    assert(!requests.at(-1).includes('test2'))
+    assert.equal(await page.textContent('#crewReply strong'), 'Star test3')
+    assert.deepEqual(
+      requests
+        .slice(-3)
+        .map((r) => JSON.parse(r).model)
+        .sort(),
+      ['test', 'test3', 'test4'],
+    )
+    assert.equal(await page.locator('#crewReply details').count(), 2)
+    assert.match(await page.textContent('#crewReply small'), /Star test4/)
+    await page.waitForFunction(() =>
+      document.querySelector('#toolTotals').textContent.includes('3 turns'),
+    )
+    assert(await page.locator('#activity').isHidden())
+    assert.equal(await page.locator('#activity canvas').count(), 0)
+    assert.deepEqual(await page.locator('#tokenTotals b').allTextContents(), ['300', '60', '75'])
+    assert.equal(await page.locator('.usageModel').count(), 3)
+    assert.equal(await page.locator('.usageBar').count(), 6)
+    assert.match(await page.textContent('#usageModels'), /33%/)
+    assert.match(await page.textContent('#usageModels'), /120 tok/)
+    await page.click('#crewReply button')
+    assert(await page.locator('#crewReply').isHidden())
+    await start('test,test2,test3,test4')
+    await page.click('#characters')
+    await page.click('#chooseAll')
+    await page.waitForFunction(() => !window.isles.characters.busy && !window.isles.saving)
+    assert.equal(requests.length, before + 9)
+    await page.click('#close')
+    await page.reload()
+    await page.waitForFunction(() => window.isles.ready)
+    assert.equal(await page.textContent('#crew .person:last-child b'), 'Star test4')
+    assert.equal(requests.length, before + 9)
+    await chat(4, 'private-tangerine')
+    assert.equal(JSON.parse(requests.at(-1)).model, 'test4')
+    await chat(1, 'separate')
+    assert(!requests.at(-1).includes('private-tangerine'))
+    const firstRound = requests.length
+    await chat(0, 'team hello')
+    assert.deepEqual(
+      requests
+        .slice(firstRound)
+        .map((r) => JSON.parse(r).model)
+        .sort(),
+      ['test', 'test2', 'test3', 'test4'],
+    )
+    assert(!requests.slice(firstRound).some((r) => r.includes('private-tangerine')))
+    assert.equal(await page.textContent('#crewReply strong'), 'Star test')
+    await page.click('[data-scope=request]')
+    await page.waitForFunction(() =>
+      document.querySelector('#toolTotals').textContent.includes('4 turns'),
+    )
+    assert.deepEqual(await page.locator('#tokenTotals b').allTextContents(), ['400', '80', '100'])
+    await page.click('[data-scope=session]')
+    assert.deepEqual(await page.locator('#tokenTotals b').allTextContents(), ['700', '140', '175'])
+    assert(!requests.at(-1).includes('private-tangerine'))
+    const prompt = () =>
+      JSON.parse(requests.at(-1)).messages.findLast((m) => m.role === 'user').content
+    assert(!prompt().includes('Hello <b>isles</b>'))
+    assert(!prompt().includes('partial group'))
+    assert(prompt().includes('current_world'))
+    assert(
+      prompt().includes('Launch Bay') &&
+        prompt().includes('Port Helix') &&
+        prompt().includes('Launch shuttle'),
+    )
+    assert(prompt().includes('Third person'))
+    await chat(0, 'fixture code sample')
+    assert.equal(await page.textContent('#crewReply strong'), 'Star test2')
+    assert(prompt().includes('team hello'))
+    assert.equal(await page.textContent('#crewReply pre'), 'print("Hello")')
+    await chat(1, 'private again')
+    assert(!prompt().includes('team hello'))
+    const startCall = requests.length
+    await chat(0, 'fixture peer check')
+    const round = requests.slice(startCall).map((r) => JSON.parse(r).model)
+    assert.deepEqual(round.slice(0, 3).sort(), ['test', 'test2', 'test4'])
+    assert.deepEqual(round.slice(3), ['test3', 'test2', 'test3'])
+    assert.match(await page.textContent('#crewReply small'), /Star test2/)
+    assert.match(await page.textContent('#feed'), /Star test3 asked Star test2/)
+    assert.match(await page.textContent('#feed'), /Star test2 replied to Star test3/)
+    assert.equal(await page.locator('#crewReply details').count(), 3)
+    if (process.env.AETHER_SHOTS)
+      await page.screenshot({ path: path.join(process.env.AETHER_SHOTS, 'group.png') })
+    assert(!prompt().includes('private again'))
+    console.log(
+      'PASS grounded game context, separate group history, code formatting and real peer exchange routing',
+    )
+    await page.click('#build')
+    await page.selectOption('#lead', '4')
+    await page.click('#commit')
+    await page.waitForFunction(
+      () => !window.isles.saving && sites.some((s) => s.job?.lead.id === 4),
+    )
+    await page.click('#share')
+    await page.selectOption('#reach', 'device')
+    const download = page.waitForEvent('download')
+    await page.click('#offlineCopy')
+    const exported = fs.readFileSync(await (await download).path(), 'utf8')
+    assert(!exported.includes('private-tangerine') && !exported.includes('Star test4'))
+    const layout = JSON.parse(exported.match(/window.aetherCopy=(.*?)<\/script>/)[1]).layout
+    assert(layout.projects.every((p) => p.lead <= 3 && !('builder' in p)))
+    await page.click('#createInvite')
+    const link = await page.inputValue('#inviteUrl')
+    const api = async (op) =>
+      (
+        await page.request.post(link + 'room', {
+          headers: { Origin: new URL(link).origin },
+          data: { op },
+        })
+      ).json()
+    const guest = await api('crew')
+    assert.equal(guest.members.length, 4)
+    assert.deepEqual(guest.members[3], { name: 'Star test4', look: 'fox', color: '#50ecdb' })
+    assert((await api('talk')).error)
+    const visitor = await browser.newPage()
+    await visitor.goto(link)
+    await visitor.waitForSelector('#joinForm')
+    assert.equal(await visitor.locator('#crew .person').count(), 4)
+    assert.equal(await visitor.locator('#characters').count(), 0)
+    assert.equal(await visitor.locator('#usagePanel').count(), 0)
+    await visitor.close()
+    await page.click('#endInvite')
+    await start('test4,test3,test2,test')
+    assert(
+      await page.evaluate(() =>
+        sites.some((s) => s.job?.lead.name === 'Star test4' && s.job.lead.id === 1),
+      ),
+    )
+    await start('test5')
+    await page.click('#characters')
+    await page.click('#cast summary')
+    await page.selectOption('#cast select', { label: 'Star test4' })
+    await page.click('#cast details button')
+    await page.waitForFunction(() => !window.isles.characters.busy)
+    await page.click('#close')
+    await chat(1, 'do you remember')
+    assert(requests.at(-1).includes('private-tangerine'))
+    assert.equal(JSON.parse(requests.at(-1)).model, 'test5')
+    assert.deepEqual(errors, [])
+    console.log(
+      'PASS four characters, retry, private and group chat, guest redaction, build ownership, reorder and explicit transfer',
+    )
+  } catch (e) {
+    console.error(
+      await page
+        .locator('#choiceStatus,#feed,#crewError')
+        .allTextContents()
+        .then((x) => x.join(' ').slice(0, 500)),
+    )
+    throw e
+  } finally {
+    server?.kill()
+    await page.close()
+  }
+}

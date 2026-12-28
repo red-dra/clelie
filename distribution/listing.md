@@ -1,0 +1,31 @@
+# Clelie · Aether Isles
+
+Walk the skybridges, lead a crew of three and build a city above the clouds.
+
+Nova, Sage and Pip are waiting in the plaza. Cross a bridge to find an open plot, choose a blueprint and give someone the lead. Follow your crew as they build. Try the light show at Echo Hall or send a shuttle into orbit from Port Helix.
+
+## Your first minute
+
+1. Drag to look around. Walk with WASD or arrow keys. Hold Shift to run.
+2. Choose Build, select a plot and pick a blueprint. Assign the project to a crew member.
+3. Open Outputs to visit finished buildings and try their special actions. Press M to switch between the map and the 3D view.
+
+Press E near a character or plot to interact, V to change camera and T to see districts. If you prefer to decide what gets built, turn off Auto-build.
+
+## About this preview
+
+Free single-player browser game. A desktop browser with WebGL 2 is recommended for 3D. No account or model key required. The builders and their dialogue are simulated. The demo has no live model calls, multiplayer or persistent saves. Reloading starts over.
+
+This project uses AI-assisted code and AI-generated artwork. It renders the 3D world using Three.js.
+
+## Live crew on Apple silicon Mac
+
+Download Alpha 2 at https://github.com/Ismail-Mokoena/clelie-play/releases/tag/v0.1.0-alpha.2 and extract the folder. Open Terminal in the Clelie folder, run ./clelie, select your models, then choose F6 → Walk 3D → Meet your models.
+
+Every joined model contributes to Crew chat. Open a name beneath the shared answer to read its contribution, or chat directly with one character. Check Activity for token usage by model and set recurring work in Tasks.
+
+Live chat uses your own accounts or local models. Group requests use each provider’s quota and may incur charges. The experimental Mac download lacks Apple notarization and macOS may block it.
+
+## Feedback
+
+What did you build first? Was there a moment when you couldn't tell what to do next?

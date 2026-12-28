@@ -1,5 +1,8 @@
 mod chat;
 mod live_world;
+mod usage;
+mod explore;
+mod restart;
 use chat::{ChatOptions, Shell};
 mod selection;
 mod verification;
@@ -75,6 +78,10 @@ struct Cli {
     #[arg(long, global = true, default_value_t = false)]
     plain: bool,
 
+    /// Keep this interactive session on the current executable after a new installation.
+    #[arg(long, global = true)]
+    no_auto_restart: bool,
+
     #[command(subcommand)]
     command: Option<Commands>,
 }
@@ -142,6 +149,16 @@ enum Commands {
 
 #[derive(Subcommand)]
 enum WorldCommand {
+    /// Open a private 3D world. Character choices, chat and task work can use provider quota.
+    Explore {
+        /// Open the private world in your default browser.
+        #[arg(long)]
+        open: bool,
+        #[arg(long, value_delimiter = ',')]
+        model: Vec<String>,
+        #[arg(long)]
+        state_dir: Option<PathBuf>,
+    },
     /// Ask the selected models about a new post, an event or the latest human post.
     Ask {
         #[arg(conflicts_with = "event")]
@@ -175,6 +192,12 @@ enum WorldCommand {
     /// Propose a task in Town Square v2.
     Propose {
         text: String,
+        /// Queue for a single live pass, ahead of permanent tasks.
+        #[arg(long, conflicts_with = "permanent")]
+        queue: bool,
+        /// Keep advancing this task when no one-time tasks are waiting.
+        #[arg(long)]
+        permanent: bool,
         #[arg(long)]
         state_dir: Option<PathBuf>,
     },
@@ -563,6 +586,8 @@ async fn run_interactive_chat(
     workspace: PathBuf,
     mut verification: Verification,
     options: ChatOptions,
+    mut watcher: Option<restart::Watcher>,
+    previous: Option<restart::Snapshot>,
 ) -> Result<()> {
     let in_flight = Arc::new(AtomicBool::new(false));
     let active_turn_cancel = Arc::new(Mutex::new(Arc::new(AtomicBool::new(false))));
@@ -589,7 +614,14 @@ async fn run_interactive_chat(
     }
 
     let mut disc = load_registry_with_discovery(cards_dir).await;
-    let mut participants = selection::initial(cards_dir, &mut disc, &initial_models)?;
+    let (mut participants, mut relay_steps, start) = if let Some(previous) = previous {
+        println!("[clelie] Updated and restarted. Shell off.");
+        previous.restore(&mut disc)
+    } else {
+        let ids = selection::initial(cards_dir, &mut disc, &initial_models)?;
+        let start = options.load(traces_dir, &ids)?;
+        (ids, None, start)
+    };
     emit_registry_warnings(&disc);
     let remember = |disc: &mut DiscoveredRegistry, ids: &[String]| {
         if let Err(e) = selection::save(cards_dir, disc, ids) {
@@ -597,8 +629,6 @@ async fn run_interactive_chat(
         }
     };
 
-    let mut relay_steps: Option<Vec<String>> = None;
-    let start = options.load(traces_dir, &participants)?;
     let mut shell = start.shell;
     let mut session = start.session;
 
@@ -618,7 +648,7 @@ async fn run_interactive_chat(
 
     use tokio::io::AsyncBufReadExt;
     let mut stdin = tokio::io::BufReader::new(tokio::io::stdin());
-    let mut line = String::new();
+    let mut line = Vec::new();
 
     loop {
         let mode_label = match &relay_steps {
@@ -630,10 +660,25 @@ async fn run_interactive_chat(
         io::stdout().flush()?;
 
         line.clear();
-        if stdin.read_line(&mut line).await? == 0 {
-            break;
-        }
-        let input = line.trim();
+        let count = loop {
+            tokio::select! {
+                count = stdin.read_until(b'\n', &mut line) => break count?,
+                _ = tokio::time::sleep(std::time::Duration::from_secs(1)), if watcher.is_some() => {
+                    if line.is_empty() && stdin.buffer().is_empty() {
+                        if let Some(watch) = watcher.as_mut() {
+                            if watch.ready() {
+                                let result = restart::Snapshot::capture(&disc, &participants,
+                                    &relay_steps, &session, &verification, None)
+                                    .and_then(|snapshot| watch.replace(&snapshot, || Ok(())));
+                                if let Err(e) = result { eprintln!("Auto-restart skipped: {e}"); }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        if count == 0 { break; }
+        let input = std::str::from_utf8(&line)?.trim();
         if input.is_empty() {
             continue;
         }
@@ -855,8 +900,12 @@ fn mock_card(
     }
 }
 
+fn main() -> Result<()> {
+    run_cli(restart::receive()?)
+}
+
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn run_cli(previous: Option<restart::Snapshot>) -> Result<()> {
     let cli = Cli::parse();
     let cards_dir = resolve_cards_dir(cli.cards_dir);
     let traces_dir = resolve_traces_dir(cli.traces_dir);
@@ -864,16 +913,22 @@ async fn main() -> Result<()> {
     let top_model = cli.model;
 
     let command = cli.command.unwrap_or(Commands::Chat { model: Vec::new(), workspace: None, options: ChatOptions::default() });
+    anyhow::ensure!(previous.is_none() || matches!(&command, Commands::Chat { .. }),
+        "Only interactive chat can resume after an update");
     let prepare = |workspace: Option<PathBuf>| -> Result<_> {
         let ws = workspace.or(top_workspace).unwrap_or_else(|| PathBuf::from("."));
         ensure_workspace_dir(&ws)?;
-        let verification = cli.verification.prepare(&ws)?;
+        let verification = match &previous {
+            Some(snapshot) => snapshot.verification.clone(),
+            None => cli.verification.prepare(&ws)?,
+        };
         Ok((ws, verification))
     };
     match command {
         Commands::Chat { model, workspace, options } => {
             let effective_model = if model.is_empty() { top_model } else { model };
             let (ws, verification) = prepare(workspace)?;
+            let watcher = restart::Watcher::installed(&ws, cli.no_auto_restart);
             if !cli.plain && io::stdin().is_terminal() && io::stdout().is_terminal() {
                 tui::run_mycelium_cockpit(
                     cards_dir.as_deref(),
@@ -882,10 +937,12 @@ async fn main() -> Result<()> {
                     ws,
                     verification,
                     options,
+                    watcher,
+                    previous,
                 )
                 .await?;
             } else {
-                run_interactive_chat(cards_dir.as_deref(), &traces_dir, effective_model, ws, verification, options)
+                run_interactive_chat(cards_dir.as_deref(), &traces_dir, effective_model, ws, verification, options, watcher, previous)
                     .await?;
             }
         }
@@ -1021,7 +1078,8 @@ async fn main() -> Result<()> {
         Commands::Verify => run_adversarial_verification().await?,
         Commands::World { command } => {
             let dir = match &command {
-                WorldCommand::Ask { state_dir, .. }
+                WorldCommand::Explore { state_dir, .. }
+                | WorldCommand::Ask { state_dir, .. }
                 | WorldCommand::Demo { state_dir }
                 | WorldCommand::Post { state_dir, .. }
                 | WorldCommand::Reply { state_dir, .. }
@@ -1031,18 +1089,26 @@ async fn main() -> Result<()> {
                 | WorldCommand::Memory { state_dir }
                 | WorldCommand::Log { state_dir } => resolve_world_dir(state_dir.clone())?,
             };
+            let models = |flags: Vec<String>| async move {
+                let mut disc = load_registry_with_discovery(cards_dir.as_deref()).await;
+                let flags = if flags.is_empty() { top_model } else { flags };
+                let ids = selection::initial(cards_dir.as_deref(), &mut disc, &flags)?;
+                Ok::<_, anyhow::Error>((disc.registry, ids))
+            };
             match command {
+                WorldCommand::Explore { model, open, .. } => {
+                    let (registry, ids) = models(model).await?;
+                    explore::serve(dir, traces_dir, registry, ids, open).await?;
+                }
                 WorldCommand::Ask { text, event, model, .. } => {
-                    let mut disc = load_registry_with_discovery(cards_dir.as_deref()).await;
-                    let flags = if model.is_empty() { top_model } else { model };
-                    let ids = selection::initial(cards_dir.as_deref(), &mut disc, &flags)?;
+                    let (registry, ids) = models(model).await?;
                     anyhow::ensure!(!ids.is_empty(), "Choose models in Clelie or pass --model.");
                     let target = match text {
                         Some(text) => Some(clelie_world::v2::post_silent(&dir, text.trim().into())?),
                         None => event,
                     };
                     let question = clelie_world::v2::question(&dir, target)?;
-                    let engine = live_world::engine(disc.registry, &dir, &traces_dir);
+                    let engine = live_world::engine(registry, &dir, &traces_dir);
                     let answer = live_world::ask(engine, &ids, question, Arc::default()).await?;
                     let output = format!("[{}] {}", answer.author, answer.text);
                     answer.publish(&dir)?;
@@ -1051,7 +1117,11 @@ async fn main() -> Result<()> {
                 WorldCommand::Demo { .. } => clelie_world::run_demo(&dir).await?,
                 WorldCommand::Post { text, .. } => clelie_world::v2::post(&dir, text)?,
                 WorldCommand::Reply { parent, text, .. } => clelie_world::v2::reply(&dir, parent, text)?,
-                WorldCommand::Propose { text, .. } => clelie_world::v2::propose(&dir, text)?,
+                WorldCommand::Propose { text, permanent, queue, .. } => {
+                    use clelie_world::v2::board::{self, Mode};
+                    let mode = if permanent { Mode::Permanent } else if queue { Mode::Once } else { Mode::Local };
+                    println!("proposed task event {}", board::add(&dir, text, mode)?);
+                }
                 WorldCommand::Step { .. } => clelie_world::v2::step(&dir)?,
                 WorldCommand::Tasks { .. } => clelie_world::v2::tasks(&dir)?,
                 WorldCommand::Memory { .. } => clelie_world::v2::memory(&dir)?,

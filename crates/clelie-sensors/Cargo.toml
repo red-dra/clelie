@@ -6,4 +6,4 @@ license.workspace = true
 
 [dependencies]
 clelie-core = { path = "../clelie-core" }
-serde.workspace = true
+serde = { workspace = true, features = ["rc"] }

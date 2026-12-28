@@ -363,7 +363,7 @@ impl Picker {
         let h = full.height.min(MAX_HEIGHT);
         let panel = Rect::new((full.width-w)/2, (full.height-h)/2, w, h);
         let block = Block::bordered()
-            .title("  clelie   /   Models  ")
+            .title(Span::styled(" ◈ clelie  /  Models ", Style::default().fg(SPORE_CYAN).add_modifier(Modifier::BOLD)))
             .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(BORDER_TEAL))
             .style(Style::default().bg(PANEL_BG).fg(BONE_WHITE));
@@ -384,9 +384,9 @@ impl Picker {
         let bottom = area.bottom() - 1;
         let cards = ordered_cards(&disc.registry, &disc.live_ollama_models, &disc.ollama_host);
         self.cursor = self.cursor.min(cards.len().saturating_sub(1));
-        let title = if width >= 58 { "Choose one model or a group" } else { "Choose models" };
+        let title = if width >= 58 { "✦  Choose your crew" } else { "Choose models" };
         frame.render_widget(Paragraph::new(title).style(
-            style(BONE_WHITE).add_modifier(Modifier::BOLD)), row(top));
+            style(GOLD).add_modifier(Modifier::BOLD)), row(top));
         let refresh = " F5 Refresh ";
         let refresh_width = refresh.len() as u16;
         let refresh_area = Rect::new(x + width - refresh_width, top, refresh_width, 1);
@@ -451,7 +451,7 @@ impl Picker {
             } else {
                 "offline".to_string()
             };
-            let fg = if order.is_some() { SPORE_CYAN } else { BONE_WHITE };
+            let fg = if order.is_some() { GOLD } else { BONE_WHITE };
             let bg = if index == self.cursor { ACTIVE_BG } else { PANEL_BG };
             let arrow = if self.cursor == index { "›" } else { " " };
             let prefix = format!("{arrow}{:>2} {mark} ", index + 1);
@@ -461,6 +461,17 @@ impl Picker {
             frame.render_widget(Paragraph::new(text).style(style(fg).bg(bg)), line);
         }
 
+        let used = if cards.is_empty() { FIELD_ROWS } else { cards.len().min(slots) as u16 };
+        let space = selected_y.saturating_sub(list_y + used);
+        if space >= 5 {
+            let h = space.min(8);
+            let preview = Rect::new(x, selected_y-h, width, h);
+            if self.selected.is_empty() {
+                sky::draw(frame, preview, sky::Scene::Observatory);
+            } else {
+                sky::crew(frame, Rect { y: preview.y+(h-5)/2, ..preview }, &self.selected);
+            }
+        }
         let selected = format!("Selected  {}", if self.selected.is_empty() {
             "none".into()
         } else { self.selected.join(" + ") });

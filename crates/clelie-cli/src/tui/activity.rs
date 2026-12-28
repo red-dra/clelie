@@ -5,59 +5,14 @@ mod graphics;
 use super::*;
 use bar::{BarFrame, Bars};
 use graphics::Graphics;
-use clelie_core::message::{ContentBlock, TokenUsage};
+use clelie_core::message::ContentBlock;
+use crate::usage::{Meter, Summary};
 use std::collections::{BTreeMap, VecDeque};
 
 const SPINNER_INTERVAL: Duration = Duration::from_millis(80);
 const SECONDS_PER_MINUTE: u64 = 60;
 const STATUS_PADDING: usize = 4; // Left indent, time separator and right margin
 const AGENT_PADDING: usize = 4; // Left indent, spinner and two separators
-
-#[derive(Default)]
-struct Meter {
-    turns: usize,
-    missing: usize,
-    tokens: TokenUsage,
-    calls: usize,
-    context: usize,
-    threshold: usize,
-}
-
-impl Meter {
-    fn record(&mut self, usage: &TokenUsage, calls: usize) {
-        self.turns += 1;
-        self.calls += calls;
-        self.missing += usize::from(usage.input_tokens == 0 && usage.output_tokens == 0);
-        self.tokens.input_tokens += usage.input_tokens;
-        self.tokens.output_tokens += usage.output_tokens;
-        self.tokens.cached_input_tokens += usage.cached_input_tokens;
-    }
-
-    fn total_tokens(&self) -> usize {
-        self.tokens.input_tokens + self.tokens.output_tokens
-    }
-
-    fn count(&self, n: usize) -> String {
-        if self.missing == self.turns {
-            "—".into()
-        } else if self.missing > 0 {
-            format!("{n}+")
-        } else {
-            n.to_string()
-        }
-    }
-}
-
-#[derive(Default)]
-struct Summary {
-    total: Meter,
-    agents: BTreeMap<String, Meter>,
-    failed: usize,
-    blocked: usize,
-    skills: BTreeMap<String, usize>,
-    checks: usize,
-    passed: usize,
-}
 
 #[derive(Default)]
 pub(super) struct Activity {
@@ -128,44 +83,23 @@ impl Activity {
     }
 
     pub(super) fn observe(&mut self, event: &TraceEvent) {
-        let summaries = [&mut self.request, &mut self.session];
+        self.request.observe(event);
+        self.session.observe(event);
         match event {
-            TraceEvent::ThinkingStarted {
-                card_id, estimated_context_tokens, compaction_threshold_tokens, ..
-            } => {
+            TraceEvent::ThinkingStarted { card_id, .. } => {
                 self.phase = "Thinking";
                 self.owner.clone_from(card_id);
-                for summary in summaries {
-                    let agent = summary.agents.entry(card_id.clone()).or_default();
-                    agent.context = *estimated_context_tokens;
-                    agent.threshold = *compaction_threshold_tokens;
-                }
             }
-            TraceEvent::ModelTurn { card_id, usage, tool_calls, content, .. } => {
+            TraceEvent::ModelTurn { card_id, content, .. } => {
                 self.phase = "Working";
                 self.owner.clone_from(card_id);
                 self.pending = content.iter().filter_map(|block| match block {
                     ContentBlock::ToolUse { name, .. } => Some(name.clone()),
                     _ => None,
                 }).collect();
-                for summary in summaries {
-                    summary.total.record(usage, *tool_calls);
-                    summary.agents.entry(card_id.clone()).or_default().record(usage, *tool_calls);
-                }
             }
-            TraceEvent::ToolExecuted { tool_name, ok, arguments, .. } => {
+            TraceEvent::ToolExecuted { .. } | TraceEvent::SecurityBlocked { .. } => {
                 self.pending.pop_front();
-                let skill = arguments.get("path").and_then(|v| v.as_str())
-                    .map(Path::new)
-                    .filter(|p| *ok && tool_name == "read_file" && p.ends_with("SKILL.md"))
-                    .map(|p| p.parent().and_then(Path::file_name)
-                        .and_then(|s| s.to_str()).unwrap_or("SKILL.md"));
-                for summary in summaries {
-                    summary.failed += usize::from(!ok);
-                    if let Some(name) = skill {
-                        *summary.skills.entry(name.to_owned()).or_default() += 1;
-                    }
-                }
             }
             TraceEvent::Collaboration { action, .. } => {
                 self.pending.clear();
@@ -176,20 +110,16 @@ impl Activity {
                     _ => "Working",
                 };
             }
-            TraceEvent::SecurityBlocked { .. } => {
-                self.pending.pop_front();
-                for summary in summaries {
-                    summary.blocked += 1;
-                }
-            }
-            TraceEvent::SensorChecked { verdict, .. } => {
-                for summary in summaries {
-                    summary.checks += 1;
-                    summary.passed += usize::from(verdict.passed());
-                }
-            }
             TraceEvent::RunFinished { .. } => self.phase = "Finishing",
             _ => {}
+        }
+    }
+
+    pub(super) fn active(&self, id: &str) -> bool {
+        self.started.is_some() && if self.request.waiting.is_empty() {
+            self.owner == id
+        } else {
+            self.request.waiting.contains(id)
         }
     }
 
@@ -206,7 +136,12 @@ impl Activity {
         let secs = if self.request_only { duration } else { self.previous + duration }.as_secs();
         let status = match (self.started, self.pending.front()) {
             (_, Some(tool)) => format!("Running {tool}"),
-            (Some(_), _) => format!("{} {}", self.phase, self.owner),
+            (Some(_), _) if self.request.waiting.len() > 1 =>
+                format!("Thinking · {} models", self.request.waiting.len()),
+            (Some(_), _) => match self.request.waiting.first() {
+                Some(id) if *id != self.owner => format!("Thinking {id}"),
+                _ => format!("{} {}", self.phase, self.owner),
+            },
             _ if self.phase.is_empty() => "Idle".into(),
             _ => self.phase.to_owned(),
         };
@@ -238,7 +173,7 @@ impl Activity {
         let share_total = if show_share { meter.total_tokens() } else { 0 };
         let spinner = self.spinner();
         for (id, agent) in &summary.agents {
-            let active = self.started.is_some() && self.owner == *id;
+            let active = self.active(id);
             let count = agent.count(agent.total_tokens());
             let stats = format!("{}t {} tok", agent.turns, count);
             let size = width.saturating_sub(stats.len() + AGENT_PADDING);
@@ -275,11 +210,17 @@ impl Activity {
         area: Rect,
         sensor: Option<&str>,
         shell: Shell,
+        crew: &[String],
     ) {
         self.area = area;
         let inner = panel_inner(area);
         let height = usize::from(inner.height);
         let mut lines = self.lines(usize::from(inner.width), height);
+        let portraits = self.phase.is_empty() && !self.request_only && height >= 6 && !crew.is_empty();
+        if portraits {
+            lines.truncate(1);
+            lines.resize(height-1, Line::default());
+        }
         let shell = shell.label().to_ascii_lowercase();
         let sensor = sensor.unwrap_or("none");
         lines.push(Line::styled(
@@ -296,5 +237,9 @@ impl Activity {
             .border_style(Style::default().fg(BORDER_TEAL))
             .style(Style::default().bg(PANEL_BG));
         frame.render_widget(Paragraph::new(lines).block(block).scroll((self.scroll as u16, 0)), area);
+        if portraits {
+            let h = (inner.height-2).min(5);
+            sky::crew(frame, Rect { y: inner.y + (inner.height-h)/2, height: h, ..inner }, crew);
+        }
     }
 }

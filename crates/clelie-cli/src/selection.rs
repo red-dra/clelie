@@ -11,7 +11,7 @@ const FILE: &str = ".last-selection.json";
 
 // Card IDs can be reused or renumbered by discovery. Never silently substitute
 // a different model or endpoint, and don't copy endpoint URLs into preferences.
-fn identity(card: &HarnessCard) -> String {
+pub(crate) fn identity(card: &HarnessCard) -> String {
     let value = serde_json::json!([card.provider, card.model_name, card.base_url, card.api_key_env]);
     format!("{:x}", Sha256::digest(value.to_string()))
 }

@@ -1,13 +1,23 @@
 //! Town Square has its own journal, input and inference task, separate from chat.
 use super::*;
+use crate::explore::Host;
 use crate::live_world::{self, Answer, Progress};
 use clelie_core::card::CardRegistry;
-use clelie_world::v2;
+use clelie_world::v2::{self, board::{self, Mode as TaskMode}};
 use ratatui::widgets::Wrap;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Action {
-    Back, Models, Feed, Tasks, Memory, Post, Reply, Propose, Save, Ask, Stop, Remember, Refresh, Select(u64),
+    Back, Models, Feed, Tasks, Memory, Post, Reply, Propose, Save, Ask, Stop, Remember, Refresh, Select(u64), Queue(TaskMode), Walk,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct Resume {
+    draft: String,
+    mode: Action,
+    tab: Action,
+    target: Option<u64>,
+    scroll: usize,
 }
 
 struct Pending {
@@ -20,6 +30,7 @@ pub(super) struct WorldPanel {
     dir: Option<PathBuf>,
     snapshot: v2::Snapshot,
     models: Vec<String>,
+    round: usize,
     draft: String,
     mode: Action,
     tab: Action,
@@ -31,6 +42,9 @@ pub(super) struct WorldPanel {
     buttons: Vec<(Rect, Action)>,
     requested: Option<v2::Question>,
     pending: Option<Pending>,
+    host: Option<Host>,
+    launch: bool,
+    saved_task: bool,
     pub(super) go_back: bool,
     pub(super) pick_models: bool,
 }
@@ -42,6 +56,27 @@ impl Drop for WorldPanel {
 }
 
 impl WorldPanel {
+    pub(super) fn busy(&self) -> bool {
+        self.pending.is_some() || self.requested.is_some() || self.host.as_ref().is_some_and(Host::busy)
+    }
+
+    pub(super) fn snapshot(&self) -> Resume {
+        Resume {
+            draft: self.draft.clone(), mode: self.mode, tab: self.tab,
+            target: self.target, scroll: self.scroll,
+        }
+    }
+
+    pub(super) fn restore(saved: Resume) -> Self {
+        let mut panel = Self::new();
+        panel.draft = saved.draft;
+        panel.mode = saved.mode;
+        panel.tab = saved.tab;
+        panel.target = saved.target;
+        panel.scroll = saved.scroll;
+        panel
+    }
+
     pub(super) fn new() -> Self {
         Self::from_dir(crate::resolve_world_dir(None))
     }
@@ -52,10 +87,10 @@ impl WorldPanel {
             Err(e) => (None, e.to_string()),
         };
         Self {
-            dir, note, snapshot: v2::Snapshot::default(), models: Vec::new(),
+            dir, note, snapshot: v2::Snapshot::default(), models: Vec::new(), round: 0,
             draft: String::new(), mode: Action::Post, tab: Action::Feed, target: None,
             scroll: 0, rows: Vec::new(), wrap_width: 0, buttons: Vec::new(),
-            requested: None, pending: None, go_back: false, pick_models: false,
+            host: None, launch: false, requested: None, pending: None, saved_task: false, go_back: false, pick_models: false,
         }
     }
 
@@ -86,19 +121,34 @@ impl WorldPanel {
         self.note.clear();
     }
 
-    fn save_draft(&mut self) -> Result<u64> {
+    pub(super) fn take_saved_task(&mut self) -> bool {
+        std::mem::take(&mut self.saved_task)
+    }
+
+    pub(super) fn new_task(&mut self) {
+        if self.draft.is_empty() {
+            self.act(Action::Propose);
+            self.show(Action::Tasks);
+            self.note = "Write a task · Ctrl+S saves locally · Enter asks your models.".into();
+        } else {
+            self.note = "Draft kept. Finish it before choosing New task.".into();
+        }
+    }
+
+    fn save_draft(&mut self, mode: TaskMode) -> Result<u64> {
         let dir = self.dir.as_ref().ok_or_else(|| anyhow::anyhow!("Town Square storage unavailable."))?;
         let text = self.draft.trim().to_owned();
         anyhow::ensure!(!text.is_empty(), "Write something first.");
-        let id = match self.mode {
-            Action::Reply => {
-                let parent = self.target.ok_or_else(|| anyhow::anyhow!("Select an entry in Feed first."))?;
-                v2::reply_silent(dir, parent, text)?
-            }
-            Action::Propose => v2::propose_silent(dir, text)?,
-            _ => v2::post_silent(dir, text)?,
+        let task = self.mode == Action::Propose || mode != TaskMode::Local;
+        let id = if task {
+            board::add(dir, text, mode)?
+        } else if self.mode == Action::Reply {
+            let parent = self.target.ok_or_else(|| anyhow::anyhow!("Select an entry in Feed first."))?;
+            v2::reply_silent(dir, parent, text)?
+        } else {
+            v2::post_silent(dir, text)?
         };
-        let task = self.mode == Action::Propose;
+        self.saved_task |= task;
         self.draft.clear();
         self.target = Some(id);
         self.mode = Action::Reply;
@@ -110,7 +160,7 @@ impl WorldPanel {
     fn request(&mut self) -> Result<()> {
         anyhow::ensure!(!self.models.is_empty(), "Choose models with F2, then reopen Town Square with F6.");
         let target = if !self.draft.trim().is_empty() {
-            Some(self.save_draft()?)
+            Some(self.save_draft(TaskMode::Local)?)
         } else {
             anyhow::ensure!(self.target.is_some(), "Type a post or select an entry in Feed or Tasks.");
             self.target
@@ -121,12 +171,20 @@ impl WorldPanel {
         Ok(())
     }
 
-    pub(super) fn start_requested(&mut self, registry: &CardRegistry, traces: &Path) {
+    pub(super) async fn start_requested(&mut self, registry: &CardRegistry, traces: &Path) {
+        if std::mem::take(&mut self.launch) {
+            let Some(dir) = &self.dir else { return };
+            self.note = match Host::open(&mut self.host, dir, traces, registry, &self.models).await {
+                Ok(()) => "Opened Aether Isles · Keep Clelie running to stay connected.".into(),
+                Err(e) => e.to_string(),
+            };
+            return;
+        }
         let Some(question) = self.requested.take() else { return };
         let Some(dir) = &self.dir else { return };
         let engine = live_world::engine(registry.clone(), dir, traces);
         let models = self.models.clone();
-        let progress = Arc::new(Progress::default());
+        let progress = Arc::new(Progress::next(&mut self.round));
         let updates = progress.clone();
         let handle = tokio::spawn(async move {
             live_world::ask(engine, &models, question, updates).await
@@ -187,6 +245,7 @@ impl WorldPanel {
                 self.mode = Action::Reply;
                 self.note = format!("Selected event #{id} · Type a reply or press F7 to ask about it.");
             }
+            Action::Walk => self.launch = true,
             Action::Refresh => self.refresh(),
             Action::Stop => self.stop(),
             Action::Remember => {
@@ -204,10 +263,14 @@ impl WorldPanel {
                     Err(e) => self.note = e.to_string(),
                 }
             }
-            Action::Save => match self.save_draft() {
-                Ok(id) => self.note = format!("Saved #{id} locally · F7 to ask your models."),
-                Err(e) => self.note = e.to_string(),
-            },
+            Action::Save | Action::Queue(_) => {
+                let mode = if let Action::Queue(mode) = action { mode } else { TaskMode::Local };
+                self.note = match self.save_draft(mode) {
+                    Ok(id) if mode == TaskMode::Local => format!("Saved #{id} locally · F7 to ask your models."),
+                    Ok(_) => "Queued · Manage the live worker in clelie world explore → Tasks.".into(),
+                    Err(e) => e.to_string(),
+                };
+            }
             Action::Ask if self.pending.is_none() && self.requested.is_none() => {
                 if let Err(e) = self.request() { self.note = e.to_string(); }
             }
@@ -232,6 +295,9 @@ impl WorldPanel {
                 KeyCode::F(7) if self.pending.is_some() => self.stop(),
                 KeyCode::F(7) => self.act(Action::Ask),
                 KeyCode::F(8) => self.act(Action::Remember),
+                KeyCode::F(11) => self.act(Action::Walk),
+                KeyCode::F(9) if self.tab == Action::Tasks => self.act(Action::Queue(TaskMode::Once)),
+                KeyCode::F(10) if self.tab == Action::Tasks => self.act(Action::Queue(TaskMode::Permanent)),
                 KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => self.stop(),
                 KeyCode::Char('p') if key.modifiers.contains(KeyModifiers::CONTROL) => self.act(Action::Post),
                 KeyCode::Char('s') if key.modifiers.contains(KeyModifiers::CONTROL) => self.act(Action::Save),
@@ -367,7 +433,7 @@ impl WorldPanel {
         let header = 1 + names.len() as u16;
         let rows = Layout::vertical([
             Constraint::Length(header),
-            Constraint::Length(if area.width >= 58 { 1 } else { 2 }),
+            Constraint::Length(if area.width >= 74 { 1 } else if area.width >= 35 { 2 } else { 3 }),
             Constraint::Min(3),
             Constraint::Length(if area.width >= 68 { 1 } else if area.width >= 38 { 2 } else { 3 }),
             Constraint::Length(3),
@@ -379,7 +445,7 @@ impl WorldPanel {
         self.bar(frame, rows[1], &[
             (if wide { "Esc Back" } else { "Back" },Action::Back),
             ("F2 Models",Action::Models),("Feed",Action::Feed),("Tasks",Action::Tasks),
-            ("Memory",Action::Memory),(if wide { "F5 Refresh" } else { "Refresh" },Action::Refresh)
+            ("Memory",Action::Memory),("Walk 3D",Action::Walk),(if wide { "F5 Refresh" } else { "Refresh" },Action::Refresh)
         ]);
 
         let (name, count, empty) = match self.tab {
@@ -395,14 +461,16 @@ impl WorldPanel {
         frame.render_widget(list, rows[2]);
         if count == 0 && self.tab == Action::Feed && body.width >= 55 && body.height >= 7 {
             let guide = vec![
-                Line::styled("Start a discussion", Style::default().fg(SPORE_CYAN).add_modifier(Modifier::BOLD)),
+                Line::styled("✦  Start a discussion  ✦", Style::default().fg(GOLD).add_modifier(Modifier::BOLD)),
                 Line::raw(if live { "Type a post and press Enter to ask your models." }
                     else { "Choose models with F2, then return with F6." }),
                 Line::raw(""),
                 Line::styled("Models can reply, consult each other or hand off.", Style::default().fg(GHOST_MUTED)),
                 Line::styled("Save only keeps a post local until you share it.", Style::default().fg(GHOST_MUTED)),
             ];
-            let top = body.y + (body.height - guide.len() as u16) / 2;
+            let art = if body.height >= 11 { (body.height - 6).min(12) } else { 0 };
+            sky::draw(frame, Rect { height: art, ..body }, sky::Scene::Town);
+            let top = body.y + art + (body.height - art - guide.len() as u16) / 2;
             frame.render_widget(Paragraph::new(guide).centered(), Rect::new(body.x, top, body.width, 5));
         } else if count == 0 {
             frame.render_widget(Paragraph::new(empty).wrap(Wrap { trim: true })
@@ -419,10 +487,18 @@ impl WorldPanel {
         }
 
         let ask = if self.pending.is_some() { ("F7 Stop", Action::Stop) } else { ("F7 Ask", Action::Ask) };
-        self.bar(frame, rows[3], &[
-            ("Post", Action::Post), ("Reply", Action::Reply), ("New task", Action::Propose),
-            ("Save only",Action::Save), ask, ("F8 Remember", Action::Remember)
-        ]);
+        if self.tab == Action::Tasks {
+            self.bar(frame, rows[3], &[
+                ("New task", Action::Propose), ("Save only", Action::Save),
+                ("F9 Once", Action::Queue(TaskMode::Once)),
+                ("F10 Permanent", Action::Queue(TaskMode::Permanent)), ask,
+            ]);
+        } else {
+            self.bar(frame, rows[3], &[
+                ("Post", Action::Post), ("Reply", Action::Reply), ("New task", Action::Propose),
+                ("Save only",Action::Save), ask, ("F8 Remember", Action::Remember)
+            ]);
+        }
         let mode = match self.mode {
             Action::Reply => self.target.map(|id| format!("Reply to #{id}")).unwrap_or_else(|| "Select a post".into()),
             Action::Propose => "New task".into(),
@@ -441,6 +517,8 @@ impl WorldPanel {
                 job.progress.status(), job.started.elapsed().as_secs())
         } else if !self.note.is_empty() {
             self.note.clone()
+        } else if self.tab == Action::Tasks {
+            "F9/F10 queue the draft for the live worker · Provider usage applies.\nCtrl+S saves locally · Esc back".into()
         } else if wide {
             "Tab views · ↑ ↓ select · F7 ask · Ctrl+S save only · Esc back\nAsking shares the thread and recent memories. Provider usage applies.".into()
         } else { "Tab views · Esc back\nAsking uses provider quota.".into() };
@@ -466,6 +544,47 @@ mod tests {
     }
 
     #[test]
+    fn task_shortcut_respects_drafts_and_requires_a_successful_save() {
+        let (mut panel, dir) = panel();
+        panel.handle(Event::Paste("existing post".into()));
+        panel.new_task();
+        assert!(panel.mode == Action::Post);
+        assert_eq!(panel.draft, "existing post");
+        panel.draft.clear();
+        panel.new_task();
+        assert!(panel.mode == Action::Propose);
+        panel.act(Action::Save);
+        assert!(!panel.take_saved_task());
+        panel.handle(Event::Paste("Check the sky".into()));
+        panel.act(Action::Save);
+        assert!(panel.take_saved_task());
+        assert!(!panel.take_saved_task());
+        assert!(!panel.busy());
+        assert_eq!(panel.snapshot.tasks.len(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn queue_shortcuts_share_the_board_and_keep_local_drafts_private() {
+        let (mut panel, dir) = panel();
+        panel.new_task();
+        for (text, code) in [("ongoing", 10), ("one-time", 9)] {
+            panel.handle(Event::Paste(text.into()));
+            panel.handle(key(KeyCode::F(code)));
+        }
+        panel.new_task();
+        panel.handle(Event::Paste("save only".into()));
+        panel.act(Action::Save);
+        let items = board::list(&dir).unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].mode, TaskMode::Permanent);
+        assert_eq!(items[1].mode, TaskMode::Once);
+        assert_eq!(panel.snapshot.tasks.len(), 3);
+        assert!(!panel.busy());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn panel_mouse_controls_and_input_are_isolated() {
         let (mut panel, _) = panel();
         panel.handle(Event::Paste("hello".into()));
@@ -473,11 +592,12 @@ mod tests {
         assert!(panel.requested.is_none());
         assert_eq!(panel.draft, "hello");
         for (w,h) in [(80,24),(48,18),(30,16),(10,5),(1,1)] {
+            panel.show(Action::Feed);
             let backend = ratatui::backend::TestBackend::new(w,h);
             let mut terminal = ratatui::Terminal::new(backend).unwrap();
             terminal.draw(|f| panel.draw(f)).unwrap();
             if w >= 30 {
-                for action in [Action::Ask, Action::Save, Action::Remember, Action::Models] {
+                for action in [Action::Ask, Action::Save, Action::Remember, Action::Models, Action::Walk] {
                     assert!(panel.buttons.iter().any(|(_,a)| *a == action));
                 }
                 let (r,_) = *panel.buttons.iter().find(|(_,a)| *a == Action::Tasks).unwrap();
@@ -485,6 +605,10 @@ mod tests {
                     kind: MouseEventKind::Down(MouseButton::Left), column:r.x, row:r.y, modifiers:KeyModifiers::empty()
                 }));
                 assert!(panel.tab == Action::Tasks);
+                terminal.draw(|f| panel.draw(f)).unwrap();
+                for action in [Action::Ask, Action::Save, Action::Queue(TaskMode::Once), Action::Queue(TaskMode::Permanent)] {
+                    assert!(panel.buttons.iter().any(|(_,a)| *a == action), "missing task control at width {w}");
+                }
             }
         }
         panel.act(Action::Back);
@@ -568,7 +692,7 @@ mod tests {
         panel.open(vec!["example".into()]);
         panel.handle(Event::Paste("Hello".into()));
         panel.handle(key(KeyCode::Enter));
-        panel.start_requested(&CardRegistry::new(), &dir.join("traces"));
+        panel.start_requested(&CardRegistry::new(), &dir.join("traces")).await;
         panel.handle(key(KeyCode::F(7)));
         panel.poll().await;
         assert!(panel.pending.is_none());

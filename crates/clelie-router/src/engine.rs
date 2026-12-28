@@ -1,3 +1,4 @@
+mod round;
 use crate::discussion::{Decision, Discussion, PeerResult, Speaker};
 use crate::context::ContextEngine;
 use clelie_core::capability::{CapabilitySet, Provenance};
@@ -433,7 +434,17 @@ impl PolymorphicInnerLoop {
                 _ => None,
             })
             .collect();
-        let mut active = Speaker::new(active_card, &prior_history, task, peer_notes);
+        let opening_turns = discussion.invited.len();
+        let mut turns_executed = opening_turns;
+        let observations;
+        let notes = if turns_executed == 0 {
+            peer_notes
+        } else {
+            self.collect_contributions(&mut discussion, active_card, &prior_history, task, &mut tracer).await?;
+            observations = discussion.observations();
+            &observations
+        };
+        let mut active = Speaker::new(active_card, &prior_history, task, notes);
         let inspection = self.capabilities.attenuate(
             ["fs:list", "fs:read"].into_iter().filter(|cap| self.capabilities.is_granted(cap))
         ).map_err(|e| RouterError::SecurityPolicy(e.to_string()))?;
@@ -451,7 +462,6 @@ impl PolymorphicInnerLoop {
         let mut checks_run = 0;
         let mut proved = None;
         let mut final_response = String::new();
-        let mut turns_executed = 0;
         let mut pending_rollback: Option<Speaker> = None;
 
         'turns: loop {
@@ -547,30 +557,7 @@ impl PolymorphicInnerLoop {
                     compaction_threshold_tokens: active.card.compaction_threshold_tokens(),
                 })?;
 
-                let stream_card_id = active.card.id.clone();
-                let sink_ref = self.event_sink.clone();
-                let on_delta = move |delta: StreamDelta| {
-                    if let Some(sink) = &sink_ref {
-                        match delta {
-                            StreamDelta::Thinking(t) => {
-                                sink.on_stream_delta(&stream_card_id, &t, true)
-                            }
-                            StreamDelta::Text(t) => {
-                                sink.on_stream_delta(&stream_card_id, &t, false)
-                            }
-                        }
-                    }
-                };
-                let stream_res = tokio::select! {
-                    biased;
-                    () = Self::wait_for_cancel(self.cancel_flag.as_ref()) => {
-                        return finish_cancelled(&mut tracer, turns_executed, &active.card.id);
-                    }
-                    res = async {
-                        self.resolve_provider(&active.card)?.complete_stream(&req, &on_delta)
-                            .await.map_err(RouterError::Provider)
-                    } => res,
-                };
+                let stream_res = self.request_turn(&active.card, &req, true).await;
                 // The provider may resolve between cancellation polls, including
                 // when its connection closes at the same time as Ctrl+C.
                 if self.is_cancelled() {
@@ -597,6 +584,14 @@ impl PolymorphicInnerLoop {
                         if discussion.resume(&mut active, &mut tracer, turn,
                             PeerResult::Unavailable("Peer unavailable. Disclose the missing contribution."))? {
                             continue 'turns;
+                        }
+                        if turn == opening_turns + 1 && remaining != Some(0) {
+                            if let Some(peer) = discussion.alternate(&active.card) {
+                                discussion.contribute(&mut tracer, turn, &active.card.id, &peer.id, None)?;
+                                active = Speaker::new(peer, &prior_history, task, notes);
+                                visited_cards.insert(peer.id.clone());
+                                continue 'turns;
+                            }
                         }
                         // Only the CLI adapters' local diagnostics are safe to
                         // persist here. Other providers may include raw HTTP bodies.

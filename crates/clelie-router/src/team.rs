@@ -140,9 +140,38 @@ pub async fn run_relay_with_session(
     unreachable!("nonempty stages always include a final stage")
 }
 
-/// Automatic collaboration. Only the opener runs unless a selected participant
-/// explicitly asks a question or transfers the task.
+/// Each selected model contributes once before optional consultation and handoff.
+/// Only the public answer is added to the next request's history.
 pub async fn run_discussion(
+    engine: &PolymorphicInnerLoop,
+    session: &mut SessionMemory,
+    task: &str,
+    participants: &[String],
+    sensors: &SensorSuite,
+    on_contribution: &(dyn Fn(&str, &str) + Sync),
+) -> Result<RunOutcome, RouterError> {
+    let round = session.messages.len() / 2;
+    run_crew(engine, session, task, participants, sensors, on_contribution, round).await
+}
+
+/// World conversations manage their own history and rotation.
+pub async fn run_crew(
+    engine: &PolymorphicInnerLoop,
+    session: &mut SessionMemory,
+    task: &str,
+    participants: &[String],
+    sensors: &SensorSuite,
+    on_contribution: &(dyn Fn(&str, &str) + Sync),
+    round: usize,
+) -> Result<RunOutcome, RouterError> {
+    let engine = engine.clone().without_model_escalation();
+    let mut discussion = Discussion::new(engine.registry(), participants, on_contribution)?;
+    let presenter = discussion.invite_all(round);
+    engine.run_conversation(&presenter, session, task, sensors, discussion).await
+}
+
+/// Explicit opt-in for callers that want only model-initiated consultation.
+pub async fn run_on_demand(
     engine: &PolymorphicInnerLoop,
     session: &mut SessionMemory,
     task: &str,
@@ -159,7 +188,7 @@ pub(crate) const NOTE_BUDGET: usize = 8_192;
 
 pub(crate) struct PeerNote {
     stage: usize,
-    card: String,
+    pub(super) card: String,
     text: String,
 }
 

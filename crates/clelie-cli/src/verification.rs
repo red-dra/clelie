@@ -15,6 +15,7 @@ pub(crate) struct VerificationOptions {
     verify_cmd: Option<String>,
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Verification {
     file: Option<ExactFileSensor>,
     allow_host: bool,
