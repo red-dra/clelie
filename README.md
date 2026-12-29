@@ -198,13 +198,24 @@ clelie world tasks
   response first. Permanent tasks rotate when the queue is clear, with 60 seconds
   between permanent passes. Each gets up to the last 8,000 characters of its prior
   answer and the usual Town Square context. Separate CLI chats run independently.
+- Walk 3D and Crew Studio can share the same local board. Only one host can
+  run it at a time, including during the wait between passes. Other windows
+  show the active task and the host port. Check usage or select **Stop worker**
+  in that host before starting another. Pausing or archiving a task in either
+  window discards its pending answer and leaves the rest of the queue intact.
 - Expand **Latest output** to read a result. Pause, resume or archive tasks as
   needed. **Stop worker** stops all live work on this server. Closing the tab or
   pausing the simulation leaves the worker running. **Ctrl+C** in the hosting
   terminal ends the server. Tasks survive restarts and live execution requires
   a fresh start. The worker stops on errors, including the journal's 1 MiB limit.
-- These are discussion tasks. Models can collaborate and save answers without
-  shell or file access. [Unreal Engine integration plan](docs/unreal-world.md).
+- When you start the local worker, it shares a snapshot of the Aether Isles
+  map and circuit with the selected models. Restart the worker to refresh that
+  snapshot. The crew can discuss changes and save answers, but cannot submit
+  pull requests or edit source files through Tasks. A proposed PR in a model
+  answer is still a proposal. [Unreal Engine integration plan](docs/unreal-world.md).
+- **View output** displays Markdown, including tables, quotes and code. The
+  game uses the vendored Marked 17.0.5 lexer with a limited DOM renderer.
+  Model HTML stays text and image references do not load remote resources.
 
 ### Share Aether Isles
 

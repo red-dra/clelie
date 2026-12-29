@@ -9,6 +9,20 @@ const http = require('node:http')
 const assert = require('node:assert/strict')
 const { once } = require('node:events')
 
+const review = [
+  '## Pass 2 — Prevent stalled improvement cycles',
+  '**Status:** Ready for review  \n**Target:** Aether Isles',
+  '### Proposed change',
+  '> Check earlier claims against current evidence.',
+  '### Adversarial review',
+  '| Reviewer | Finding | Resolution |\n|---|---|---|\n| Luna | Stale checkpoint | Verify the change |\n| Sol | Wrong branch | Check the revision |',
+  '### Acceptance criteria',
+  '- Reuse the previous answer.\n- Review `this revision`.',
+  '---',
+  '[Reference](https://github.com/Ismail-Mokoena/clelie) [unsafe](javascript:alert) ![image](https://example.org/img.png)',
+  '<img src=x onerror=alert(1)>',
+].join('\n\n')
+
 async function main() {
   const requests = [],
     errors = []
@@ -74,7 +88,11 @@ async function main() {
           ],
         }
       : {
-          content: codeSample ? text + '\n\n' + '```' + 'python\nprint("Hello")\n' + '```' : text,
+          content: input.includes('Review the circuit evidence')
+            ? review
+            : codeSample
+              ? text + '\n\n' + '```' + 'python\nprint("Hello")\n' + '```'
+              : text,
         }
     res.writeHead(200, { 'Content-Type': 'text/event-stream' })
     res.end(
@@ -271,13 +289,34 @@ require('node:readline').createInterface({input:process.stdin}).on('line', (line
     await page.locator('#messenger').waitFor()
     await snap('model')
     console.log('PASS blueprint suggestion, explicit build and durable plot')
+    await page.click('#boardButton')
+    await add('once', 'Review the circuit evidence')
+    await page.click('[data-limit="1"]')
+    const reviewed = page
+      .locator('#tasks article')
+      .filter({ hasText: 'Review the circuit evidence' })
+    await reviewed.locator('summary').click()
+    assert.match(requests.at(-1), /Island snapshot: .*Zenith.*Prism/s)
+    assert.equal(await reviewed.locator('tbody tr').count(), 2)
+    await reviewed.locator('[data-result]').click()
+    assert.match(await page.textContent('#answer h3'), /Prevent stalled improvement cycles/)
+    assert.equal(await page.locator('#answer blockquote, #answer li, #answer hr').count(), 4)
+    assert.equal(await page.locator('#answer a').count(), 1)
+    assert.equal(await page.locator('#answer img, #answer [onerror]').count(), 0)
+    assert.equal(await page.textContent('#answer code'), 'this revision')
+    await snap('review')
     await page.setViewportSize({ width: 390, height: 844 })
+    assert(await page.locator('#dlg').evaluate((el) => el.scrollWidth <= el.clientWidth))
+    await snap('review-phone')
+    await page.click('#close')
+    console.log('PASS island snapshot, Markdown tables, quotes, links, mobile width and inert HTML')
     await snap('phone')
     assert.deepEqual(errors, [])
     console.log(
       'PASS model draft, priority, cooldown, saved answer, attribution, cancellation and continuation',
     )
     await page.close()
+    await verifyWorkerOwnership(browser, host, d + '/workers', requests)
     await verifyCharacters(browser, host, d, requests, releaseChoice)
   } finally {
     await browser?.close()
@@ -290,6 +329,75 @@ main().catch((error) => {
   console.error(error)
   process.exitCode = 1
 })
+
+async function verifyWorkerOwnership(browser, host, dir, requests) {
+  const servers = []
+  const pages = []
+  const before = requests.length
+  const open = async () => {
+    const process = host('test', dir)
+    servers.push(process)
+    const url = String((await once(process.stdout, 'data'))[0]).match(/http:\S+/)[0]
+    const page = await browser.newPage()
+    pages.push(page)
+    page.setDefaultTimeout(20000)
+    await page.goto(url)
+    await page.waitForFunction(() => window.isles.ready)
+    await page.click('#boardButton')
+    return page
+  }
+  const add = async (page, text) => {
+    await page.fill('#taskText', text)
+    await page.selectOption('#kind', 'permanent')
+    await page.click('#boardForm button')
+    await page.getByRole('heading', { name: text, exact: true }).waitFor()
+  }
+  try {
+    const owner = await open()
+    const studio = await open()
+    await add(owner, 'delayed-job in first host')
+    await owner.click('[data-limit="0"]')
+    const port = new URL(owner.url()).port
+    await studio
+      .locator('#runState')
+      .filter({ hasText: 'Task #1 running on port ' + port })
+      .waitFor()
+    assert.equal(await studio.isVisible('#runOptions'), false)
+    assert.equal(await studio.isVisible('#workToggle'), false)
+    const start = async () =>
+      (
+        await studio.request.post(new URL('board', studio.url()).href, {
+          headers: { Origin: new URL(studio.url()).origin },
+          data: { op: 'start', limit: 1 },
+        })
+      ).json()
+    assert.match((await start()).error, /Another Clelie window/)
+    await studio.click('[data-action=archive]')
+    await add(studio, 'replacement job')
+    await studio.locator('#tasks details').waitFor()
+    assert.equal(requests.length, before + 2)
+    assert(requests.at(-1).includes('replacement job'))
+    assert(!requests.at(-1).includes('delayed-job'))
+    assert.match(
+      await studio.textContent('#tasks details'),
+      new RegExp('Checkpoint ' + (before + 2)),
+    )
+    // The idle interval must not allow a competing worker to grab the board.
+    assert.match((await start()).error, /Another Clelie window/)
+    await owner.click('#workToggle')
+    await studio.locator('#runOptions').waitFor()
+    assert.equal(requests.length, before + 2)
+    await studio.click('[data-limit="1"]')
+    await studio.locator('#tasks small').filter({ hasText: '2 passes' }).waitFor()
+    assert.equal(requests.length, before + 3)
+    console.log(
+      'PASS two hosts, visible owner, discarded stale answer, replacement work, cooldown and manual handoff',
+    )
+  } finally {
+    for (const page of pages) await page.close()
+    for (const server of servers) server.kill()
+  }
+}
 
 async function verifyCharacters(browser, host, d, requests, releaseChoice) {
   const errors = []

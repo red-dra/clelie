@@ -29,6 +29,7 @@ use worker::Runner;
 
 type Reply = Response<Full<Bytes>>;
 struct App {
+    port: u16,
     dir: PathBuf,
     traces: PathBuf,
     registry: CardRegistry,
@@ -98,6 +99,7 @@ enum Command {
     },
     Start {
         limit: Option<u32>,
+        world: Option<Box<characters::WorldView>>,
     },
     Stop,
 }
@@ -184,13 +186,21 @@ impl App {
                 board::control(&self.dir, task, action)?;
                 self.runner.lock().await.cancel_pass(task);
             }
-            Command::Start { limit } => self.runner.lock().await.start(self.clone(), limit)?,
+            Command::Start { limit, world } => {
+                self.runner.lock().await.start(self.clone(), limit, world)?
+            }
             Command::Stop => self.runner.lock().await.stop(),
         }
         let runner = self.runner.lock().await;
+        let other = if runner.enabled {
+            None
+        } else {
+            board::other_worker(&self.dir)?
+        };
         Ok(json!({
             "usage": self.usage.snapshot(),
             "items": board::list(&self.dir)?, "models": self.models,
+            "other_worker": other.filter(|owner| owner.port != self.port),
             "progress":runner.active.map(|_|runner.progress.status()),
             "running": runner.enabled, "active": runner.active,
             "remaining": runner.remaining, "message": runner.message,
@@ -262,6 +272,10 @@ impl Endpoint {
                 "evolution.js" => js(include_bytes!("../../../../docs/aether/evolution.js")),
                 "world.js" => js(include_bytes!("../../../../docs/aether/world.js")),
                 "board.js" => js(include_bytes!("../../../../docs/aether/board.js")),
+                "markdown.js" => js(include_bytes!("../../../../docs/aether/markdown.js")),
+                "vendor/marked.esm.js" => js(include_bytes!(
+                    "../../../../docs/aether/vendor/marked.esm.js"
+                )),
                 "scene.js" => js(include_bytes!("../../../../docs/aether/scene.js")),
                 "materials.js" => js(include_bytes!("../../../../docs/aether/materials.js")),
                 "world.css" => response(
@@ -417,6 +431,7 @@ impl Host {
         let host = listener.local_addr()?.to_string();
         let app = Arc::new(Owner::new(
             App {
+                port: listener.local_addr()?.port(),
                 dir,
                 traces,
                 registry: disc.registry.clone(),
