@@ -256,20 +256,52 @@ export class UsagePanel {
     })
   }
 
-  static count(meter, value) {
-    if (!meter || meter.turns === meter.missing) return '—'
-    return value.toLocaleString() + (meter.missing ? '+' : '')
+  enablePuter(refresh) {
+    if ($('usagePeek')) return
+    $('cam').insertAdjacentHTML(
+      'afterend',
+      '<button id="usagePeek" class="glass" title="View Puter usage">Usage</button>',
+    )
+    $('usagePanel').insertAdjacentHTML('afterbegin', '<div id="monthlyUsage"></div>')
+    $('usagePeek').onclick = () => {
+      show(
+        'Puter usage',
+        '<div id="usageDetail"></div><p>Monthly usage covers your Puter account. Session totals cover this game tab. Context shows the latest turn against each model’s window. Share compares tokens in the selected period.</p><p>≈ marks an estimate from text length when token counts are missing. Estimates exclude hidden tokens. A dash means the provider did not report a value.</p><button class="ghost" id="usageRefresh">Refresh allowance</button>',
+      )
+      $('usageRefresh').onclick = refresh
+      // Move the actual live meters so switching scope or refreshing never
+      // forks the state, even while a request is in flight.
+      const tabs = $('usageScope'),
+        panel = $('usagePanel')
+      $('usageDetail').append(tabs, panel)
+      dlg.addEventListener(
+        'close',
+        () => {
+          $('list').before(tabs)
+          $('activity').after(panel)
+        },
+        { once: true },
+      )
+      refresh()
+    }
   }
 
-  static meter(label, used, limit) {
+  static count(meter, value) {
+    if (!meter || meter.turns === meter.missing) return '—'
+    return (meter.estimated ? '≈' : '') + value.toLocaleString() + (meter.missing ? '+' : '')
+  }
+
+  static meter(label, used, limit, estimated = false) {
     const ratio = limit ? (used / limit) * 100 : 0
     const percent = !limit ? '—' : ratio > 0 && ratio < 1 ? '&lt;1%' : Math.round(ratio) + '%'
-    const title =
-      label === 'Context'
-        ? 'Estimated context / compaction threshold'
-        : 'Share of reported input and output tokens'
-    return `<div class="usageBar" title="${title} · ${used.toLocaleString()} / ${limit.toLocaleString()}">
-      ${label}<span><i style="width:${Math.min(100, ratio)}%"></i></span><b>${percent}</b></div>`
+    const title = !limit
+      ? 'Unavailable'
+      : label === 'Puter · month'
+        ? 'Account allowance used'
+        : used.toLocaleString() + ' / ' + limit.toLocaleString() + ' tokens'
+    const width = ratio > 0 ? 'max(3px,' + Math.min(100, ratio) + '%)' : '0%'
+    return `<div class="usageBar" title="${title}">
+      ${label}<span><i style="width:${width}"></i></span><b>${estimated && limit ? '≈' : ''}${percent}</b></div>`
   }
 
   render(board) {
@@ -308,11 +340,32 @@ export class UsagePanel {
       blocked + ' blocked',
     ]
     if (total.missing) stats.push(total.missing + ' missing usage')
+    if (total.estimated) stats.push('≈ estimated')
     $('toolTotals').textContent = stats.join(' · ')
     const ids = Object.keys(agents)
-    const rows = ids.length ? ids : models
+    const rows =
+      usage.contexts && this.scope === 'session'
+        ? [...new Set([...models, ...ids])]
+        : ids.length
+          ? ids
+          : models
     const sum = tokens.input_tokens + tokens.output_tokens
     const container = $('usageModels')
+    if (usage.contexts) {
+      const allowance = usage.allowance
+      $('monthlyUsage').innerHTML = allowance
+        ? UsagePanel.meter('Puter · month', allowance.used, allowance.limit)
+        : allowance === null
+          ? 'Puter · Monthly allowance unavailable'
+          : 'Checking Puter allowance…'
+      $('usagePeek').textContent =
+        'Usage' +
+        (allowance
+          ? ' · ' + Math.round((100 * allowance.used) / allowance.limit) + '%'
+          : sum
+            ? ' · ' + UsagePanel.count(total, sum) + ' tok'
+            : '')
+    }
     const markup = rows
       .map((id) => {
         const agent = Object.hasOwn(agents, id) ? agents[id] : null
@@ -322,14 +375,18 @@ export class UsagePanel {
         <div class="usageName"><b title="${esc(id)}">${esc(name ? name + ' · ' + id : id)}</b>
         <span>${agent?.turns || 0}t · ${UsagePanel.count(agent, value)} tok</span></div>
         <div class="usageBars">
-        ${UsagePanel.meter('Context', agent?.context || 0, agent?.threshold || 0)}
-        ${UsagePanel.meter('Share', value, sum)}
+        ${UsagePanel.meter('Context', agent?.context || 0, usage.contexts ? usage.contexts.get(id) || 0 : agent?.threshold || 0, agent?.contextEstimated)}
+        ${UsagePanel.meter('Share', value, sum, total.estimated)}
         </div></div>`
       })
       .join('')
     if (markup !== this.markup) {
       this.markup = markup
-      container.innerHTML = markup || 'Open Models / Sign in to see live usage.'
+      container.innerHTML =
+        markup ||
+        (usage.contexts
+          ? 'Choose models, then click Meet to see their meters.'
+          : 'Open Models / Sign in to see live usage.')
     }
   }
 }

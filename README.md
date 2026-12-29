@@ -237,6 +237,13 @@ over permanent tasks. Browser work stops on reload or tab close and needs an
 explicit restart. Islands, tasks and latest results remain visible in this
 browser profile even after sign-out. Archive tasks to remove them. The Mac
 host has a separate journal.
+Once connected, **Usage** on the game view expands the Activity meters.
+Puter's [monthly allowance](https://docs.puter.com/Auth/getMonthlyUsage/) covers
+the account. Token totals cover the session or request. Context uses the last
+turn and the model's context window. Share compares tokens across models.
+Missing counts use a rough text-length estimate marked **≈**. A dash marks
+unavailable provider data. The game does not store the account allowance.
+
 The hosted game has no access to the private host, account files or local tasks.
 
 To run the [browser workflow test](tests/aether.e2e.cjs), build with

@@ -588,3 +588,15 @@ aside:has(#usagePanel) #crew {max-height: min(22dvh,215px)}
 
 @media (max-width: 540px) {header:has(#evolve) .speed, header:has(#evolve) #models .signin {display:none}}
 @media (max-width: 400px) {header:has(#evolve) button {padding:6px 5px!important;white-space:nowrap}}
+
+#usagePeek {position:absolute; right:20px; top:74px; z-index:2; padding:8px 12px; border-radius:12px; color:var(--mint);font-size:12px; font-variant-numeric:tabular-nums}
+#monthlyUsage {margin:0 0 7px; font-size:11px}
+#usageDetail {margin-top:14px}
+#usageDetail #usageScope {margin-bottom:13px}
+#usageDetail #usageModels {max-height:42dvh}
+#usageDetail .usageModel {padding:11px 0}
+#usageDetail .usageBar {font-size:13px}
+#usageDetail .usageBar span {height:7px}
+#usageDetail .usageName b {white-space:normal;overflow-wrap:anywhere}
+@media (max-width:660px) { #usagePeek{right:9px; top:65px; padding:6px 9px;font-size:11px} }
+@media (max-width:420px) {#usageDetail .usageBars {display:grid;gap:4px}}

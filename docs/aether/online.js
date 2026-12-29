@@ -3,82 +3,7 @@
 import { BrowserTasks } from './tasks.js'
 import { Characters } from './characters.js'
 
-function meter() {
-  return {
-    turns: 0,
-    calls: 0,
-    missing: 0,
-    tokens: { input_tokens: 0, output_tokens: 0, cached_input_tokens: 0 },
-  }
-}
-function period() {
-  return { total: meter(), agents: Object.create(null), waiting: [], failed: 0, blocked: 0 }
-}
-const seconds = (since) => Math.floor((performance.now() - since) / 1000)
-
-class BrowserUsage {
-  constructor(panel) {
-    this.panel = panel
-    this.start = this.since = performance.now()
-    this.session = period()
-    this.request = period()
-    this.models = []
-    panel.idle()
-  }
-  render() {
-    const { session, request, models, running } = this
-    if (!models.length) return
-    this.panel.render({
-      models,
-      usage: {
-        session,
-        request,
-        running,
-        elapsed: seconds(this.start),
-        duration: running ? seconds(this.since) : this.duration || 0,
-      },
-    })
-  }
-  async run(action) {
-    this.since = performance.now()
-    this.request = period()
-    this.running = 1
-    const timer = setInterval(() => this.render(), 1000)
-    try {
-      return await action()
-    } finally {
-      clearInterval(timer)
-      this.request.waiting = []
-      this.duration = seconds(this.since)
-      this.running = 0
-      this.render()
-    }
-  }
-  record(id, usage, failed) {
-    const input = usage?.input_tokens ?? usage?.prompt_tokens
-    const output = usage?.output_tokens ?? usage?.completion_tokens
-    const cached =
-      usage?.cache_read_input_tokens ??
-      usage?.prompt_tokens_details?.cached_tokens ??
-      usage?.input_tokens_details?.cached_tokens
-    const count = (n) => Number.isSafeInteger(n) && n >= 0
-    for (const p of [this.session, this.request]) {
-      if (failed) p.failed++
-      const model = (p.agents[id] ??= meter())
-      for (const m of [model, p.total]) {
-        m.turns++
-        if (!count(input) || !count(output)) {
-          m.missing++
-          continue
-        }
-        m.tokens.input_tokens += input
-        m.tokens.output_tokens += output
-        if (count(cached)) m.tokens.cached_input_tokens += cached
-        else m.unknownCache = true
-      }
-    }
-  }
-}
+import { BrowserUsage } from './puter-usage.js'
 
 class BrowserModels {
   constructor() {
@@ -130,6 +55,7 @@ class BrowserModels {
       }
     }
     if (!auth.isSignedIn()) return { needs_login: true }
+    this.usage.connect(auth)
     let models
     try {
       models = await ai.listModels()
@@ -141,6 +67,7 @@ class BrowserModels {
       if (typeof m.id !== 'string' || !m.id || this.available.has(m.id)) continue
       if (m.modalities?.output && !m.modalities.output.includes('text')) continue
       if (m.modalities?.input && !m.modalities.input.includes('text')) continue
+      if (Number.isSafeInteger(m.context) && m.context > 0) this.usage.contexts.set(m.id, m.context)
       this.available.set(m.id, {
         id: m.id,
         name: m.name || m.id,
@@ -256,7 +183,7 @@ class BrowserModels {
       if (!this.sdk.auth.isSignedIn()) throw new Error('Open Models to sign in again.')
       throw new Error('Puter returned no answer. Check model availability, connection and quota.')
     } finally {
-      this.usage.record(model, response?.usage, failed)
+      this.usage.record(model, response, messages, failed)
     }
   }
 

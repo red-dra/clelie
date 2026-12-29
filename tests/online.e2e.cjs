@@ -12,12 +12,13 @@ const design=${require('./evolution.cjs').design.toString()}
 window.calls=[]
 window.puter={
   auth:{
+    getMonthlyUsage:async()=>({allowanceInfo:{monthUsageAllowance:10000,remaining:7500}}),
     isSignedIn:()=>connected,
     signIn:async()=>{connected=true},
     signOut:async()=>{connected=false}
   },
   ai:{
-    listModels:async()=>['one','two','three','four'].map(id=>({id,provider:'local'})),
+    listModels:async()=>['one','two','three','four'].map(id=>({id,provider:'local',context:200000})),
     chat:async(messages,{model})=>{
       const text=messages.at(-1).content
       calls.push({model,messages})
@@ -25,7 +26,8 @@ window.puter={
       const content=text.includes('one design turn')?design(['one','two','three','four'].indexOf(model)):text.includes('fictional character')
         ? JSON.stringify({name:'Star '+model,look:'fox',color:'#5ef0da',bio:'hello <b>sky</b>'})
         : model+' responded <i>plain</i>'
-      return {message:{content},usage:{prompt_tokens:30,completion_tokens:10}}
+      if(model==='three')return {message:{content},usageDetails:{inputTokens:20,outputTokens:10,cacheReadTokens:10}}
+      return {message:{content},usage:{prompt_tokens:30,completion_tokens:10,cached_tokens:5}}
     }
   }
 }`
@@ -104,7 +106,32 @@ async function test() {
     assert((await page.evaluate(() => calls.at(-1).messages[0].content)).includes('two responded'))
     assert.equal(await page.locator('#crewReply details').count(), 3)
     assert.match(await page.textContent('#tokenTotals'), /270Input90Output/)
+    assert.match(await page.textContent('#usagePeek'), /25%/)
+    assert.match(await page.textContent('#tokenTotals'), /55Cached/)
+    assert.equal(await page.locator('.usageModel').count(), 4)
+    assert(
+      await page
+        .locator('.usageModel .usageBar i')
+        .evaluateAll((nodes) => nodes.every((n) => n.offsetWidth > 0)),
+    )
+    await page.click('#usagePeek')
+    await page.waitForSelector('#usageDetail #usagePanel')
+    assert.match(await page.textContent('#usageDetail'), /Context<1%/)
     await page.click('[data-scope=request]')
+    await page.screenshot({ path: dir + 'usage-detail.jpg' })
+    await page.setViewportSize({ width: 390, height: 824 })
+    await page.locator('#usageDetail').screenshot({ path: dir + 'usage-mobile.jpg' })
+    assert(
+      await page.evaluate(
+        () =>
+          document.querySelector('#dlg').scrollWidth <= document.querySelector('#dlg').clientWidth,
+      ),
+    )
+    await page.click('#close')
+    await page.waitForSelector('aside #usagePanel')
+    assert(await page.locator('#usagePeek').isVisible())
+    await page.setViewportSize({ width: 1280, height: 800 })
+    console.log('PASS Puter monthly, context, cache, share, live sidebar and mobile usage')
     assert.match(await page.textContent('#tokenTotals'), /120Input40Output/)
     await page.screenshot({ path: dir + 'crew.jpg' })
     await require('./evolution.cjs').evolve(page, true)
