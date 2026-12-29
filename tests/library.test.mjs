@@ -6,11 +6,88 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { WorldLibrary, runTask } from '../distribution/studio/library.mjs'
+import { contract } from '../distribution/studio/workflow.mjs'
 import { mainRevision, repository, selectArea, review } from '../distribution/studio/review.mjs'
 import { validate } from '../distribution/studio/validate.mjs'
 import { revise } from '../docs/aether/proposal.js'
 
 const main = mainRevision()
+
+test('stage contracts only select known inputs and reject partial instructions', () => {
+  const rule =
+    '# Scope\n## Inputs\n- research\n## Process\nUse relevant findings\n## Outputs\nA decision'
+  assert.deepEqual(contract('04-review', rule).names, ['research'])
+  for (const key of ['taskNotes', 'world', '../notes', 'constructor', 'research\n- research'])
+    assert.throws(() => contract('04-review', rule.replace('research', key)), /contract/)
+  assert.throws(() => contract('03-edit', rule.split('## Outputs')[0]), /contract/)
+  assert.throws(() => contract('../../untrusted'), /Unknown workflow stage/)
+})
+
+test('planner, editor and reviewer receive distinct context and a shared acceptance check', async () => {
+  const { library } = fixture()
+  const prompts = []
+  const job = {
+    models: ['one', 'two'],
+    text: 'Adjust fog',
+    access: 'auto',
+    passes: 0,
+    brief: 'Keep paths visible.',
+    world: { marker: 'island-only' },
+    previous: 'discussion-only',
+  }
+  const result = await runTask(job, {
+    library,
+    status: () => {},
+    guard: () => {},
+    publish: async () => {
+      throw Error('unexpected publication')
+    },
+    send: async ({ brief }) => {
+      prompts.push(brief)
+      const message = JSON.parse(brief.split('\n')[1])
+      if (brief.startsWith('Choose')) return { text: JSON.stringify(target) }
+      if (brief.startsWith('Propose'))
+        return {
+          text: JSON.stringify({
+            edits: [
+              {
+                find: message.feedback ? '0xffaabb' : '0xf0bdca',
+                replace: message.feedback ? '0x112233' : '0xffaabb',
+              },
+            ],
+          }),
+        }
+      return { text: JSON.stringify({ approve: false, finding: 'Check bridge visibility' }) }
+    },
+  })
+  const files = result.artifacts
+  assert.equal(result.action, 'answer')
+  assert.match(result.warning, /unresolved/)
+  assert.deepEqual(
+    files.reviews.map((r) => [r.revision, r.approved]),
+    [
+      [1, false],
+      [2, false],
+    ],
+  )
+  assert.equal(files.edits.length, 2)
+  assert.equal(files.research.base, main)
+  assert.deepEqual(
+    files.research.calls.map((c) => c.bytes),
+    prompts.map((p) => Buffer.byteLength(p)),
+  )
+  const inputs = prompts.map((p) => JSON.parse(p.split('\n')[1]))
+  assert(inputs.every((p) => p.approvedBrief === job.brief && p.guidance.process))
+  const [planner, edit, reviewer] = inputs
+  assert.equal(planner.world.marker, 'island-only')
+  assert.equal(planner.taskNotes, job.previous)
+  assert(!planner.code && !planner.research)
+  assert(edit.research.length && !edit.world && !edit.taskNotes && edit.guidance.rules)
+  assert(!reviewer.research && !reviewer.taskNotes && !reviewer.world)
+  assert.equal(reviewer.code, selectArea('sky').code.replace('0xf0bdca', '0xffaabb'))
+  assert(!JSON.stringify(files).includes('discussion-only'))
+  assert(!JSON.stringify(files).includes('island-only'))
+})
 const prior = execFileSync('git', ['rev-parse', main + '~1'], { encoding: 'utf8' }).trim()
 const repo = { private: true, id: 1503745311, full_name: repository }
 const head = (sha) => ({ object: { sha } })

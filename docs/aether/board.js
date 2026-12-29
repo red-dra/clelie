@@ -1,4 +1,5 @@
 import { CrewPanel } from './crew.js'
+import { TaskWorkspace } from './workspace.js'
 import { hostCall } from './calls.js'
 import { renderMarkdown } from './markdown.js'
 import { skin } from './circuit.js'
@@ -438,6 +439,7 @@ function budgetLabel(remaining) {
 // permanent task can still be waiting for a crew or permission to make calls.
 function workerStatus(b) {
   const waiting = b.items.filter(pending).length
+  const reviews = b.items.filter((item) => item.status === 'review').length
   const continuous = b.items.some((item) => item.status === 'permanent')
   let label = b.message || 'Worker off'
   let hint = ''
@@ -455,7 +457,11 @@ function workerStatus(b) {
     if (!b.models.length) hint = 'Connect models to start'
     else hint = continuous ? 'Choose Run until stopped to repeat' : 'Choose a run to start'
   }
-  return { waiting, continuous, label, hint, on: b.running || !!b.other_worker }
+  if (reviews)
+    hint = [reviews + (reviews === 1 ? ' brief' : ' briefs') + ' to review', hint]
+      .filter(Boolean)
+      .join(' · ')
+  return { waiting, reviews, continuous, label, hint, on: b.running || !!b.other_worker }
 }
 
 class ModelActivity {
@@ -574,10 +580,15 @@ export class TaskBoard {
     this.button = ui.board
     this.button.onclick = () => this.show()
     this.activity = new ModelActivity(this)
+    this.workspace = new TaskWorkspace(this)
     this.access = 'auto'
     this.sequence = 0
     this.sync()
     setInterval(() => this.sync(), 1800)
+  }
+
+  inspect(command) {
+    return this.local ? this.local.command(command) : request(command)
   }
 
   async sync(command = { op: 'read' }) {
@@ -585,7 +596,7 @@ export class TaskBoard {
     const revision = ++this.sequence
     this.posting = command.op !== 'read'
     try {
-      const board = this.local ? await this.local.command(command) : await request(command)
+      const board = await this.inspect(command)
       if (revision !== this.sequence) return
       this.status = workerStatus(board)
       this.activity.render(board, this.data, this.status)
@@ -593,11 +604,13 @@ export class TaskBoard {
       this.data = board
       if (reservationChanged) window.isles.characters?.render()
       this.button.classList.toggle('live', this.status.on)
-      this.button.querySelector('span').textContent = this.status.on
-        ? 'Tasks · On'
-        : this.status.waiting
-          ? 'Tasks · Off'
-          : 'Tasks'
+      this.button.querySelector('span').textContent = this.status.reviews
+        ? 'Tasks · Review'
+        : this.status.on
+          ? 'Tasks · On'
+          : this.status.waiting
+            ? 'Tasks · Off'
+            : 'Tasks'
       this.ui.footer.textContent = this.status.on
         ? 'Live board · ' + this.status.label
         : this.local
@@ -610,6 +623,7 @@ export class TaskBoard {
       if (this.visible()) this.refresh()
       return true
     } catch (error) {
+      this.lastError = error.message
       this.ui.footer.textContent = 'Board unavailable · ' + error.message
       if (this.visible()) $('feedback').textContent = error.message
     } finally {
@@ -629,6 +643,8 @@ export class TaskBoard {
             <p>One-time tasks go first. Permanent tasks repeat while the crew is running, with a minute between passes.</p>
             <form id="boardForm">
                 <textarea id="taskText" placeholder="What should the crew work on?" aria-label="Task description" maxlength="1000" required></textarea>
+                <label class="reviewOption"><input type="checkbox" id="reviewFirst"> Review a brief before work starts</label>
+                <small id="briefCost" hidden>The brief takes an extra crew round and may cost money. Drafting and delivery each use one run slot. Edit and approve the brief here.</small>
                 <div class="between">
                     <select id="kind" aria-label="Task type">
                         <option value="once">One-time</option><option value="permanent">Permanent</option>
@@ -679,6 +695,10 @@ export class TaskBoard {
       this.refresh()
     }
     $('kind').onchange = $('taskText').oninput = () => this.refresh()
+    $('reviewFirst').onchange = () => {
+      $('briefCost').hidden = !$('reviewFirst').checked
+      this.refresh()
+    }
     $('boardForm').onsubmit = async (e) => {
       e.preventDefault()
       const text = $('taskText').value.trim()
@@ -686,15 +706,18 @@ export class TaskBoard {
       const field = $('taskText')
       const assign = e.submitter === $('assignRun')
       const mode = $('kind').value
+      const guided = $('reviewFirst').checked
       if (
-        (await this.sync({ op: 'add', text, mode })) &&
+        (await this.sync({ op: 'add', text, mode, guided })) &&
         this.visible() &&
         field === $('taskText')
       ) {
         if (field.value.trim() === text) field.value = ''
+        $('reviewFirst').checked = false
+        $('briefCost').hidden = true
         if (assign && !this.status.on) {
           this.refresh()
-          return this.run(mode === 'once' ? 1 : null)
+          return this.run(guided || mode === 'once' ? 1 : null)
         }
         if ($('to').value === 'models' && $('msg').value.trim() === text) $('msg').value = ''
         $('feedback').textContent = this.status.on
@@ -737,8 +760,11 @@ export class TaskBoard {
       $('kind').value === 'once' ? b.items.some((item) => item.status === 'queued') : waiting
     $('assignRun').hidden =
       !enabled || on || ahead || !b.models.length || !$('taskText').value.trim()
-    $('assignRun').textContent =
-      $('kind').value === 'once' ? 'Assign & run once' : 'Assign & repeat until stopped'
+    $('assignRun').textContent = $('reviewFirst').checked
+      ? 'Assign & draft brief'
+      : $('kind').value === 'once'
+        ? 'Assign & run once'
+        : 'Assign & repeat until stopped'
     if (!enabled) return
     const access = b.running ? b.access : this.access
     $('taskAccess').value = access
@@ -813,6 +839,7 @@ export class TaskBoard {
       const title = document.createElement('h3')
       title.textContent = item.text
       row.append(summary, title)
+      this.workspace.controls(row, item)
       for (const number of (item.pulls || []).slice().reverse()) {
         const link = document.createElement('a')
         link.className = 'taskPR'

@@ -22,6 +22,9 @@ pub enum Control {
 
 #[derive(Debug, Serialize)]
 pub struct Item {
+    pub guided: bool,
+    pub revision: u64,
+    pub brief: Option<workspace::Brief>,
     pub pulls: Vec<u64>,
     pub id: u64,
     pub mode: Mode,
@@ -55,6 +58,9 @@ impl Task {
         if self.paused {
             return "paused";
         }
+        if self.brief.as_ref().is_some_and(|b| !b.approved) {
+            return "review";
+        }
         match self.mode {
             Mode::Local => phase_name(self.phase),
             Mode::Once if self.passes > 0 => "done",
@@ -82,12 +88,7 @@ impl State {
     fn next(&self, allow_permanent: bool) -> Option<(u64, &Task)> {
         self.tasks
             .iter()
-            .filter(|(_, t)| !t.archived && !t.paused)
-            .filter(|(_, t)| match t.mode {
-                Mode::Local => false,
-                Mode::Once => t.passes == 0,
-                Mode::Permanent => allow_permanent,
-            })
+            .filter(|(_, t)| t.status() == "queued" || (allow_permanent && t.status() == "permanent"))
             .min_by_key(|(id, t)| (t.mode == Mode::Permanent, t.last_pass, **id))
             .map(|(&id, t)| (id, t))
     }
@@ -110,6 +111,9 @@ pub fn list(dir: &Path) -> Result<Vec<Item>> {
                 _ => (None, vec![]),
             };
             Item {
+                guided: t.guided,
+                revision: t.revision,
+                brief: t.brief.clone(),
                 discussion: t.prior_discussion(&state.events),
                 author,
                 peers,
@@ -127,6 +131,10 @@ pub fn list(dir: &Path) -> Result<Vec<Item>> {
 }
 
 pub fn add(dir: &Path, text: String, mode: Mode) -> Result<u64> {
+    add_task(dir, text, mode, false)
+}
+
+pub fn add_task(dir: &Path, text: String, mode: Mode, guided: bool) -> Result<u64> {
     let text = text.trim().to_owned();
     validate_text(&text)?;
     let mut journal = Journal::open(dir)?;
@@ -136,6 +144,7 @@ pub fn add(dir: &Path, text: String, mode: Mode) -> Result<u64> {
         task,
         text,
         mode,
+        guided,
     })
 }
 
@@ -237,6 +246,7 @@ impl Worker {
     pub fn permanent(&self, id: u64, revision: Option<u64>) -> Result<(u64, Question)> {
         let state = read_only(&self.dir)?;
         let task = state.tasks.get(&id).context("Task no longer exists.")?;
+        ensure!(!task.guided, "Use the Tasks board for work with a review checkpoint.");
         ensure!(
             task.status() == "permanent" && revision.is_none_or(|rev| rev == task.revision),
             "The standing task changed. Start a new run."
@@ -250,9 +260,13 @@ impl Worker {
         let Some((id, task)) = state.next(allow_permanent) else {
             return Ok(None);
         };
-        let question = task_question(&state, id, task)?;
+        let mut question = task_question(&state, id, task)?;
+        let planning = task.guided && task.brief.is_none();
+        question.planning = planning;
         self.set_active(Some(id))?;
         Ok(Some(Pass {
+            planning,
+            brief: task.brief.as_ref().map(|b| workspace::approved(&self.dir,id,b)).transpose()?,
             id,
             text: task.text.clone(),
             previous: task.result.clone(),
@@ -266,6 +280,8 @@ impl Worker {
 }
 
 pub struct Pass {
+    pub planning: bool,
+    pub brief: Option<String>,
     pub id: u64,
     pub text: String,
     pub previous: Option<String>,

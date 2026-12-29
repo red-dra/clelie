@@ -250,6 +250,35 @@ async function test() {
     assert.match(await page.textContent('#roster summary'), /4 of 4 models joined/)
     assert.equal(await page.evaluate(() => calls.length), 0)
     assert.equal(await page.evaluate(() => window.aetherOnline.tasks.running), false)
+    await page.check('#reviewFirst')
+    await addTask('once', 'Design a garden view')
+    await page.click('[data-limit="1"]')
+    await page.click('[data-workspace=review]')
+    await page.waitForSelector('#approveBrief:visible')
+    assert.equal(await page.evaluate(() => calls.length), 4)
+    assert(
+      await page.evaluate(() =>
+        calls.every((c) => c.messages.at(-1).content.includes('Crew brief')),
+      ),
+    )
+    await page.fill('#briefText', 'Keep the garden entrance visible')
+    await page.click('#approveBrief')
+    await page.click('[data-limit="1"]')
+    await page
+      .locator('#tasks article')
+      .filter({ hasText: 'Design a garden view' })
+      .locator('[data-workspace=files]')
+      .click()
+    await page.click('#fileSteps button:text-is("Brief")')
+    assert.match(await page.innerText('#fileBody'), /garden entrance/)
+    assert.equal(await page.evaluate(() => calls.length), 8)
+    assert(
+      await page.evaluate(() =>
+        calls.slice(4).every((c) => c.messages.at(-1).content.includes('garden entrance')),
+      ),
+    )
+    await page.click('#toTasks')
+    console.log('PASS hosted brief review and scoped delivery with four selected models')
     await page.evaluate(() => {
       window.puter.ai.chat = async () => {
         throw { code: 'quota_exceeded' }

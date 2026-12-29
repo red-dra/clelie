@@ -22,11 +22,21 @@ class BrowserModels {
   }
 
   task(item, continuing) {
-    const text = item.result
-      ? item.text +
-        '\nContinue this task. Improve the previous answer with new useful work. Previous answer follows.\n' +
-        item.result.slice(0, 5000)
-      : item.text
+    const planning = item.guided && !item.brief
+    const text = item.guided
+      ? window.aetherCopy.contracts[planning ? 'brief' : 'delivery'] +
+        '\n' +
+        JSON.stringify({
+          goal: item.text,
+          approved_brief: item.brief?.text,
+          completed_passes: item.passes,
+          previous: item.result?.slice(-1200),
+        })
+      : item.result
+        ? item.text +
+          '\nContinue this task. Improve the previous answer with new useful work. Previous answer follows.\n' +
+          item.result.slice(0, 5000)
+        : item.text
     return this.usage.run(() =>
       this.talk({ text, world: window.isles.characters.worldView(), continuing, task: item.id }),
     )

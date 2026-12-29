@@ -5,6 +5,7 @@ import { areas } from '../../docs/aether/proposal.js'
 import { api, repository, sourceHead, openAreas, selectArea } from './review.mjs'
 import { Improvement, publishReviewed, taskNotes } from './automation.mjs'
 import { checkRuntime } from './validate.mjs'
+import { TaskWorkspace } from './workflow.mjs'
 
 const release = 'red-dra/clelie-play'
 const catalog = {
@@ -160,7 +161,18 @@ const instruction = [
 
 // A single pass is owned by the regular task scheduler. Reuse the same edit,
 // adversarial review, isolated checker and publisher as manual proposals.
-export async function runTask(job, { send, status, guard, library = new WorldLibrary(), publish }) {
+export async function runTask(job, options) {
+  const workspace = new TaskWorkspace(job)
+  const result = await execute(job, options, workspace)
+  workspace.files.research.sources = result.citations || []
+  return { ...result, artifacts: workspace.files }
+}
+
+async function execute(
+  job,
+  { send, status, guard, library = new WorldLibrary(), publish },
+  workspace,
+) {
   const joined = job.models.map((name, i) => ({ id: i + 1, name }))
   const writable = job.access === 'auto' && joined.length >= 2
   const round = new Improvement({
@@ -171,6 +183,7 @@ export async function runTask(job, { send, status, guard, library = new WorldLib
     status,
   })
   let available = []
+  round.workspace = workspace
   let warning = ''
   if (writable) {
     status('Checking merged source and open pull requests…')
@@ -191,7 +204,6 @@ export async function runTask(job, { send, status, guard, library = new WorldLib
         const plan = await round.request(planner, instruction, {
           catalog,
           editable: Object.fromEntries(available.map((key) => [key, areas[key][0]])),
-          world: job.world,
         })
         if (plan?.action === 'answer') return plan
         if (
@@ -219,6 +231,13 @@ export async function runTask(job, { send, status, guard, library = new WorldLib
       warning: 'No valid task plan. The crew continued with an answer only.',
     }
   const { person, value: plan } = choice
+  Object.assign(workspace.files.research, {
+    planner: person.name,
+    action: plan.action,
+    area: plan.action === 'improve' ? plan.area : undefined,
+    focus: plan.action === 'improve' ? plan.focus : undefined,
+    queries: plan.action === 'answer' ? [] : plan.reads.map(({ key, find }) => ({ key, find })),
+  })
   if (plan.action === 'answer') return { action: 'answer' }
   const research = []
   for (const read of plan.reads) {
@@ -230,6 +249,7 @@ export async function runTask(job, { send, status, guard, library = new WorldLib
     }
   }
   const notes = () => [...new Set(library.notes)]
+  workspace.files.research.excerpts = research
   const answer = (warning) => ({ action: 'answer', research, citations: notes(), warning })
   if (research.some((r) => r.unavailable))
     return answer('Some requested sources were unavailable. Check GitHub access.')
@@ -239,6 +259,7 @@ export async function runTask(job, { send, status, guard, library = new WorldLib
   round.planner = person
   round.research = research
   const sha = await library.main(repository)
+  workspace.files.research.base = sha
   const snapshot = round.prepare(selectArea(plan.area, sha), plan.focus)
   library.cite(
     repository,

@@ -199,6 +199,7 @@ async fn run(
         if let Some(pass) = worker.claim(idle)? {
             let id = pass.id;
             let permanent = pass.permanent;
+            let planning = pass.planning;
             let access = runner.access;
             runner.log.clear();
             let (cancel, cancelled) = oneshot::channel();
@@ -223,16 +224,27 @@ async fn run(
                 (Some(_), Err(error)) => return Err(error),
                 _ => false,
             };
-            runner.message = if published {
+            runner.message = if published && planning {
+                format!("Brief ready · Review task #{id}")
+            } else if published {
                 format!("Completed a pass on #{}", id)
             } else {
                 format!("Cancelled pass on #{}", id)
             };
-            if published && permanent {
+            if published && permanent && !planning {
                 idle_after = Instant::now() + Duration::from_secs(60);
             }
             worker.set_active(None)?;
             runner.active = None;
+            if published
+                && planning
+                && !board::list(&app.dir)?
+                    .iter()
+                    .any(|item| matches!(item.status, "queued" | "permanent"))
+            {
+                runner.enabled = false;
+                return Ok(());
+            }
             if let Some(n) = &mut runner.remaining {
                 *n -= 1;
                 if *n == 0 {

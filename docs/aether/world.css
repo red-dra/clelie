@@ -155,6 +155,37 @@
 #assignRun { width: 100%; margin: 4px 0; }
 #budgetNote { color: var(--soft); font-size: 12px; }
 #taskLayout div { min-width: 0; }
+.reviewOption, #briefCost, .briefState {font-size:13px;line-height:1.45;color:var(--soft)}
+.reviewOption {cursor:pointer}
+.reviewOption input {margin:0 5px 2px 0}
+.reviewOption:has(:checked), .briefState {color:var(--mint)}
+#tasks button[data-workspace=review] {color:#0e2631; background:var(--mint);font-weight:700}
+#dlg:has(#taskWork) {width:min(720px,96vw);max-height:90dvh;overflow:auto;scrollbar-width:thin}
+#taskWork {overflow-wrap:anywhere;font-size:14px;line-height:1.55}
+#taskWork small, #taskWork p, #taskWork label {font-size:13px;color:var(--soft)}
+#taskWork h3 {font-size:17px;margin:16px 0 6px}
+#taskWork #workNote {color:var(--mint)}
+#briefText, #workPass {background:#0f182c;color:#eafcff;border:1px solid #57788c;border-radius:10px;padding:10px;font:inherit}
+#briefText {display:block;box-sizing:border-box;width:100%;resize:vertical;margin:6px 0 12px;line-height:1.5}
+#replan {width:100%;margin:8px 0 0}
+#fileSteps {display:flex;gap:5px;flex-wrap:wrap}
+#fileSteps button {font-size:13px;margin:0;border-radius:9px;background:#273554;padding:8px 12px;transition:none}
+#fileBody {padding:12px 14px;margin:12px 0;background:#0d162a;border:1px solid var(--stroke);border-radius:12px}
+#fileBody pre {white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.6 ui-monospace,monospace;color:#d0f1ff}
+#fileBody .markdown p {color:inherit;font-size:inherit}
+#taskWork #toTasks {width:auto;margin:6px 0;padding:7px 11px;font-size:13px}
+#taskWork #saveFile {margin:0}
+#taskWork #fileSteps [aria-pressed=true] {background:#80efdf;color:#0a2030;transition:none}
+#fileBody .callRecord, #fileBody .revision {padding:12px 0;border-bottom:1px solid var(--stroke)}
+#fileBody .callRecord small {float:right;margin-left:10px}
+#fileBody .revision strong {display:block;font-size:17px;margin-top:6px}
+#fileBody .revision p, #fileBody .callRecord p {margin:5px 0;color:inherit;line-height:1.55}
+#fileBody .accepted, #fileBody summary {color:var(--mint)}
+#fileBody summary {cursor:pointer;font-size:13px;margin-top:12px}
+#fileBody .objection {color:#ffbd90}
+#fileBody .revision pre {border-left:3px solid currentColor;margin:6px 0;padding:10px}
+#fileBody .revision .removedLine {background:#471c2c66;color:#ffb5c5}
+#fileBody .revision .addedLine {background:#17443f66;color:#9ef2ce}
 #runState,
 #feedback {
   color: var(--mint);

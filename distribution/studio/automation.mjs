@@ -134,7 +134,7 @@ export class Automation {
   async options() {
     const [board, joined] = await Promise.all([this.game({ op: 'read' }), this.roster()])
     const tasks = board.items
-      .filter((t) => t.status === 'permanent')
+      .filter((t) => t.status === 'permanent' && !t.guided)
       .map(({ id, text }) => ({ id, text }))
     const location = board.other_worker?.port ? ' on port ' + board.other_worker.port : ''
     const blocked =

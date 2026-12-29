@@ -173,6 +173,13 @@ in the output. After a merge the next pass reads the updated main branch.
 Verified PR links stay on the task across passes. Approval, merging and
 release stay with you.
 
+For an editable checkpoint, select **Review a brief before work starts**
+when assigning a task. This uses an extra crew round. Review the direction
+and acceptance check in **Tasks**, then approve and queue delivery.
+Permanent tasks can reuse a brief. **Work files** shows the saved stages
+for each completed pass. See the [task workspace guide](docs/aether/workflow/CONTEXT.md)
+for editing the Markdown instructions and handling private source files.
+
 Use **Evolve** to give joined characters a goal or bring over a group reply
 or task result. Each model gets one to three turns. It sees the goal, map and
 validated changes so far. A turn can add a building on an open plot, add a

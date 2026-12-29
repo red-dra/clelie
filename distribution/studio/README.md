@@ -5,6 +5,10 @@ shortcut now opens the same game. No second window or worker is needed.
 Opening the board makes no model calls. One-time tasks have priority over
 recurring work. Both task types use the same research, editing and review process.
 
+For player approval before delivery and inspectable stage outputs, see
+the [task workspace guide](../../docs/aether/workflow/CONTEXT.md). The optional
+brief checkpoint is separate from independent code review and PR approval.
+
 ## Assign work
 
 1. Select models under **Models / Sign in**. At least two selected models are

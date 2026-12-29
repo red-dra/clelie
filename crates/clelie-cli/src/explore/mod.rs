@@ -12,7 +12,7 @@ use crate::{live_world, CardRegistry};
 use anyhow::{ensure, Context, Result};
 use clelie_world::v2::{
     board::{self, Control, Mode},
-    isles,
+    isles, workspace,
 };
 use http_body_util::{combinators::UnsyncBoxBody, BodyExt, Full, Limited, StreamBody};
 use hyper::{
@@ -100,6 +100,24 @@ enum Command {
     Add {
         text: String,
         mode: Mode,
+        #[serde(default)]
+        guided: bool,
+    },
+    Draft {
+        task: u64,
+        revision: u64,
+    },
+    Files {
+        task: u64,
+        pass: u64,
+    },
+    Decide {
+        task: u64,
+        revision: u64,
+        original: Option<String>,
+        text: Option<String>,
+        #[serde(default)]
+        reuse: bool,
     },
     Control {
         task: u64,
@@ -269,9 +287,24 @@ impl App {
                 )?;
                 return Ok(json!({"revision":isles::save(&self.dir, revision,layout)?}));
             }
-            Command::Add { text, mode } => {
+            Command::Add { text, mode, guided } => {
                 ensure!(mode != Mode::Local, "Choose a board task type");
-                board::add(&self.dir, text, mode)?;
+                board::add_task(&self.dir, text, mode, guided)?;
+            }
+            Command::Draft { task, revision } => {
+                return workspace::draft(&self.dir, task, revision)
+            }
+            Command::Files { task, pass } => return workspace::files(&self.dir, task, pass),
+            Command::Decide {
+                task,
+                revision,
+                original,
+                text,
+                reuse,
+            } => {
+                let mut runner = self.runner.lock().await;
+                workspace::decide(&self.dir, task, revision, original, text, reuse)?;
+                runner.cancel_pass(task);
             }
             Command::Control { task, action } => {
                 board::control(&self.dir, task, action)?;
@@ -400,6 +433,7 @@ impl Endpoint {
                 "world.js" => js(include_bytes!("../../../../docs/aether/world.js")),
                 "crew.js" => js(include_bytes!("../../../../docs/aether/crew.js")),
                 "board.js" => js(include_bytes!("../../../../docs/aether/board.js")),
+                "workspace.js" => js(include_bytes!("../../../../docs/aether/workspace.js")),
                 "markdown.js" => js(include_bytes!("../../../../docs/aether/markdown.js")),
                 "vendor/marked.esm.js" => js(include_bytes!(
                     "../../../../docs/aether/vendor/marked.esm.js"

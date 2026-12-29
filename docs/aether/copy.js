@@ -8,6 +8,7 @@ export async function playableCopy(asset, layout, online = false) {
     'isles-scene': 'scene.js',
     'isles-crew': 'crew.js',
     'isles-board': 'board.js',
+    'isles-workspace': 'workspace.js',
     'isles-calls': 'calls.js',
     'isles-markdown': 'markdown.js',
     'isles-marked': 'vendor/marked.esm.js',
@@ -48,6 +49,12 @@ export async function playableCopy(asset, layout, online = false) {
   const [html, css, license] = await Promise.all(
     ['', 'world.css', 'vendor/THREE-LICENSE'].map(asset),
   )
+  const contracts = online
+    ? {
+        brief: await asset('workflow/01-brief/CONTEXT.md'),
+        delivery: await asset('workflow/05-delivery/CONTEXT.md'),
+      }
+    : undefined
   return html
     .replace('<link rel="stylesheet" href="world.css">', () => '<style>' + css + '</style>')
     .replace('<script type="module" src="world.js"></script>', () =>
@@ -57,7 +64,7 @@ export async function playableCopy(asset, layout, online = false) {
           ? `<meta http-equiv="Content-Security-Policy" content="connect-src https://*.puter.com wss://*.puter.com https://puter.com; object-src 'none'; base-uri 'none'">`
           : '<meta http-equiv="Content-Security-Policy" content="connect-src \'none\'; object-src \'none\'">',
         '<script>window.aetherCopy=' +
-          JSON.stringify({ layout }).replaceAll('<', '\\u003c') +
+          JSON.stringify({ layout, contracts }).replaceAll('<', '\\u003c') +
           '</script>',
         '<script type="importmap">' + JSON.stringify({ imports }) + '</script>',
         online ? '<script type="module">import "isles-online"</script>' : '',

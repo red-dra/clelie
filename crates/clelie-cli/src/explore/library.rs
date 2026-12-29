@@ -52,6 +52,8 @@ enum Message {
         message: String,
     },
     Result {
+        #[serde(default)]
+        artifacts: workspace::Artifacts,
         #[serde(flatten)]
         outcome: Outcome,
     },
@@ -86,7 +88,7 @@ async fn send(pipe: &mut tokio::process::ChildStdin, value: Value) -> Result<()>
 async fn consult(
     app: &App,
     root: &Path,
-    pass: &board::Pass,
+    pass: &mut board::Pass,
     access: Access,
     world: Option<&characters::WorldView>,
 ) -> Result<Option<Outcome>> {
@@ -106,7 +108,7 @@ async fn consult(
         &mut input,
         json!({
             "text":pass.text, "passes":pass.passes, "previous":pass.previous,
-            "discussion":pass.discussion,
+            "discussion":pass.discussion, "brief":pass.brief,
             "world":world, "access":access, "models":app.models,
         }),
     )
@@ -171,7 +173,10 @@ async fn consult(
                 send(&mut input, json!({"ok":true})).await?;
             }
             Message::Failed { message } => bail!("{message}"),
-            Message::Result { outcome } => return Ok(Some(outcome)),
+            Message::Result { outcome, artifacts } => {
+                pass.question.artifacts = artifacts;
+                return Ok(Some(outcome));
+            }
         }
     }
     bail!("Library stopped. Check Node and the local game checker.")
@@ -184,6 +189,43 @@ fn references(citations: Vec<String>) -> String {
     format!("\n\n**World library**\n\n- {}", citations.join("\n- "))
 }
 
+// The linked checkout is the only editable source of stage instructions.
+// Standalone installations carry the very same files in the executable.
+fn contract(planning: bool) -> Result<String> {
+    let (stage, embedded) = if planning {
+        (
+            "01-brief",
+            include_str!("../../../../docs/aether/workflow/01-brief/CONTEXT.md"),
+        )
+    } else {
+        (
+            "05-delivery",
+            include_str!("../../../../docs/aether/workflow/05-delivery/CONTEXT.md"),
+        )
+    };
+    let Some(root) = checkout() else {
+        return Ok(embedded.into());
+    };
+    let path = root
+        .join("docs/aether/workflow")
+        .join(stage)
+        .join("CONTEXT.md");
+    let metadata = std::fs::symlink_metadata(&path)
+        .with_context(|| format!("Missing {stage} workflow contract."))?;
+    ensure!(
+        metadata.is_file() && metadata.len() <= 4096,
+        "Invalid {stage} contract."
+    );
+    let text = std::fs::read_to_string(path)?;
+    ensure!(
+        ["## Inputs", "## Process", "## Outputs"]
+            .iter()
+            .all(|s| text.lines().any(|line| line == *s)),
+        "Incomplete {stage} contract."
+    );
+    Ok(text)
+}
+
 pub(super) async fn work(
     app: &App,
     mut pass: board::Pass,
@@ -191,10 +233,27 @@ pub(super) async fn work(
     world: Option<&characters::WorldView>,
     progress: Arc<live_world::Progress>,
 ) -> Result<Option<live_world::Answer>> {
+    // A brief uses one crew round, without library access or a publisher.
+    if pass.planning || pass.brief.is_some() {
+        let instructions = contract(pass.planning)?;
+        let data = json!({
+            "goal":pass.text, "approved_brief":pass.brief, "completed_passes": pass.passes,
+            "previous":pass.previous.as_deref().map(|v| v.chars().rev().take(1200).collect::<Vec<_>>().into_iter().rev().collect::<String>()),
+        });
+        if pass.planning {
+            app.runner.lock().await.message = format!("Drafting brief for #{}", pass.id);
+            pass.question.prompt = format!("{instructions}\n{data}\nWorld facts: {}", json!(world));
+            let engine = live_world::engine(app.registry.clone(), &app.dir, &app.traces);
+            return Ok(Some(
+                live_world::ask(engine, &app.models, pass.question, progress).await?,
+            ));
+        }
+        pass.question.prompt = format!("{instructions}\n{data}");
+    }
     let mut references_text = String::new();
     if access != Access::Answers {
         let root = checkout().context("World library unavailable.")?;
-        match consult(app, &root, &pass, access, world).await? {
+        match consult(app, &root, &mut pass, access, world).await? {
             None => return Ok(None),
             Some(Outcome::Published {
                 url,
