@@ -1,6 +1,7 @@
 //! Scheduling policy for the shared Town Square journal. A pass is the
 //! indivisible unit of work. A model turn never holds the journal lock.
 use super::*;
+use std::{fs::TryLockError, os::unix::fs::FileExt};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -127,8 +128,110 @@ pub fn control(dir: &Path, task: u64, action: Control) -> Result<()> {
     Ok(())
 }
 
-/// Retain one exclusive lease across scheduling and inference, released by
-/// the OS on cancellation, a crash, or normal completion.
+/// Only the holder of the OS lock owns a live worker. The small hint in the
+/// lock file helps other local hosts identify it without sharing a private URL.
+#[derive(Debug, Default, Deserialize, Serialize)]
+pub struct WorkerStatus {
+    pub port: u16,
+    pub active: Option<u64>,
+}
+
+pub struct Worker {
+    dir: PathBuf,
+    lock: File,
+    port: u16,
+}
+
+fn worker_file(dir: &Path, create: bool) -> Result<Option<File>> {
+    let file = match OpenOptions::new()
+        .read(true)
+        .write(create)
+        .create(create)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
+        .open(dir.join("task-worker.lock"))
+    {
+        Ok(file) => file,
+        Err(e) if !create && e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    let meta = file.metadata()?;
+    ensure!(
+        meta.is_file() && meta.nlink() == 1 && meta.mode() & 0o077 == 0,
+        "Invalid worker lock"
+    );
+    Ok(Some(file))
+}
+
+pub fn other_worker(dir: &Path) -> Result<Option<WorkerStatus>> {
+    let Some(file) = worker_file(dir, false)? else {
+        return Ok(None);
+    };
+    match file.try_lock_shared() {
+        // Never report stale metadata after a crash or normal stop.
+        Ok(()) => Ok(None),
+        Err(TryLockError::WouldBlock) => {
+            let mut bytes = [0; 96];
+            let n = file.read_at(&mut bytes, 0)?;
+            // Older hosts lock an empty file. The lock is authoritative.
+            Ok(Some(
+                serde_json::from_slice(&bytes[..n]).unwrap_or_default(),
+            ))
+        }
+        Err(TryLockError::Error(e)) => Err(e.into()),
+    }
+}
+
+impl Worker {
+    /// Hold the lease for the entire run, including the gaps between passes.
+    pub fn acquire(dir: &Path, port: u16) -> Result<Self> {
+        secure_dir(dir)?;
+        let lock = worker_file(dir, true)?.expect("create=true opens a file");
+        for retry in 0..=2 {
+            match lock.try_lock() {
+                Ok(()) => break,
+                // A status poll can briefly hold a shared lock.
+                Err(TryLockError::WouldBlock) if retry < 2 =>
+                    std::thread::sleep(std::time::Duration::from_millis(2)),
+                Err(TryLockError::WouldBlock) => anyhow::bail!("Another Clelie window is running this board. Stop its worker before switching windows."),
+                Err(TryLockError::Error(e)) => return Err(e.into()),
+            }
+        }
+        let worker = Self {
+            dir: dir.to_owned(),
+            lock,
+            port,
+        };
+        worker.set_active(None)?;
+        Ok(worker)
+    }
+
+    pub fn set_active(&self, active: Option<u64>) -> Result<()> {
+        let bytes = serde_json::to_vec(&WorkerStatus {
+            port: self.port,
+            active,
+        })?;
+        self.lock.write_all_at(&bytes, 0)?;
+        self.lock.set_len(bytes.len() as u64)?;
+        Ok(())
+    }
+
+    pub fn claim(&self, allow_permanent: bool) -> Result<Option<Pass>> {
+        let state = read_only(&self.dir)?;
+        let Some((id, task)) = state.next(allow_permanent) else {
+            return Ok(None);
+        };
+        let question = task_question(&state, id, task)?;
+        self.set_active(Some(id))?;
+        Ok(Some(Pass {
+            id,
+            permanent: task.mode == Mode::Permanent,
+            question,
+            _lease: self.lock.try_clone()?,
+        }))
+    }
+}
+
 pub struct Pass {
     pub id: u64,
     pub permanent: bool,
@@ -137,27 +240,13 @@ pub struct Pass {
 }
 
 pub fn claim(dir: &Path, allow_permanent: bool) -> Result<Option<Pass>> {
-    secure_dir(dir)?;
-    let lease = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(dir.join("task-worker.lock"))?;
-    ensure!(lease.metadata()?.is_file(), "Invalid worker lock");
-    // SAFETY: lease owns the descriptor for the lifetime of this call.
-    ensure!(
-        unsafe { libc::flock(lease.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0,
-        "A second worker already holds this board"
-    );
-    let state = read_only(dir)?;
-    let Some((id, task)) = state.next(allow_permanent) else {
-        return Ok(None);
-    };
-    let permanent = task.mode == Mode::Permanent;
-    let mut question = thread_question(&state, Some(task.event))?;
+    Worker::acquire(dir, 0)?.claim(allow_permanent)
+}
+
+fn task_question(state: &State, id: u64, task: &Task) -> Result<Question> {
+    let mut question = thread_question(state, Some(task.event))?;
     question.reservation = Some((id, task.revision));
-    if permanent {
+    if task.mode == Mode::Permanent {
         let previous = task.result.as_deref().unwrap_or("");
         let tail: String = previous
             .chars()
@@ -176,12 +265,7 @@ pub fn claim(dir: &Path, allow_permanent: bool) -> Result<Option<Pass>> {
             question.prompt
         );
     }
-    Ok(Some(Pass {
-        id,
-        permanent,
-        question,
-        _lease: lease,
-    }))
+    Ok(question)
 }
 
 #[cfg(test)]
@@ -243,6 +327,36 @@ mod tests {
         assert_eq!(items[2].status, "done");
         assert_eq!(items[0].author.as_deref(), Some("a"));
         assert_eq!(items[0].peers, ["b"]);
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn one_worker_across_passes_and_external_control() -> Result<()> {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        add(&dir, "first".into(), Mode::Permanent)?;
+        let owner = Worker::acquire(&dir, 41001)?;
+        assert!(other_worker(&dir)?.unwrap().active.is_none());
+        {
+            let pass = owner.claim(true)?.unwrap();
+            let status = other_worker(&dir)?.unwrap();
+            assert_eq!((status.port, status.active), (41001, Some(pass.id)));
+            control(&dir, pass.id, Control::Archive)?;
+            add(&dir, "replacement".into(), Mode::Permanent)?;
+            assert!(pass
+                .question
+                .publish_if_current(&dir, "a".into(), vec![], "stale")?
+                .is_none());
+        }
+        owner.set_active(None)?;
+        assert!(Worker::acquire(&dir, 41002).is_err());
+        assert!(owner.claim(false)?.is_none());
+        assert!(Worker::acquire(&dir, 41002).is_err());
+        assert_eq!(owner.claim(true)?.unwrap().id, 2);
+        drop(owner);
+        // Simulate an abrupt exit leaving stale metadata behind.
+        assert!(other_worker(&dir)?.is_none());
+        assert!(Worker::acquire(&dir, 41002).is_ok());
         fs::remove_dir_all(dir)?;
         Ok(())
     }

@@ -371,15 +371,23 @@ fn thread_question(state: &State, target: Option<u64>) -> Result<Question> {
 
 impl Question {
     pub fn publish(self, dir: &Path, model: String, peers: Vec<String>, text: &str) -> Result<u64> {
+        self.publish_if_current(dir, model, peers, text)?
+            .context("The task changed during this pass. Its result was discarded.")
+    }
+
+    /// A board control from another host cancels this pass, not the entire run.
+    /// Compare and append under the same journal lock.
+    pub fn publish_if_current(self, dir: &Path, model: String, peers: Vec<String>, text: &str) -> Result<Option<u64>> {
         let mut journal = Journal::open(dir)?;
         if let Some((id, revision)) = self.reservation {
-            ensure!(journal.state.tasks.get(&id).is_some_and(|t| t.revision == revision),
-                "The task changed during this pass. Its result was discarded.");
+            if !journal.state.tasks.get(&id).is_some_and(|t| t.revision == revision) {
+                return Ok(None);
+            }
         }
         ensure!(self.thread.iter().all(|(id, original)| journal.state.events.get(*id as usize) == Some(original)),
             "The thread changed. Refresh before asking again.");
         let text = text.trim().replace('\t', "    ").replace("\r\n", "\n");
-        journal.append(Event::ModelReply { parent: self.parent, model, peers, text })
+        journal.append(Event::ModelReply { parent: self.parent, model, peers, text }).map(Some)
     }
 }
 

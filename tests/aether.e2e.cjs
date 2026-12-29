@@ -312,6 +312,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line', (line
       'PASS model draft, priority, cooldown, saved answer, attribution, cancellation and continuation',
     )
     await page.close()
+    await verifyWorkerOwnership(browser, host, d + '/workers', requests)
     await verifyCharacters(browser, host, d, requests, releaseChoice)
   } finally {
     await browser?.close()
@@ -324,6 +325,75 @@ main().catch((error) => {
   console.error(error)
   process.exitCode = 1
 })
+
+async function verifyWorkerOwnership(browser, host, dir, requests) {
+  const servers = []
+  const pages = []
+  const before = requests.length
+  const open = async () => {
+    const process = host('test', dir)
+    servers.push(process)
+    const url = String((await once(process.stdout, 'data'))[0]).match(/http:\S+/)[0]
+    const page = await browser.newPage()
+    pages.push(page)
+    page.setDefaultTimeout(20000)
+    await page.goto(url)
+    await page.waitForFunction(() => window.isles.ready)
+    await page.click('#boardButton')
+    return page
+  }
+  const add = async (page, text) => {
+    await page.fill('#taskText', text)
+    await page.selectOption('#kind', 'permanent')
+    await page.click('#boardForm button')
+    await page.getByRole('heading', { name: text, exact: true }).waitFor()
+  }
+  try {
+    const owner = await open()
+    const studio = await open()
+    await add(owner, 'delayed-job in first host')
+    await owner.click('[data-limit="0"]')
+    const port = new URL(owner.url()).port
+    await studio
+      .locator('#runState')
+      .filter({ hasText: 'Task #1 running on port ' + port })
+      .waitFor()
+    assert.equal(await studio.isVisible('#runOptions'), false)
+    assert.equal(await studio.isVisible('#workToggle'), false)
+    const start = async () =>
+      (
+        await studio.request.post(new URL('board', studio.url()).href, {
+          headers: { Origin: new URL(studio.url()).origin },
+          data: { op: 'start', limit: 1 },
+        })
+      ).json()
+    assert.match((await start()).error, /Another Clelie window/)
+    await studio.click('[data-action=archive]')
+    await add(studio, 'replacement job')
+    await studio.locator('#tasks details').waitFor()
+    assert.equal(requests.length, before + 2)
+    assert(requests.at(-1).includes('replacement job'))
+    assert(!requests.at(-1).includes('delayed-job'))
+    assert.match(
+      await studio.textContent('#tasks details'),
+      new RegExp('Checkpoint ' + (before + 2)),
+    )
+    // The idle interval must not allow a competing worker to grab the board.
+    assert.match((await start()).error, /Another Clelie window/)
+    await owner.click('#workToggle')
+    await studio.locator('#runOptions').waitFor()
+    assert.equal(requests.length, before + 2)
+    await studio.click('[data-limit="1"]')
+    await studio.locator('#tasks small').filter({ hasText: '2 passes' }).waitFor()
+    assert.equal(requests.length, before + 3)
+    console.log(
+      'PASS two hosts, visible owner, discarded stale answer, replacement work, cooldown and manual handoff',
+    )
+  } finally {
+    for (const page of pages) await page.close()
+    for (const server of servers) server.kill()
+  }
+}
 
 async function verifyCharacters(browser, host, d, requests, releaseChoice) {
   const errors = []

@@ -132,6 +132,11 @@ pub struct Answer {
 }
 
 impl Answer {
+    pub fn publish_if_current(self, dir: &Path) -> Result<Option<u64>> {
+        self.question
+            .publish_if_current(dir, self.author, self.peers, &self.text)
+    }
+
     pub fn publish(self, dir: &Path) -> Result<u64> {
         self.question
             .publish(dir, self.author, self.peers, &self.text)

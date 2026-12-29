@@ -51,11 +51,13 @@ impl Runner {
             limit.is_none_or(|n| (1..=100).contains(&n)),
             "Invalid pass limit"
         );
+        // Exclude competing hosts before acknowledging a start, even on cooldown.
+        let worker = board::Worker::acquire(&app.dir, app.port)?;
         self.enabled = true;
         self.remaining = limit;
         self.message = "Waiting for work".into();
         self.handle = Some(tokio::spawn(async move {
-            if let Err(error) = run(&app, world.as_deref()).await {
+            if let Err(error) = run(&app, world.as_deref(), worker).await {
                 let mut runner = app.runner.lock().await;
                 runner.cancel = None;
                 runner.enabled = false;
@@ -67,12 +69,16 @@ impl Runner {
     }
 }
 
-async fn run(app: &App, world: Option<&characters::WorldView>) -> Result<()> {
+async fn run(
+    app: &App,
+    world: Option<&characters::WorldView>,
+    worker: board::Worker,
+) -> Result<()> {
     let mut idle_after = Instant::now();
     loop {
         let mut runner = app.runner.lock().await;
         let idle = Instant::now() >= idle_after;
-        if let Some(mut pass) = board::claim(&app.dir, idle)? {
+        if let Some(mut pass) = worker.claim(idle)? {
             // A private, typed snapshot belongs to this run, never to the journal.
             if let Some(view) = world {
                 pass.question.prompt = format!(
@@ -96,17 +102,19 @@ async fn run(app: &App, world: Option<&characters::WorldView>) -> Result<()> {
             let mut runner = app.runner.lock().await;
             // A control can arrive between the provider returning and reacquiring
             // the lock. Always discard that output. Count attempted passes too.
-            if runner.cancel.take().is_some() {
-                if let Some(answer) = result {
-                    answer?.publish(&app.dir)?;
-                    runner.message = format!("Completed a pass on #{}", pass.id);
-                }
+            let published = match (runner.cancel.take(), result) {
+                (Some(_), Some(answer)) => answer?.publish_if_current(&app.dir)?.is_some(),
+                _ => false,
+            };
+            runner.message = if published {
+                format!("Completed a pass on #{}", pass.id)
             } else {
-                runner.message = format!("Cancelled pass on #{}", pass.id);
-            }
-            if pass.permanent {
+                format!("Cancelled pass on #{}", pass.id)
+            };
+            if published && pass.permanent {
                 idle_after = Instant::now() + Duration::from_secs(60);
             }
+            worker.set_active(None)?;
             runner.active = None;
             if let Some(n) = &mut runner.remaining {
                 *n -= 1;
