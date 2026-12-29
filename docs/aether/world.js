@@ -1,4 +1,5 @@
-import { TaskBoard, IslandSession } from './board.js'
+import { modelControls } from './models.js'
+import { TaskBoard, IslandSession, UsagePanel } from './board.js'
 import { SocialRoom, GuestSession, visiting } from './room.js'
 import { View, toWorld, toMap } from './scene.js'
 
@@ -23,16 +24,7 @@ class WalkController {
       'afterbegin',
       '<button id="perspective" title="Switch camera">First person</button>',
     )
-    this.labels = [...crew, ...sites].map((obj) => {
-      const button = document.createElement('button')
-      button.className = 'landmark glass'
-      const agent = crew.includes(obj)
-      const action = () => (agent ? select(obj.id) : obj.job ? inspect(obj.job) : picker(obj.id))
-      button.onclick = action
-      button.hidden = true
-      $('walk').append(button)
-      return { obj, button, agent, action }
-    })
+    this.createLabels()
     const view = $('view')
     view.onpointerdown = (e) => {
       view.setPointerCapture(e.pointerId)
@@ -71,7 +63,7 @@ class WalkController {
               panel +
               '.</p>' +
               (window.aetherCopy
-                ? '<p>Choose Build to give your simulated crew a project. Open Outputs when it’s ready to try it. Reloading resets the islands.</p>'
+                ? '<p>Open Models for live chat. Choose Build to start a simulated project. Open Outputs when it’s ready to try it. Reloading resets the islands.</p>'
                 : window.isles.characters?.live
                   ? '<p>Crew chat uses your selected providers. Choose a character for a private conversation or Crew for a group discussion. Building animations are simulated.</p>'
                   : '<p>Room messages go to people here. Crew dialogue is simulated. The host controls model work and construction.</p>'),
@@ -99,6 +91,19 @@ class WalkController {
     window.addEventListener('keyup', (e) => this.keys.delete(e.code))
     window.addEventListener('blur', () => this.keys.clear())
     new ResizeObserver(() => this.resize()).observe(world)
+  }
+  createLabels() {
+    for (const label of this.labels || []) label.button.remove()
+    this.labels = [...crew, ...sites].map((obj) => {
+      const button = document.createElement('button')
+      button.className = 'landmark glass'
+      const agent = crew.includes(obj)
+      const action = () => (agent ? select(obj.id) : obj.job ? inspect(obj.job) : picker(obj.id))
+      button.onclick = action
+      button.hidden = true
+      $('walk').append(button)
+      return { obj, button, agent, action }
+    })
   }
   camera() {
     this.view.first = !this.view.first
@@ -311,6 +316,12 @@ window.startWalk = () => {
   const controller = new WalkController(board, room)
   room.attach(controller)
   window.isles.characters?.attach(controller)
+  if (window.aetherCopy) {
+    const panel = new UsagePanel()
+    if (window.aetherOnline) window.aetherOnline.attach(board, panel)
+    else panel.idle()
+  }
+  if (!visiting) modelControls(controller)
   window.isles.visit = (j, done) => {
     if (!controller.active) return false
     if (done) trigger(j)

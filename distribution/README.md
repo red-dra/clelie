@@ -4,7 +4,7 @@
 
 1. **Build locally.** Use the in-game exporter with a clean starter state for the browser edition. Keep the original repository private. Package the Apple silicon host separately.
 2. **Test the actual files.** Check the archive, isolated embedded game, offline play, responsive landing page, download, and local two-player flow. Confirm model work with a loopback test provider. Keep internet invitations experimental.
-3. **GitHub publication requires authorization.** Use a separate public repository named `Ismail-Mokoena/clelie-play`. Start with a new Git history containing only the seven files in the Pages bundle. Never change visibility on the development repository or mirror its history. Publish the Mac preview only if approved. Configure Pages for main at the root. Check the home page, Play now, Save offline, and release links while signed out. Verify downloaded checksums.
+3. **GitHub publication requires authorization.** Use a separate public repository named `Ismail-Mokoena/clelie-play`. Start with a new Git history containing only the eight files in the Pages bundle. Never change visibility on the development repository or mirror its history. Publish the Mac preview only if approved. Configure Pages for main at the root. Check the home page, Play now, Save offline, and release links while signed out. Verify downloaded checksums.
 4. **Publisher review.** The review kit contains a clean web archive, draft listing, cover and three gameplay screenshots. An eligible publisher should review the content, AI disclosures, rights and platform terms. Test the hosted draft before announcing any public link. No account creation, paid hosting or domain is needed for the local build.
 5. **First players.** With permission, invite ten testers to try building Echo Hall without coaching. Ask which action was confusing, whether they reached the light show and whether they would play again. Track volunteered feedback and aggregate downloads. No tracking code is embedded in this demo.
 6. **Week two.** Fix the biggest onboarding issue, publish a changelog and invite the same group back. A first target is five unassisted builds and three returning players. Revisit hosting costs only after learning what people want to do together.
@@ -18,6 +18,7 @@ cargo test --locked --workspace
 sh distribution/build-mac.sh
 node distribution/build-web.mjs --mac
 node tests/launch.e2e.cjs
+node tests/online.e2e.cjs
 unzip -oq target/launch/release/Clelie-macOS-arm64.zip -d target/launch/unpacked
 CLELIE_BIN=target/launch/unpacked/Clelie/clelie node tests/aether.e2e.cjs
 python3 distribution/assemble.py

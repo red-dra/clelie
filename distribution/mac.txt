@@ -1,4 +1,4 @@
-Clelie · Aether Isles  |  Apple silicon Mac preview · Alpha 3
+Clelie · Aether Isles  |  Apple silicon Mac preview · Alpha 4
 
 Unzip the whole folder. Start Clelie.command opens the local world in your
 default browser and keeps Terminal open as its host. The equivalent command
@@ -11,9 +11,12 @@ Keep the host URL private. To play together choose Share, then This device
 or Same Wi-Fi on a trusted network. Send only the guest invitation. Stop
 sharing to revoke it. Internet links are experimental and require cloudflared.
 
-For real model replies run ./clelie from this folder, choose your providers
-and models, then open F6 and Walk 3D. Select Meet your models to have them
-choose characters. Choose a character for direct chat or Crew for group chat.
+For real replies, click Models / Sign in at the top of the game. Use Load
+my ChatGPT models for an existing session or Sign in with ChatGPT to open
+the browser. Both require the Codex CLI. You can also select configured
+profiles and local models detected at launch. Select one or more and click
+Meet, then let them choose characters. These choices apply to this host.
+The terminal path is ./clelie, then F2 for models and F6 for Walk 3D.
 Crew asks every joined model. Each provider may charge for its calls.
 Expand a name below the shared answer to read a contribution. Activity
 shows token usage for the session or latest request. In Terminal, F4 opens

@@ -2,6 +2,7 @@
 use super::*;
 use crate::explore::Host;
 use crate::live_world::{self, Answer, Progress};
+#[cfg(test)]
 use clelie_core::card::CardRegistry;
 use clelie_world::v2::{self, board::{self, Mode as TaskMode}};
 use ratatui::widgets::Wrap;
@@ -171,10 +172,10 @@ impl WorldPanel {
         Ok(())
     }
 
-    pub(super) async fn start_requested(&mut self, registry: &CardRegistry, traces: &Path) {
+    pub(super) async fn start_requested(&mut self, disc: &crate::DiscoveredRegistry, traces: &Path) {
         if std::mem::take(&mut self.launch) {
             let Some(dir) = &self.dir else { return };
-            self.note = match Host::open(&mut self.host, dir, traces, registry, &self.models).await {
+            self.note = match Host::open(&mut self.host, dir, traces, disc, &self.models).await {
                 Ok(()) => "Opened Aether Isles · Keep Clelie running to stay connected.".into(),
                 Err(e) => e.to_string(),
             };
@@ -182,7 +183,7 @@ impl WorldPanel {
         }
         let Some(question) = self.requested.take() else { return };
         let Some(dir) = &self.dir else { return };
-        let engine = live_world::engine(registry.clone(), dir, traces);
+        let engine = live_world::engine(disc.registry.clone(), dir, traces);
         let models = self.models.clone();
         let progress = Arc::new(Progress::next(&mut self.round));
         let updates = progress.clone();
@@ -692,7 +693,7 @@ mod tests {
         panel.open(vec!["example".into()]);
         panel.handle(Event::Paste("Hello".into()));
         panel.handle(key(KeyCode::Enter));
-        panel.start_requested(&CardRegistry::new(), &dir.join("traces")).await;
+        panel.start_requested(&crate::DiscoveredRegistry::default(), &dir.join("traces")).await;
         panel.handle(key(KeyCode::F(7)));
         panel.poll().await;
         assert!(panel.pending.is_none());

@@ -45,6 +45,7 @@ with ZipFile(release / 'Clelie-macOS-arm64.zip', 'w') as archive:
     include('Start Clelie.command', '''#!/bin/sh
 set -eu
 cd "$(dirname "$0")"
+export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin"
 exec ./clelie world explore --open
 ''', True)
     include('Read me.txt', Path('distribution/mac.txt').read_text())

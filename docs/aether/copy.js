@@ -1,6 +1,6 @@
 // Shared by the private host's download button and the public starter build.
 // Read only the fixed game assets. Never serialize the live DOM or host state.
-export async function playableCopy(asset, layout) {
+export async function playableCopy(asset, layout, online = false) {
   const files = {
     'isles-core': 'vendor/three.core.min.js',
     'isles-three': 'vendor/three.module.min.js',
@@ -9,6 +9,8 @@ export async function playableCopy(asset, layout) {
     'isles-board': 'board.js',
     'isles-room': 'room.js',
     'isles-world': 'world.js',
+    'isles-models': 'models.js',
+    ...(online ? { 'isles-online': 'online.js', 'isles-characters': 'characters.js' } : {}),
   }
   const imports = Object.fromEntries(Object.keys(files).map((name) => [name, null]))
   await Promise.all(
@@ -35,11 +37,14 @@ export async function playableCopy(asset, layout) {
     .replace('<script type="module" src="world.js"></script>', () =>
       [
         '<!-- ' + license + ' -->',
-        '<meta http-equiv="Content-Security-Policy" content="connect-src \'none\'; object-src \'none\'">',
+        online
+          ? `<meta http-equiv="Content-Security-Policy" content="connect-src https://*.puter.com wss://*.puter.com https://puter.com; object-src 'none'; base-uri 'none'">`
+          : '<meta http-equiv="Content-Security-Policy" content="connect-src \'none\'; object-src \'none\'">',
         '<script>window.aetherCopy=' +
           JSON.stringify({ layout }).replaceAll('<', '\\u003c') +
           '</script>',
         '<script type="importmap">' + JSON.stringify({ imports }) + '</script>',
+        online ? '<script type="module">import "isles-online"</script>' : '',
         '<script type="module">import "isles-world"</script>',
       ].join('\n'),
     )

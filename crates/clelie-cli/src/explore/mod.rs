@@ -1,5 +1,7 @@
 //! Local owner endpoint and explicitly enabled, revocable guest rooms.
 mod characters;
+mod models;
+use models::Owner;
 mod room;
 mod share;
 mod worker;
@@ -38,7 +40,7 @@ struct App {
     sharing: Mutex<Option<share::Share>>,
 }
 enum Access {
-    Owner(Arc<App>),
+    Owner(Arc<Owner>),
     Guest(Arc<Mutex<room::Room>>),
 }
 struct Endpoint {
@@ -241,6 +243,7 @@ impl Endpoint {
                     include_str!("../../../../docs/aether/index.html"),
                 ),
                 "copy.js" => js(include_bytes!("../../../../docs/aether/copy.js")),
+                "models.js" => js(include_bytes!("../../../../docs/aether/models.js")),
                 "characters.js" => js(include_bytes!("../../../../docs/aether/characters.js")),
                 "room.js" => js(include_bytes!("../../../../docs/aether/room.js")),
                 "world.js" => js(include_bytes!("../../../../docs/aether/world.js")),
@@ -278,7 +281,7 @@ impl Endpoint {
             return missing();
         }
         let limit = match &self.access {
-            Access::Owner(app) => 8192 + app.models.len() * 64,
+            Access::Owner(app) => app.limit().await,
             Access::Guest(_) => 8192,
         };
         let Ok(body) = Limited::new(req.into_body(), limit).collect().await else {
@@ -310,7 +313,7 @@ fn response(status: StatusCode, mime: &str, body: impl Into<Bytes>) -> Reply {
 
 pub(crate) struct Host {
     url: String,
-    app: Arc<App>,
+    app: Arc<Owner>,
     server: tokio::task::JoinHandle<Result<()>>,
 }
 
@@ -320,22 +323,22 @@ impl Drop for Host {
     }
 }
 
-impl Host {
+impl App {
     pub(crate) fn busy(&self) -> bool {
-        self.app.conversation.try_lock().is_err()
-            || self.app.casting.try_lock().is_err()
+        self.conversation.try_lock().is_err()
+            || self.casting.try_lock().is_err()
             || self
-                .app
                 .sharing
                 .try_lock()
                 .map(|mut s| s.as_mut().is_some_and(|a| a.alive()))
                 .unwrap_or(true)
-            || self
-                .app
-                .runner
-                .try_lock()
-                .map(|r| r.enabled)
-                .unwrap_or(true)
+            || self.runner.try_lock().map(|r| r.enabled).unwrap_or(true)
+    }
+}
+
+impl Host {
+    pub(crate) fn busy(&self) -> bool {
+        self.app.busy()
     }
 
     fn url(&self) -> &str {
@@ -346,11 +349,11 @@ impl Host {
         handle: &mut Option<Self>,
         dir: &std::path::Path,
         traces: &std::path::Path,
-        registry: &CardRegistry,
+        disc: &crate::DiscoveredRegistry,
         models: &[String],
     ) -> Result<()> {
         if let Some(existing) = handle {
-            if existing.app.models != models || existing.server.is_finished() {
+            if existing.app.initial != models || existing.server.is_finished() {
                 ensure!(
                     !existing.busy(),
                     "Wait for chat to finish, end sharing and stop the worker before switching models."
@@ -363,7 +366,7 @@ impl Host {
                 Self::bind(
                     dir.to_owned(),
                     traces.to_owned(),
-                    registry.clone(),
+                    disc.clone(),
                     models.to_vec(),
                 )
                 .await?,
@@ -393,22 +396,25 @@ impl Host {
     async fn bind(
         dir: PathBuf,
         traces: PathBuf,
-        registry: CardRegistry,
+        disc: crate::DiscoveredRegistry,
         models: Vec<String>,
     ) -> Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let host = listener.local_addr()?.to_string();
-        let app = Arc::new(App {
-            dir,
-            traces,
-            registry,
-            models,
-            sharing: Mutex::default(),
-            conversation: Mutex::default(),
-            usage: Arc::default(),
-            casting: Mutex::default(),
-            runner: Mutex::default(),
-        });
+        let app = Arc::new(Owner::new(
+            App {
+                dir,
+                traces,
+                registry: disc.registry.clone(),
+                models,
+                sharing: Mutex::default(),
+                conversation: Mutex::default(),
+                usage: Arc::default(),
+                casting: Mutex::default(),
+                runner: Mutex::default(),
+            },
+            disc,
+        ));
         let endpoint = Endpoint::new(host, false, Access::Owner(app.clone()));
         let url = endpoint.url();
         let server = tokio::spawn(Self::listen(listener, endpoint));
@@ -432,7 +438,7 @@ impl Host {
                     let owner = matches!(app.access, Access::Owner(_));
                     let handler = service_fn(move |req| app.clone().serve(req));
                     let _ = tokio::time::timeout(
-                        std::time::Duration::from_secs(if owner { 140 } else { 45 }),
+                        std::time::Duration::from_secs(if owner { 480 } else { 45 }),
                         http1::Builder::new()
                             .keep_alive(false)
                             .serve_connection(TokioIo::new(stream), handler),
@@ -447,11 +453,11 @@ impl Host {
 pub async fn serve(
     dir: PathBuf,
     traces: PathBuf,
-    registry: CardRegistry,
+    disc: crate::DiscoveredRegistry,
     models: Vec<String>,
     open: bool,
 ) -> Result<()> {
-    let mut host = Host::bind(dir, traces, registry, models).await?;
+    let mut host = Host::bind(dir, traces, disc, models).await?;
     println!(
         "Clelie · {}\nPrivate local world. Live task worker off. Ctrl+C stops the server.",
         host.url()

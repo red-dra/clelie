@@ -7,7 +7,8 @@ import { playableCopy } from '../docs/aether/copy.js'
 process.chdir(fileURLToPath(new URL('../', import.meta.url)))
 const path = 'target/launch'
 const site = path + '/public'
-const game = await playableCopy((file) => readFile('docs/aether/' + (file || 'index.html'), 'utf8'))
+const asset = (file) => readFile('docs/aether/' + (file || 'index.html'), 'utf8')
+const game = await playableCopy(asset)
 if (
   !game.includes('window.aetherCopy={}') ||
   !game.includes('three.js authors') ||
@@ -17,6 +18,7 @@ if (
 await mkdir(site, { recursive: true })
 await mkdir(path + '/release', { recursive: true })
 await writeFile(site + '/play.html', game)
+await writeFile(site + '/live.html', await playableCopy(asset, undefined, true))
 await copyFile(site + '/play.html', path + '/release/Aether-Isles.html')
 const work = path + '/embed'
 await mkdir(work, { recursive: true })
@@ -31,15 +33,15 @@ console.log('Built standalone HTML and single-entry web archive')
 const mac = process.argv.includes('--mac')
 const repo = 'https://github.com/Ismail-Mokoena/clelie-play'
 const home = 'https://ismail-mokoena.github.io/clelie-play/'
-const tag = 'v0.1.0-alpha.3'
+const tag = 'v0.1.0-alpha.4'
 const template = (name) => readFile('distribution/site/' + name, 'utf8')
 const liveReadme = `## Live crew on Apple silicon Mac
 
-[Get the Mac preview](${repo}/releases/tag/${tag}) and extract the folder. Run **./clelie** in Terminal in that folder, select your models and choose **F6 → Walk 3D → Meet your models**. Each model can choose its own character. Ask the whole crew or message one character directly.
+[Get the Mac preview](${repo}/releases/tag/${tag}) and extract the folder. Open **Start Clelie.command → Models / Sign in**. Load your ChatGPT models through the installed Codex CLI, sign in, or select a local model. Choose **Meet**. Each model can choose its own character. Ask the whole crew or message one character directly.
 
 Group chat calls every joined model and can consume paid quota. Expand the names under an answer to read individual contributions. Check **Activity** for token counts, context usage and each model’s share. **Tasks** lets you schedule recurring work while the host is open.
 
-The Mac build is experimental and lacks Apple notarization. macOS may block it. The standalone browser edition below uses a simulated crew.`
+The Mac build is experimental and lacks Apple notarization. macOS may block it. The offline edition uses a simulated crew.`
 const render = (text) =>
   text.replaceAll('{{home}}', home).replaceAll('{{repo}}', repo).replaceAll('{{tag}}', tag)
     .replaceAll('{{size}}', (Buffer.byteLength(game) / 1048576).toFixed(1))

@@ -4,6 +4,12 @@ Walk the skybridges, lead a crew of three and build a city above the clouds.
 
 Nova, Sage and Pip are waiting in the plaza. Cross a bridge to find an open plot, choose a blueprint and give someone the lead. Follow your crew as they build. Try the light show at Echo Hall or send a shuttle into orbit from Port Helix.
 
+## Alpha 4 · Models / Sign in
+
+Open https://ismail-mokoena.github.io/clelie-play/live.html#models or choose Models / Sign in in the game to open the live version in a new tab. Sign in with Puter, select one or more models and click Meet. Let them choose characters. Chat with the crew or pick one character.
+
+Character creation and chat use your Puter account and may cost money. Messages, relevant chat history and map details go through Puter to your selected providers. Activity shows reported tokens for your session or last request.
+
 ## Your first minute
 
 1. Drag to look around. Walk with WASD or arrow keys. Hold Shift to run.
@@ -14,13 +20,13 @@ Press E near a character or plot to interact, V to change camera and T to see di
 
 ## About this preview
 
-Free single-player browser game. A desktop browser with WebGL 2 is recommended for 3D. No account or model key required. The builders and their dialogue are simulated. The demo has no live model calls, multiplayer or persistent saves. Reloading starts over.
+Free single-player embedded game. A desktop browser with WebGL 2 is recommended for 3D. No account or model key required. The builders and their dialogue are simulated. The embedded game has no live model calls, multiplayer or persistent saves. Reloading starts over.
 
 This project uses AI-assisted code and AI-generated artwork. It renders the 3D world using Three.js.
 
 ## Live crew on Apple silicon Mac
 
-Download Alpha 3 at https://github.com/Ismail-Mokoena/clelie-play/releases/tag/v0.1.0-alpha.3 and extract the folder. Open Terminal in the Clelie folder, run ./clelie, select your models, then choose F6 → Walk 3D → Meet your models.
+Download Alpha 4 at https://github.com/Ismail-Mokoena/clelie-play/releases/tag/v0.1.0-alpha.4 and extract the folder. Open Start Clelie.command and choose Models / Sign in. Load your existing ChatGPT account or sign in through the installed Codex CLI. You can also choose configured or local models. Select your models and click Meet.
 
 Every joined model contributes to Crew chat. Open a name beneath the shared answer to read its contribution, or chat directly with one character. Check Activity for token usage by model and set recurring work in Tasks.
 

@@ -5,7 +5,13 @@ export async function request(command, endpoint = 'board') {
     body: JSON.stringify(command),
     keepalive: ['save_isles', 'leave'].includes(command.op),
     signal: AbortSignal.timeout(
-      ['talk', 'character'].includes(command.op) ? 130000 : command.op === 'share' ? 36000 : 8000,
+      command.op === 'chatgpt'
+        ? 470000
+        : ['talk', 'character'].includes(command.op)
+          ? 130000
+          : command.op === 'share'
+            ? 36000
+            : 8000,
     ),
   })
   if (!response.ok) throw new Error('World server disconnected')
@@ -127,7 +133,7 @@ function addProposalControl(item) {
 
 // Same session/request summaries as F3. Counts are provider-reported.
 // Context is estimated against the card's compaction threshold.
-class UsagePanel {
+export class UsagePanel {
   constructor() {
     this.scope = 'session'
     $('activity').hidden = true
@@ -157,6 +163,26 @@ class UsagePanel {
         if (this.board) this.render(this.board)
       }
     }
+  }
+
+  idle() {
+    const display = {
+      total: { tokens: {}, turns: 0, missing: 0, calls: 0 },
+      agents: {},
+      failed: 0,
+      blocked: 0,
+      waiting: [],
+    }
+    this.render({
+      models: [],
+      usage: {
+        session: display,
+        request: display,
+        phase: 'Simulated crew',
+        elapsed: 0,
+        duration: 0,
+      },
+    })
   }
 
   static count(meter, value) {
@@ -199,7 +225,10 @@ class UsagePanel {
       ['Cached', tokens.cached_input_tokens],
     ]
     $('tokenTotals').innerHTML = counts
-      .map(([label, value]) => `<div><b>${UsagePanel.count(total, value)}</b>${label}</div>`)
+      .map(
+        ([label, value]) =>
+          `<div><b>${label === 'Cached' && total.unknownCache ? '—' : UsagePanel.count(total, value)}</b>${label}</div>`,
+      )
       .join('')
     const stats = [
       total.turns + ' turns',
@@ -229,7 +258,7 @@ class UsagePanel {
       .join('')
     if (markup !== this.markup) {
       this.markup = markup
-      container.innerHTML = markup || 'Choose models in Clelie to see usage.'
+      container.innerHTML = markup || 'Open Models / Sign in to see live usage.'
     }
   }
 }
@@ -426,7 +455,7 @@ export class TaskBoard {
     const b = this.data
     $('roster').textContent = b.models.length
       ? b.models.join('  +  ')
-      : 'No models selected. Choose models in Clelie and reopen this world.'
+      : 'No models selected. Open Models / Sign in to add your crew.'
     const run = $('workToggle')
     run.disabled =
       !b.running &&

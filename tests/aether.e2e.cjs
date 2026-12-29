@@ -96,6 +96,24 @@ async function main() {
   fs.mkdirSync(d + '/cards')
   for (const name of ['test', 'test2', 'test3', 'test4', 'test5'])
     fs.writeFileSync(d + '/cards/' + name + '.toml', fixture.replaceAll('"test"', '"' + name + '"'))
+  // Only a fixture can answer account requests. It has no credentials or inference support.
+  fs.writeFileSync(
+    d + '/codex',
+    `#!/usr/bin/env node
+require('node:readline').createInterface({input:process.stdin}).on('line', (line) => {
+  const {method,id} = JSON.parse(line)
+  if (!id) return
+  const result = {
+    initialize:{},
+    'account/read':{account:{type:'chatgpt', email:'never-share@example.org'}},
+    'model/list':{data:[{model:'fixture-available', displayName:'Sample Model'}]},
+    'account/login/start':{}
+  }[method]
+  console.log(JSON.stringify({id,result}))
+})
+`,
+    { mode: 0o700 },
+  )
   const host = (models, dir) =>
     spawn(
       process.env.CLELIE_BIN || 'target/debug/clelie',
@@ -113,7 +131,7 @@ async function main() {
       {
         env: {
           HOME: d,
-          PATH: process.env.PATH,
+          PATH: d + ':' + process.env.PATH,
           OPENAI_API_KEY: 'dummy',
           OLLAMA_HOST: 'http://127.0.0.1:1',
         },
@@ -306,7 +324,20 @@ async function verifyCharacters(browser, host, d, requests, releaseChoice) {
     await start(null)
     assert.equal(await page.locator('#crew .person').count(), 3)
     assert.equal(await page.textContent('#characters'), 'Connect your models')
-    await start('test,test2,test3,test4')
+    await page.click('#models')
+    await page.locator('#profiles input[value=test]').waitFor()
+    await page.click('#account')
+    await page.locator('#profiles label').filter({ hasText: 'fixture-available' }).waitFor()
+    assert(!(await page.textContent('#content')).includes('never-share'))
+    await page.click('#login')
+    await page.getByText(/could not start sign-in/i).waitFor()
+    for (const name of ['test', 'test2', 'test3', 'test4'])
+      await page.check('#profiles input[value=' + name + ']')
+    await page.click('#applyModels')
+    await page.locator('#chooseAll').waitFor()
+    await page.click('#close')
+    console.log('PASS in-game account discovery, cancelled sign-in and four-model selection')
+
     assert.equal(await page.locator('#crew .person').count(), 4)
     assert.equal(requests.length, before)
     await page.fill('#msg', 'no crew yet')
@@ -469,11 +500,18 @@ async function verifyCharacters(browser, host, d, requests, releaseChoice) {
     assert.equal(guest.members.length, 4)
     assert.deepEqual(guest.members[3], { name: 'Star test4', look: 'fox', color: '#50ecdb' })
     assert((await api('talk')).error)
+    assert((await api('profiles')).error)
+    assert((await api('chatgpt')).error)
+    const select = await page.request.post(new URL('board', page.url()).href, {
+      headers: { Origin: new URL(page.url()).origin },
+      data: { op: 'select_models', ids: ['test'] },
+    })
+    assert.match((await select.json()).error, /sharing/)
     const visitor = await browser.newPage()
     await visitor.goto(link)
     await visitor.waitForSelector('#joinForm')
     assert.equal(await visitor.locator('#crew .person').count(), 4)
-    assert.equal(await visitor.locator('#characters').count(), 0)
+    assert.equal(await visitor.locator('#characters,#models').count(), 0)
     assert.equal(await visitor.locator('#usagePanel').count(), 0)
     await visitor.close()
     await page.click('#endInvite')

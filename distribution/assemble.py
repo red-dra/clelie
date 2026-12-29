@@ -9,7 +9,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 root = Path('target/launch')
 public = root / 'public'
 assets = root / 'release'
-site = ['index.html', 'style.css', 'plaza.jpg', 'play.html', 'mark.svg', 'README.md', '.nojekyll']
+site = ['index.html', 'style.css', 'plaza.jpg', 'play.html', 'live.html', 'mark.svg', 'README.md', '.nojekyll']
 blocked = re.compile(rb'/Users/|/private/var/folders/|\.trycloudflare\.com/|gh[op]_[a-zA-Z0-9]{20}|sk-[A-Za-z0-9_-]{28}|-----BEGIN [A-Z ]*PRIVATE KEY-----')
 
 
@@ -37,10 +37,16 @@ def bundle(name, files):
 html = review(public / 'play.html')
 if b'window.aetherCopy={}</script>' not in html or html != review(assets / 'Aether-Isles.html'):
     raise ValueError('Expected two identical clean starter worlds')
-mapping = re.search(rb'<script type="importmap">(.*?)</script>', html).group(1)
-for name, url in json.loads(mapping)['imports'].items():
-    if not url.startswith('data:text/javascript;base64,') or blocked.search(base64.b64decode(url.split(',')[1])):
-        raise ValueError(f'Unexpected content in {name}')
+for online, page in [(False,html), (True,review(public / 'live.html'))]:
+    if b'window.aetherCopy={}</script>' not in page or (b"connect-src 'none'" in page) == online:
+        raise ValueError('Unexpected starter world or network policy')
+    mapping = re.search(rb'<script type="importmap">(.*?)</script>', page).group(1)
+    modules = json.loads(mapping)['imports']
+    if ('isles-online' in modules) != online:
+        raise ValueError('Provider included in wrong build')
+    for name, url in modules.items():
+        if not url.startswith('data:text/javascript;base64,') or blocked.search(base64.b64decode(url.split(',')[1])):
+            raise ValueError(f'Unexpected content in {name}')
 with ZipFile(root / 'Aether-Isles.zip') as embed:
     if embed.namelist() != ['index.html'] or embed.read('index.html') != html:
         raise ValueError('Web game archive differs from tested starter')

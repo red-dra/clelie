@@ -3,6 +3,10 @@ import { request } from './board.js'
 const looks = { comet: 1, fox: 2, crystal: 3 }
 
 export class Characters {
+  constructor(send = request) {
+    this.send = send
+  }
+
   static async load(guest) {
     const roster = await request({ op: 'crew' }, guest ? 'room' : 'board')
     const characters = new Characters()
@@ -64,11 +68,7 @@ export class Characters {
     $('crew').insertAdjacentHTML('beforebegin', '<button id="characters"></button>')
     if (!this.live) {
       $('characters').textContent = 'Connect your models'
-      $('characters').onclick = () =>
-        show(
-          'Connect your models',
-          '<p>Open Clelie in the terminal and press F2. Select your existing models with Space, then press Enter. Choose F6 → Walk 3D to open the world with that group.</p><p>This window uses a simulated crew. You can keep exploring while you set up.</p>',
-        )
+      $('characters').onclick = () => $('models').click()
       return
     }
     this.controller = controller
@@ -135,7 +135,7 @@ export class Characters {
       'Your characters',
       `
       <p id="draftNotice" hidden></p>
-      <p>Crew chat asks all joined models. They take turns presenting the answer and can consult each other or hand off. Read individual contributions in Trace. Chat includes your current map and up to four recent exchanges in that conversation.</p>
+      <p>${window.aetherOnline ? 'Crew chat sends your message to all joined models through Puter. They answer in turn and see earlier contributions in this round. Chat includes your island and up to four recent exchanges in that conversation. Reloading resets your characters.' : 'Crew chat asks all joined models. They take turns presenting the answer and can consult each other or hand off. Read individual contributions in Trace. Chat includes your current map and up to four recent exchanges in that conversation.'}</p>
       <p>Each model picks its own name, look, color and personality. Choosing and chatting use your configured providers and may incur charges. Auto-build is simulated.</p>
       <button class="primary" id="chooseAll"></button>
       <button class="ghost" id="stopChoosing" hidden>Stop after current model</button>
@@ -212,7 +212,7 @@ export class Characters {
       this.message = (resume ? 'Transferring to ' : 'Choosing · ') + m.model + '…'
       this.render()
       try {
-        this.apply(await request({ op: 'character', slot, expected: m.id || null, resume }))
+        this.apply(await this.send({ op: 'character', slot, expected: m.id || null, resume }))
       } catch (e) {
         errors.push(m.model + ' · ' + e.message)
       }
@@ -221,7 +221,11 @@ export class Characters {
     this.choosing = false
     this.message =
       errors.join('\n') ||
-      (this.stopping ? 'Stopped. Completed choices are saved.' : 'Character choices saved.')
+      (this.stopping
+        ? 'Stopped. Completed choices are saved.'
+        : window.aetherOnline
+          ? 'Characters ready in this tab.'
+          : 'Character choices saved.')
     this.render()
     if (!dlg.open) toast(this.message)
   }
@@ -269,7 +273,7 @@ export class Characters {
     this.feedback(who, waiting)
     log(who, waiting)
     try {
-      const result = await request({
+      const result = await this.send({
         op: 'talk',
         slot: id ? id - 1 : null,
         expected: member?.id || null,

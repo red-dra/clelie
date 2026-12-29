@@ -31,6 +31,7 @@ async function verify() {
       ['index.html', 'text/html'],
       ['style.css', 'text/css'],
       ['play.html', 'text/html'],
+      ['live.html', 'text/html'],
       ['mark.svg', 'image/svg+xml'],
       ['plaza.jpg', 'image/jpeg'],
     ])
@@ -64,6 +65,14 @@ async function verify() {
     await game.waitForFunction(
       () => window.isles?.ready && document.body.classList.contains('walking'),
     )
+    await game.click('#models')
+    assert.equal(
+      await game.locator('#openLive').getAttribute('href'),
+      'https://ismail-mokoena.github.io/clelie-play/live.html#models',
+    )
+    assert.equal(await game.locator('#login').count(), 0)
+    assert(await game.locator('#usagePanel').isVisible())
+    await page.keyboard.press('Escape')
     await game.locator('#view').click()
     const initial = await game.evaluate(() => you.y)
     await page.keyboard.down('w')

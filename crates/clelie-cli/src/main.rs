@@ -301,7 +301,7 @@ fn resolve_world_dir(explicit: Option<PathBuf>) -> Result<PathBuf> {
         .ok_or_else(|| anyhow::anyhow!("No trusted home directory; specify --state-dir"))
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct DiscoveredRegistry {
     pub registry: CardRegistry,
     pub live_ollama_models: HashSet<String>,
@@ -1093,22 +1093,22 @@ async fn run_cli(previous: Option<restart::Snapshot>) -> Result<()> {
                 let mut disc = load_registry_with_discovery(cards_dir.as_deref()).await;
                 let flags = if flags.is_empty() { top_model } else { flags };
                 let ids = selection::initial(cards_dir.as_deref(), &mut disc, &flags)?;
-                Ok::<_, anyhow::Error>((disc.registry, ids))
+                Ok::<_, anyhow::Error>((disc, ids))
             };
             match command {
                 WorldCommand::Explore { model, open, .. } => {
-                    let (registry, ids) = models(model).await?;
-                    explore::serve(dir, traces_dir, registry, ids, open).await?;
+                    let (disc, ids) = models(model).await?;
+                    explore::serve(dir, traces_dir, disc, ids, open).await?;
                 }
                 WorldCommand::Ask { text, event, model, .. } => {
-                    let (registry, ids) = models(model).await?;
+                    let (disc, ids) = models(model).await?;
                     anyhow::ensure!(!ids.is_empty(), "Choose models in Clelie or pass --model.");
                     let target = match text {
                         Some(text) => Some(clelie_world::v2::post_silent(&dir, text.trim().into())?),
                         None => event,
                     };
                     let question = clelie_world::v2::question(&dir, target)?;
-                    let engine = live_world::engine(registry, &dir, &traces_dir);
+                    let engine = live_world::engine(disc.registry, &dir, &traces_dir);
                     let answer = live_world::ask(engine, &ids, question, Arc::default()).await?;
                     let output = format!("[{}] {}", answer.author, answer.text);
                     answer.publish(&dir)?;

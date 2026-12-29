@@ -888,7 +888,7 @@ pub async fn run_mycelium_cockpit(
                     if state.world_open {
                         if let Some(world) = &mut state.world {
                             world.handle(event);
-                            world.start_requested(&state.disc.registry, traces_dir).await;
+                            world.start_requested(&state.disc, traces_dir).await;
                             if world.go_back {
                                 state.world_open = false;
                                 if world.pick_models && state.picker.is_none() {

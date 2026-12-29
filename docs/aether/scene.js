@@ -1050,6 +1050,10 @@ export class View {
     this.first = false
     this.player.body.rotation.y = Math.PI
   }
+  resetCrew(crew) {
+    for (const old of this.pilots.splice(1)) old.root.removeFromParent()
+    for (const person of crew) this.pilots.push(new Pilot(this.city, person))
+  }
   refreshPilot(person) {
     this.pilots[person.id].root.removeFromParent()
     this.pilots[person.id] = new Pilot(this.city, person)

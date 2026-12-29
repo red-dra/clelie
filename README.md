@@ -108,8 +108,11 @@ drag to look, and press **V** to change camera. Use **E** near a character or
 plot, **M** for the map and **T** for Tasks. Walk up to the glowing crystal
 and press **E** to open the same board.
 
-In the local host, use **F2** in Clelie to select any number of distinct
-model profiles. Reopen **F6 → Walk 3D** after changing the selection.
+On the private host, open **Models / Sign in**. Load the current ChatGPT
+session through Codex, start browser sign-in, or select available profiles
+including local models. **Meet** applies the group to this host. Finish chat,
+stop the worker and end sharing before changing it. To save the terminal
+selection, use **F2** in Clelie and reopen **F6 → Walk 3D**.
 Choose **Meet your models** to let one or all of them pick their own name,
 color, introduction and look (comet, fox or crystal). Choices run in sequence
 and persist across restarts. Performance and provider limits still apply.
@@ -204,6 +207,15 @@ Guest crew dialogue is simulated. Room messages last for the session.
 the game and current plot choices. Open it in a WebGL 2 browser. The copy
 runs independently without multiplayer, model calls or private messages.
 Changes to an offline copy last until reload.
+
+The itch.io embed opens [the hosted game](https://ismail-mokoena.github.io/clelie-play/live.html#models)
+in a separate tab for optional [Puter sign-in](https://docs.puter.com/Auth/signIn/).
+Only this hosted page loads the SDK, when the player opens Models.
+Character creation and chat use the player's [Puter allowance](https://docs.puter.com/user-pays-model/)
+and may cost money. Each joined model receives group prompts, map state, up to four
+recent group exchanges and earlier contributions from the current round.
+Direct chat history stays separate. Reloading resets the world and crew.
+The hosted game has no access to the private host, account files or local tasks.
 
 To run the [browser workflow test](tests/aether.e2e.cjs), build with
 `cargo build -p clelie-cli`, then run `node tests/aether.e2e.cjs` from the
