@@ -1,3 +1,4 @@
+import { renderMarkdown } from './markdown.js'
 import { skin } from './circuit.js'
 
 const saveKey = 'clelie.islands.v1'
@@ -471,12 +472,12 @@ class ModelActivity {
     if (!item) return
     show(
       'Model output',
-      '<small id="byline"></small><h3 id="subject"></h3><pre id="answer"></pre><button class="ghost" id="returnBoard">Task board</button>',
+      '<small id="byline"></small><h3 id="subject"></h3><div id="answer"></div><button class="ghost" id="returnBoard">Task board</button>',
     )
     $('byline').textContent =
       '#' + id + ' · ' + [item.author, ...item.peers].join(' + ') + ' · Pass ' + item.passes
     $('subject').textContent = item.text
-    $('answer').textContent = item.result
+    renderMarkdown($('answer'), item.result)
     addProposalControl(item)
     $('returnBoard').onclick = () => this.board.show()
     if (window.isles.evolution) {
@@ -598,7 +599,7 @@ export class TaskBoard {
                 <div id="runState" role="status"></div>
                 <details id="roster"><summary></summary><p></p></details>
                 <button id="boardJoin" class="ghost">Models / Sign in</button>
-                <p id="budgetNote">${this.local ? 'Each pass sends the task, last answer and island details to every joined model through Puter and may cost money. Closing or reloading stops future calls.' : 'Each pass calls all selected models and may cost money. The worker runs while this server is open, even if you close the tab.'} No shell or file access.</p>
+                <p id="budgetNote">${this.local ? 'Each pass sends the task, last answer and island details to every joined model through Puter and may cost money. Closing or reloading stops future calls.' : 'Each pass shares the task, prior answer and starting island snapshot with all selected models and may cost money. Closing this tab leaves the worker running.'} Tasks produce answers. They cannot edit files or submit pull requests.</p>
                 <div class="between" id="runOptions" hidden>
                   <button data-limit="1">Run 1 pass</button>
                   <button data-limit="5">Run 5 passes</button>
@@ -639,6 +640,7 @@ export class TaskBoard {
         this.sync({
           op: 'start',
           limit: btn.dataset.limit === '0' ? null : Number(btn.dataset.limit),
+          world: this.local ? undefined : window.isles.characters?.worldView(),
         })
       }
     }
@@ -697,10 +699,10 @@ export class TaskBoard {
         const detail = document.createElement('details')
         detail.dataset.id = item.id
         detail.open = expanded.has(String(item.id))
-        detail.innerHTML = '<summary>Latest output</summary><pre></pre>'
+        detail.innerHTML = '<summary>Latest output</summary><div></div>'
         detail.querySelector('summary').textContent =
           'Latest output · ' + [item.author, ...item.peers].join(' + ')
-        detail.querySelector('pre').textContent = item.result
+        renderMarkdown(detail.lastChild, item.result)
         row.append(detail)
         const openResult = document.createElement('button')
         openResult.dataset.result = item.id

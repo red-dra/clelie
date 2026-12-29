@@ -196,8 +196,14 @@ clelie world tasks
   pausing the simulation leaves the worker running. **Ctrl+C** in the hosting
   terminal ends the server. Tasks survive restarts and live execution requires
   a fresh start. The worker stops on errors, including the journal's 1 MiB limit.
-- These are discussion tasks. Models can collaborate and save answers without
-  shell or file access. [Unreal Engine integration plan](docs/unreal-world.md).
+- When you start the local worker, it shares a snapshot of the Aether Isles
+  map and circuit with the selected models. Restart the worker to refresh that
+  snapshot. The crew can discuss changes and save answers, but cannot submit
+  pull requests or edit source files through Tasks. A proposed PR in a model
+  answer is still a proposal. [Unreal Engine integration plan](docs/unreal-world.md).
+- **View output** displays Markdown, including tables, quotes and code. The
+  game uses the vendored Marked 17.0.5 lexer with a limited DOM renderer.
+  Model HTML stays text and image references do not load remote resources.
 
 ### Share Aether Isles
 

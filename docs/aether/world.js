@@ -1,3 +1,4 @@
+import { renderMarkdown } from './markdown.js'
 import { Evolution } from './evolution.js'
 import { modelControls, previewTasks } from './models.js'
 import { TaskBoard, IslandSession, UsagePanel } from './board.js'
@@ -291,6 +292,7 @@ class WalkController {
 }
 
 window.isles = visiting ? new GuestSession() : new IslandSession()
+window.isles.renderMarkdown = renderMarkdown
 window.prepareCrew = async () => {
   if (window.aetherCopy) return
   const { Characters } = await import('./characters.js')

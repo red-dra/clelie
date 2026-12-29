@@ -9,6 +9,20 @@ const http = require('node:http')
 const assert = require('node:assert/strict')
 const { once } = require('node:events')
 
+const review = [
+  '## Pass 2 — Prevent stalled improvement cycles',
+  '**Status:** Ready for review  \n**Target:** Aether Isles',
+  '### Proposed change',
+  '> Check earlier claims against current evidence.',
+  '### Adversarial review',
+  '| Reviewer | Finding | Resolution |\n|---|---|---|\n| Luna | Stale checkpoint | Verify the change |\n| Sol | Wrong branch | Check the revision |',
+  '### Acceptance criteria',
+  '- Reuse the previous answer.\n- Review `this revision`.',
+  '---',
+  '[Reference](https://github.com/Ismail-Mokoena/clelie) [unsafe](javascript:alert) ![image](https://example.org/img.png)',
+  '<img src=x onerror=alert(1)>',
+].join('\n\n')
+
 async function main() {
   const requests = [],
     errors = []
@@ -70,7 +84,11 @@ async function main() {
           ],
         }
       : {
-          content: codeSample ? text + '\n\n' + '```' + 'python\nprint("Hello")\n' + '```' : text,
+          content: input.includes('Review the circuit evidence')
+            ? review
+            : codeSample
+              ? text + '\n\n' + '```' + 'python\nprint("Hello")\n' + '```'
+              : text,
         }
     res.writeHead(200, { 'Content-Type': 'text/event-stream' })
     res.end(
@@ -267,7 +285,27 @@ require('node:readline').createInterface({input:process.stdin}).on('line', (line
     await page.locator('#messenger').waitFor()
     await snap('model')
     console.log('PASS blueprint suggestion, explicit build and durable plot')
+    await page.click('#boardButton')
+    await add('once', 'Review the circuit evidence')
+    await page.click('[data-limit="1"]')
+    const reviewed = page
+      .locator('#tasks article')
+      .filter({ hasText: 'Review the circuit evidence' })
+    await reviewed.locator('summary').click()
+    assert.match(requests.at(-1), /Island snapshot: .*Zenith.*Prism/s)
+    assert.equal(await reviewed.locator('tbody tr').count(), 2)
+    await reviewed.locator('[data-result]').click()
+    assert.match(await page.textContent('#answer h3'), /Prevent stalled improvement cycles/)
+    assert.equal(await page.locator('#answer blockquote, #answer li, #answer hr').count(), 4)
+    assert.equal(await page.locator('#answer a').count(), 1)
+    assert.equal(await page.locator('#answer img, #answer [onerror]').count(), 0)
+    assert.equal(await page.textContent('#answer code'), 'this revision')
+    await snap('review')
     await page.setViewportSize({ width: 390, height: 844 })
+    assert(await page.locator('#dlg').evaluate((el) => el.scrollWidth <= el.clientWidth))
+    await snap('review-phone')
+    await page.click('#close')
+    console.log('PASS island snapshot, Markdown tables, quotes, links, mobile width and inert HTML')
     await snap('phone')
     assert.deepEqual(errors, [])
     console.log(
