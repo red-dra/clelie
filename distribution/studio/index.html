@@ -7,12 +7,13 @@
       font: 16px/1.5 system-ui;
       color-scheme: dark;
       color: #eaeffc;
-      background: linear-gradient(140deg, #1b2644, #100f21 70%) fixed;
+      background: linear-gradient(140deg, #1b2644, #100f21 70%) #100f21;
+      min-height: 100%;
     }
     body {
       max-width: 870px;
       margin: auto;
-      padding: 7vh 4vw;
+      padding: 4vh 4vw;
     }
     h1 {
       font-size: 2.5rem;
@@ -80,14 +81,107 @@
     .remove {
       color: #ffadae;
     }
+    h2 {
+      margin: 0;
+      font-size: 1.25rem;
+      letter-spacing: -0.02em;
+    }
+    summary {
+      cursor: pointer;
+      color: #bbd8ff;
+    }
+    select {
+      min-width: 0;
+      max-width: 100%;
+      text-overflow: ellipsis;
+    }
+    #auto {
+      border-color: #456c79;
+      background: linear-gradient(120deg, #152c3d, #191f39);
+    }
+    #auto > p {
+      margin: 8px 0;
+    }
+    #task {
+      width: 100%;
+      margin: 6px 0;
+    }
+    #roster,
+    #reason {
+      display: block;
+      overflow-wrap: anywhere;
+      margin-top: 8px;
+    }
+    #reason:not(:empty),
+    #failure {
+      color: #ffc6a1;
+    }
+    .controls {
+      align-items: center;
+    }
+    .secondary {
+      background: transparent;
+      border-color: #607790;
+      color: #d8eafc;
+    }
+    #activity {
+      max-height: 26vh;
+      margin: 10px 0 0;
+      border-radius: 10px;
+    }
+    #links a {
+      display: block;
+      padding-top: 6px;
+    }
+    #budget {
+      font-size: 0.915rem;
+    }
   </style>
-  <strong>CLELIE　 /　 LOCAL REVIEW</strong>
+  <strong>CLELIE　 /　 MAINTAINER</strong>
   <h1>Crew Studio</h1>
   <p>
-    Use your joined models to draft a change for the next Aether Isles release. Choose one part of
-    the game to share with them. Opening this page sends no model requests.
+    Create ready-for-review PRs in <b>red-dra/clelie</b>. You control approval, merging and
+    releases. Opening this page sends no model requests.
   </p>
+  <section id="auto" hidden>
+    <h2 tabindex="-1" id="autoTitle">Auto-improve</h2>
+    <p>
+      Your models choose improvements, edit code, challenge each other and revise it. Studio runs
+      game checks and opens a PR for each passing change.
+    </p>
+    <label for="task">Permanent task</label>
+    <select id="task" disabled></select>
+    <details>
+      <summary id="crewCount">Selected crew and source access</summary>
+      <small id="roster"></small>
+      <p>
+        Joined models receive the task, a short excerpt from its last answer and code from one area
+        per pass. They can choose from <span id="sources"></span>. Areas with open crew PRs are
+        skipped.
+      </p>
+    </details>
+    <div class="controls">
+      <label for="limit">Stop after</label>
+      <select id="limit" disabled></select>
+      <small id="budget"></small>
+    </div>
+    <small id="reason" role="status"></small>
+    <div class="controls">
+      <button id="start" disabled>Start Auto-improve</button>
+      <button id="refresh" class="secondary">Refresh tasks and crew</button>
+      <button id="stop" class="secondary" hidden>Stop run</button>
+    </div>
+    <small
+      >Model calls may cost money. Closing this tab leaves Studio running. Stop prevents new work.
+      An in-flight call or GitHub submission may finish.</small
+    >
+    <div><output id="count" role="status"></output></div>
+    <div id="links"></div>
+    <pre id="activity" hidden></pre>
+    <output id="failure" role="alert"></output>
+  </section>
   <section>
+    <h2>Manual review</h2>
     <label for="area">Source to share</label>
     <div class="controls">
       <select id="area"></select
@@ -106,8 +200,8 @@
     </details>
     <p>
       Leave this tab open. In the game, meet your models. Open <b>Outputs</b> and select
-      <b>Prepare a draft PR from this task</b> for an independent review and revision.
-      You can also start a new proposal in <b>Studio</b>. Send the edits back here to review the diff.
+      <b>Prepare a PR from this task</b> for an independent review and revision. You can also start
+      a new proposal in <b>Studio</b>. Send the edits back here to review the diff.
     </p>
     <output id="status" role="status"></output>
   </section>
@@ -119,7 +213,7 @@
       submitting it to the private <b>red-dra/clelie</b> repository. GitHub will create a new
       branch. Only a later merge and release can change the game.
     </p>
-    <button id="submit">Open draft pull request</button>
+    <button id="submit">Open pull request for review</button>
   </section>
   <script type="module" src="client.js"></script>
 </html>

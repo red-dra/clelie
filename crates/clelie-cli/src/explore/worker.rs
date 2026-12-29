@@ -3,6 +3,13 @@
 use super::*;
 use std::time::{Duration, Instant};
 use tokio::{sync::oneshot, task::JoinHandle};
+use uuid::Uuid;
+
+struct StudioLease {
+    worker: board::Worker,
+    token: Uuid,
+    revision: u64,
+}
 
 #[derive(Default)]
 pub(super) struct Runner {
@@ -14,6 +21,7 @@ pub(super) struct Runner {
     pub progress: Arc<live_world::Progress>,
     handle: Option<JoinHandle<()>>,
     cancel: Option<oneshot::Sender<()>>,
+    studio: Option<StudioLease>,
 }
 
 impl Runner {
@@ -27,6 +35,7 @@ impl Runner {
     }
 
     pub fn stop(&mut self) {
+        self.studio = None;
         self.cancel = None;
         self.enabled = false;
         self.active = None;
@@ -34,6 +43,61 @@ impl Runner {
         if let Some(handle) = self.handle.take() {
             handle.abort();
         }
+    }
+
+    pub fn in_studio(&self) -> bool {
+        self.studio.is_some()
+    }
+
+    pub fn begin_studio(&mut self, app: &App, task: u64) -> Result<Uuid> {
+        ensure!(!self.enabled, "Stop the ordinary task worker first.");
+        let worker = board::Worker::acquire(&app.dir, app.port)?;
+        let (revision, _) = worker.permanent(task, None)?;
+        worker.set_active(Some(task))?;
+        let token = Uuid::new_v4();
+        self.studio = Some(StudioLease {
+            worker,
+            token,
+            revision,
+        });
+        self.enabled = true;
+        self.active = Some(task);
+        self.remaining = None;
+        self.message = format!("Crew Studio · Task #{task}");
+        self.progress = Arc::default();
+        Ok(token)
+    }
+
+    pub fn studio_step(
+        &mut self,
+        app: &App,
+        token: Uuid,
+        report: Option<String>,
+        stage: Option<String>,
+        end: bool,
+    ) -> Result<()> {
+        let lease = self
+            .studio
+            .as_mut()
+            .filter(|s| s.token == token)
+            .ok_or_else(|| anyhow::anyhow!("Studio run stopped."))?;
+        if end {
+            self.stop();
+            return Ok(());
+        }
+        let task = self.active.ok_or_else(|| anyhow::anyhow!("Task paused."))?;
+        let (_, question) = lease.worker.permanent(task, Some(lease.revision))?;
+        if let Some(stage) = stage {
+            self.message = stage
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(140)
+                .collect();
+        }
+        if let Some(text) = report {
+            lease.revision = question.publish(&app.dir, "Crew Studio".into(), vec![], &text)?;
+        }
+        Ok(())
     }
 
     pub fn start(

@@ -102,6 +102,16 @@ enum Command {
         world: Option<Box<characters::WorldView>>,
     },
     Stop,
+    StudioBegin {
+        task: u64,
+    },
+    StudioStep {
+        token: uuid::Uuid,
+        report: Option<String>,
+        stage: Option<String>,
+        #[serde(default)]
+        end: bool,
+    },
 }
 
 impl App {
@@ -190,6 +200,22 @@ impl App {
                 self.runner.lock().await.start(self.clone(), limit, world)?
             }
             Command::Stop => self.runner.lock().await.stop(),
+            Command::StudioBegin { task } => {
+                let token = self.runner.lock().await.begin_studio(self, task)?;
+                return Ok(json!({ "token": token }));
+            }
+            Command::StudioStep {
+                token,
+                report,
+                stage,
+                end,
+            } => {
+                self.runner
+                    .lock()
+                    .await
+                    .studio_step(self, token, report, stage, end)?;
+                return Ok(json!({}));
+            }
         }
         let runner = self.runner.lock().await;
         let other = if runner.enabled {
@@ -201,7 +227,8 @@ impl App {
             "usage": self.usage.snapshot(),
             "items": board::list(&self.dir)?, "models": self.models,
             "other_worker": other.filter(|owner| owner.port != self.port),
-            "progress":runner.active.map(|_|runner.progress.status()),
+            "studio":runner.in_studio(),
+            "progress":runner.active.map(|_| if runner.in_studio() { runner.message.clone() } else { runner.progress.status() }),
             "running": runner.enabled, "active": runner.active,
             "remaining": runner.remaining, "message": runner.message,
         }))

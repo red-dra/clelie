@@ -112,7 +112,7 @@ async function test() {
     assert(uploads[0].content.includes('0xaa00ee'))
     assert.deepEqual(errors, [])
     console.log(
-      'PASS task output to Studio, independent review, revision, failed review blocked, diff, explicit approval and mock draft PR',
+      'PASS task output to Studio, independent review, revision, failed review blocked, diff, explicit approval and mock ready PR',
     )
   } finally {
     server.close()

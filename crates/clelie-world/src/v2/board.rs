@@ -216,6 +216,19 @@ impl Worker {
         Ok(())
     }
 
+    /// Studio works on one explicitly selected standing task. Recheck the
+    /// revision after each model turn, even if a pause was already undone.
+    pub fn permanent(&self, id: u64, revision: Option<u64>) -> Result<(u64, Question)> {
+        let state = read_only(&self.dir)?;
+        let task = state.tasks.get(&id).context("Task no longer exists.")?;
+        ensure!(
+            task.status() == "permanent" && revision.is_none_or(|rev| rev == task.revision),
+            "The standing task changed. Start a new run."
+        );
+        ensure!(state.next(false).is_none(), "Complete queued one-time tasks first.");
+        Ok((task.revision, task_question(&state, id, task)?))
+    }
+
     pub fn claim(&self, allow_permanent: bool) -> Result<Option<Pass>> {
         let state = read_only(&self.dir)?;
         let Some((id, task)) = state.next(allow_permanent) else {
@@ -327,6 +340,27 @@ mod tests {
         assert_eq!(items[2].status, "done");
         assert_eq!(items[0].author.as_deref(), Some("a"));
         assert_eq!(items[0].peers, ["b"]);
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn studio_rechecks_priority_and_the_exact_task_revision() -> Result<()> {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        add(&dir, "improve the islands".into(), Mode::Permanent)?;
+        let owner = Worker::acquire(&dir, 41001)?;
+        let (before, question) = owner.permanent(1, None)?;
+        let current = question.publish(&dir, "Crew Studio".into(), vec![], "verified PR")?;
+        assert!(owner.permanent(1, Some(before)).is_err());
+        owner.permanent(1, Some(current))?;
+        control(&dir, 1, Control::Pause)?;
+        assert!(owner.permanent(1, None).is_err());
+        control(&dir, 1, Control::Resume)?;
+        assert!(owner.permanent(1, Some(current)).is_err());
+        owner.permanent(1, None)?;
+        add(&dir, "priority work".into(), Mode::Once)?;
+        assert!(owner.permanent(1, None).is_err());
+        assert!(owner.permanent(2, None).is_err());
         fs::remove_dir_all(dir)?;
         Ok(())
     }

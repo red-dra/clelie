@@ -1,74 +1,92 @@
 # Crew Studio
 
-The maintainer can ask a joined Aether Isles crew to write a change to the
-game itself. Use **Evolve** for immediate construction and abilities within
-one saved world. Use **Studio** for source changes you want to consider for
-all players in a future release.
+Crew Studio opens ready-for-review pull requests against the private
+`red-dra/clelie` repository. **Auto-improve** handles a series of changes
+for a permanent task. **Manual review** lets you inspect and submit a
+specific change. Ordinary Walk 3D discussion passes save answers. **Evolve**
+changes the current saved world.
 
-## Open a session
+## Start Auto-improve
 
-1. Finish or stop any existing task worker before starting a second one.
-   Open **Crew Studio.command** from the trusted private checkout on your
-   Mac. The launcher fetches main for comparison, builds the checked-out
-   CLI, and starts a local game and review page. You need Cargo, Node
-   22.12+, Git and a signed-in GitHub CLI with write access to
-   `red-dra/clelie`. Keep this page and Terminal open.
-2. Pick a source area and choose **Open local game**. Meet your models.
-   The new game uses the default local journal. A worker already running in
-   another host stays under that host's control. Opening Studio never starts
-   model work. Keep the local URLs private.
-3. In **Outputs**, pick a saved answer and **Prepare a draft PR from this
-   task**. Inspect the goal, editable excerpt and source before choosing
-   **Draft and review**. At least two joined models are needed. One reviews
-   the proposed code separately from its authors. If challenged, the last
-   author gets one revision and the reviewer checks the revised code.
-   Unresolved objections block that draft. Each run uses at most one call
-   per joined model plus two for revision and review. These calls are
-   separate from the task pass budget and may cost money. **Stop** discards
-   the draft, but an in-flight call may still incur charges.
-4. **Send edits to my Mac for review** returns the proposed edits to the
-   review tab. Check every line before selecting **Open draft pull request**.
-   Creating the draft writes to a fresh `crew/` branch. The GitHub account
-   used by the CLI will be the author. Studio never approves, merges,
-   releases, or changes the working tree.
-5. Stop the local review server with Control-C. Reopen the launcher for a
-   fresh base if main has changed.
+1. On your Mac, open **Crew Studio.command** from the trusted private
+   checkout. The launcher fetches main, builds the local game and checker,
+   and opens a private review page. It needs Cargo, the Xcode command line
+   tools, Node 22.12+, Git and a signed-in GitHub CLI with repository write
+   access. Keep the Terminal open and the local URLs private.
+2. Stop the ordinary worker in its original Walk 3D window between passes.
+   Finish queued one-time tasks first. If needed, choose **Open local game**
+   in the manual section to meet at least two selected models or add a
+   permanent task. Return to **Auto-improve** and **Refresh tasks and crew**.
+   The task can start with zero previous answers.
+3. Select a permanent task and a limit of one to seven passes. Review the
+   roster, source access and maximum number of calls and PRs. **Start
+   Auto-improve** authorizes that run to use provider quota and open PRs
+   without another click. A pass uses at most three more design requests
+   than the number of joined models. Nine models allow up to twelve
+   requests per pass. Providers may charge for them.
+4. Watch the activity log. Each pass picks an untried area without an
+   open crew PR. A planner chooses a goal, editors see the accumulated code,
+   and a separate reviewer challenges the final version. The last editor
+   can revise once. The same reviewer must accept the revision. Studio
+   checks the reviewed code and opens at most one PR per pass. Verified
+   links appear in Studio and in the task's latest **Outputs** checkpoint.
+5. **Stop run** prevents further work. A model request or GitHub submission
+   already underway can finish. Closing the tab leaves the local worker
+   running. Control-C stops the server. A changed task, queued priority work,
+   stale main, unresolved review or failed check stops the run. Check the
+   activity log and GitHub before retrying a failed submission.
 
-For a standalone proposal without the task review cycle, open **Studio**
-and enter a goal directly. For an existing Studio-enabled Mac host or hosted
-game, run `node distribution/studio/server.mjs` after fetching main and
-select the matching pairing option. Guest invites cannot pair.
+Only the maintainer's own local host supports Auto-improve. It shares the
+task, an excerpt from the last answer and selected game code with joined
+models. The available areas cover sky, terrain, architecture, landmarks,
+movement, materials and gameplay rules. Each PR changes one JavaScript
+section. The process holds the same board lock as the ordinary worker,
+including pauses between model requests.
 
-## Review and release
+## Manual review
 
-A proposal is limited to one selected JavaScript section. The local process
-reapplies literal edits to the fetched base, rejects ambiguous matches,
-checks JavaScript syntax without execution and displays a diff. It accepts
-only the ID of that exact diff for submission. Credentials stay with the GitHub
-CLI. Game code and models never receive the repository credential. The
-publisher checks the private repository ID before writing and verifies
-the returned draft, base, branch and head commit before showing a PR link.
+Choose a source area and **Open local game**. In **Outputs**, pick a saved
+answer and **Prepare a PR from this task**. Inspect the goal, context
+excerpt and code, then choose **Draft and review**. For a standalone
+proposal without the task review cycle, open **Studio** and enter a goal.
+**Send edits to my Mac for review** displays the diff. Check every line
+before selecting **Open pull request for review**.
 
-**Read the whole diff before running any proposed code.** Syntax checks
-cannot detect unsafe behavior, broken gameplay, shader errors or regressions.
-Check network and storage use, compatibility with saves, reduced motion and
-performance. Start testing in an isolated environment with test providers,
-no secrets, and a clean browser profile. Capture a before/after for visual
-changes. Request revisions or close proposals that miss the goal.
+For an existing Studio-enabled Mac host or the hosted Puter game, fetch
+main and run `node distribution/studio/server.mjs` for manual pairing.
+Guest invites cannot pair. A game message cannot start Auto-improve.
 
-Mark a good draft ready for review. After human review and merge, build from
-the reviewed main revision using the [release steps](../README.md). Check
-the embedded game, live page and Mac ZIP before publishing. Nothing in
-Studio automatically updates a live build.
+## Validation and release
 
-## Test the workflow
+The local process reapplies literal edits to the fetched base, rejects
+ambiguous matches and checks syntax. Manual proposals stay unexecuted.
+Auto-improve additionally checks scope and interfaces and runs a smoke
+test in a fresh, time-limited JavaScriptCore process with no file, network
+or process APIs exposed to JavaScript. The scene test uses Three.js core,
+mock drawing surfaces and a mock renderer. It constructs the city, steps
+through dawn and night, and checks movement and camera transforms. The
+gameplay test completes a circuit and round-trips its save.
 
-Run from the repository root. The browser tests require Chrome and Playwright.
-They use mock providers and a local submission fixture.
+Only the local publisher uses GitHub CLI credentials. It verifies the
+private repository ID and main revision, writes a fresh `crew/` branch and
+checks the resulting PR's open and ready state, repository, base, branch
+and commit. The signed-in GitHub account is the author.
+
+**Read the entire diff before running changes in a real game.** Inspect
+data access and compatibility, test with isolated accounts, and check
+shaders, performance, reduced motion and before/after visuals. The smoke
+tests cannot assess visual quality or guarantee safe behavior. You control
+approval, merging and publication via the [release steps](../README.md).
+
+## Test from the repository root
+
+The browser tests require Chrome and Playwright. The workflow tests use
+simulated providers and a local publisher.
 
 ```sh
-node --test tests/studio.test.mjs
-node tests/studio.e2e.cjs
 cargo build --locked -p clelie-cli
+cc -Wall -Werror -framework JavaScriptCore distribution/studio/check.c -o target/debug/clelie-studio-check
+node --test tests/*.test.mjs
+node tests/studio.e2e.cjs
 CLELIE_BIN=target/debug/clelie node tests/aether.e2e.cjs
 ```

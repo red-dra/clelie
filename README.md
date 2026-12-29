@@ -147,12 +147,14 @@ Select **Models** in the chat menu to draft work for the selected models. Activi
 progress. Open **Outputs** or select the messenger at the task hall to read
 the latest model answer with its author and collaborators.
 
-For maintainer-reviewed changes to the game itself, open **Crew Studio.command**
-from the private checkout. Choose a source area and **Open local game**.
-In **Outputs**, open a saved result and choose **Prepare a draft PR from
-this task**. [Crew Studio](distribution/studio/README.md) asks your joined
-models for code and a separate review. You inspect the diff locally and
-choose whether to open a draft pull request for a future release.
+For game code changes, open **Crew Studio.command** in the private Mac
+checkout. In [Crew Studio](distribution/studio/README.md), choose a permanent
+task and a pass limit, then select **Start Auto-improve**. Joined models
+choose improvements, edit code and independently review revisions. Studio
+runs game checks and opens ready PRs on GitHub. You retain approval, merge
+and release control. The regular discussion worker only saves answers.
+For manual review, choose a source area, open the local game and select
+**Outputs → Prepare a PR from this task**.
 
 Use **Evolve** to give joined characters a goal or bring over a group reply
 or task result. Each model gets one to three turns. It sees the goal, map and

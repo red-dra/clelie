@@ -429,7 +429,7 @@ function workerStatus(b) {
     hint = 'View usage or stop work in that window. Finished passes appear here.'
   } else if (b.running) {
     label = b.progress || b.message
-    hint = budgetLabel(b.remaining)
+    hint = b.studio ? 'Auto-improve · See Crew Studio for limits and PRs' : budgetLabel(b.remaining)
   } else if (b.active) {
     label = 'Stopping after the current call'
   } else if (waiting) {
@@ -496,13 +496,13 @@ class ModelActivity {
     if (!window.aetherCopy || window.isles.studio) {
       $('returnBoard').insertAdjacentHTML(
         'beforebegin',
-        '<button class="ghost" id="studioOutput">Prepare a draft PR from this task</button>',
+        '<button class="ghost" id="studioOutput">Prepare a PR from this task</button>',
       )
       $('studioOutput').onclick = () => {
         if (window.isles.studio) return window.isles.studio.fromTask(item)
         show(
           'Pair Crew Studio',
-          '<p>Discussion passes save answers. To turn one into a code change, open <b>Crew Studio.command</b> in the private Clelie checkout on your Mac.</p><p>Choose the source to share and open your private Mac host through Studio. In the paired game, open this output again. You can inspect the exact change before creating a draft on GitHub.</p><button id="backToOutput" class="ghost">Back to output</button>',
+          '<p>Discussion passes save answers. To turn one into a code change, open <b>Crew Studio.command</b> in the private Clelie checkout on your Mac.</p><p>Use <b>Auto-improve</b> for permanent tasks, or open the local game and return to this output to inspect the diff before submitting a ready PR.</p><button id="backToOutput" class="ghost">Back to output</button>',
         )
         $('backToOutput').onclick = () => this.open(item.id)
       }
@@ -626,7 +626,7 @@ export class TaskBoard {
                 <div id="runState" role="status"></div>
                 <details id="roster"><summary></summary><p></p></details>
                 <button id="boardJoin" class="ghost">Models / Sign in</button>
-                <p id="budgetNote">${this.local ? 'Each pass sends the task, last answer and island details to every joined model through Puter and may cost money. Closing or reloading stops future calls.' : 'Each pass shares the task, prior answer and starting island snapshot with all selected models and may cost money. Closing this tab leaves the worker running.'} Tasks produce answers. They cannot edit files or submit pull requests.</p>
+                <p id="budgetNote">${this.local ? 'Each pass sends the task, last answer and island details to every joined model through Puter and may cost money. Closing or reloading stops future calls.' : 'Each pass shares the task, prior answer and starting island snapshot with all selected models and may cost money. Closing this tab leaves the worker running.'} This worker writes answers. Use Auto-improve on the local Crew Studio page to open reviewed PRs.</p>
                 <div class="between" id="runOptions" hidden>
                   <button data-limit="1">Run 1 pass</button>
                   <button data-limit="5">Run 5 passes</button>

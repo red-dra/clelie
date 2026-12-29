@@ -1,6 +1,6 @@
 // The only code allowed to write to GitHub. This runs locally in Node.
 // Paths, destination and branch names never come from game or model data.
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync, execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -20,21 +20,34 @@ function api(endpoint, method = 'GET', data) {
     method,
   ]
   if (data) args.push('--input', '-')
-  const result = spawnSync('gh', args, {
-    encoding: 'utf8',
-    input: data ? JSON.stringify(data) : undefined,
-    timeout: 30000,
+  return new Promise((resolve, reject) => {
+    const child = execFile(
+      'gh',
+      args,
+      { encoding: 'utf8', timeout: 30000, maxBuffer: 8 * 1024 * 1024 },
+      (error, stdout) => {
+        try {
+          if (error) throw error
+          resolve(JSON.parse(stdout))
+        } catch {
+          reject(Error('GitHub request failed. Check gh auth status and repository permissions.'))
+        }
+      },
+    )
+    child.stdin.on('error', () => {})
+    child.stdin.end(data ? JSON.stringify(data) : undefined)
   })
-  if (result.status !== 0)
-    throw Error('GitHub request failed. Check gh auth status and repository permissions.')
-  return JSON.parse(result.stdout)
+}
+
+export function mainRevision() {
+  return git('rev-parse', 'origin/main').trim()
 }
 
 export function selectArea(area) {
   if (typeof area !== 'string' || !Object.hasOwn(areas, area)) throw Error('Unknown area.')
   const [name, file] = areas[area]
   const path = 'docs/aether/' + file
-  const base = git('rev-parse', 'origin/main').trim()
+  const base = mainRevision()
   const blob = git('rev-parse', base + ':' + path).trim()
   const source = git('show', base + ':' + path)
   const code = section(source, area)
@@ -80,19 +93,38 @@ export function review(snapshot, changes) {
   }
 }
 
-export function submit(proposal, call = api) {
-  const { snapshot, content, id } = proposal
-  const { base, blob, name, area, path } = snapshot
-  const repo = call('')
+// Check before spending model quota, and again just before writing a branch.
+export async function availableAreas(base, call = api) {
+  const repo = await call('')
   if (repo.id !== repositoryId || repo.full_name !== repository || repo.private !== true)
     throw Error('Unexpected repository or visibility. No branch created.')
-  if (call('git/ref/heads/main').object.sha !== base)
+  if ((await call('git/ref/heads/main')).object.sha !== base)
     throw Error('Main has changed. Fetch origin and start again.')
+  const available = new Set(Object.keys(areas))
+  for (let page = 1; page <= 10; page++) {
+    const pulls = await call('pulls?state=open&base=main&per_page=100&page=' + page)
+    if (!Array.isArray(pulls)) throw Error('Cannot verify open pull requests.')
+    for (const pr of pulls) {
+      if (pr.head?.repo?.id !== repositoryId) continue
+      for (const area of available)
+        if (pr.head.ref.startsWith('crew/' + area + '-')) available.delete(area)
+    }
+    if (pulls.length < 100) return [...available]
+  }
+  throw Error('Unable to check all open crew proposals.')
+}
+
+export async function submit(proposal, call = api, beforeWrite = () => {}) {
+  const { snapshot, content, id, test } = proposal
+  const { base, blob, name, area, path } = snapshot
+  if (!(await availableAreas(base, call)).includes(area))
+    throw Error('This area already has an open crew PR. Review it before submitting another.')
+  await beforeWrite()
   const head = 'crew/' + area + '-' + id.slice(0, 12)
   const title = 'Aether Isles · ' + name
-  call('git/refs', 'POST', { ref: 'refs/heads/' + head, sha: base })
   try {
-    const written = call('contents/' + path, 'PUT', {
+    await call('git/refs', 'POST', { ref: 'refs/heads/' + head, sha: base })
+    const written = await call('contents/' + path, 'PUT', {
       sha: blob,
       branch: head,
       message: title,
@@ -100,19 +132,27 @@ export function submit(proposal, call = api) {
     })
     const commit = written.commit?.sha
     if (!commit || written.content?.path !== path) throw Error('Unexpected commit.')
-    const pr = call('pulls', 'POST', {
+    const pr = await call('pulls', 'POST', {
       base: 'main',
       head,
       title,
-      draft: true,
+      draft: false,
       body:
         'Submitted through Clelie Crew Studio. Changes are confined to ' +
         path +
-        '. JavaScript syntax checked without executing the proposal.\n\n- [ ] Inspect the full diff and review behavior, access to data and save compatibility.\n- [ ] Test the game with isolated credentials, check performance and include before/after captures for visual changes.\n- [ ] Approve and merge for the next release. No deployment is triggered here.',
+        '. ' +
+        (test
+          ? 'The crew independently reviewed the final revision. JavaScript syntax, scope and interface checks passed. Smoke test in an isolated JavaScriptCore process passed — ' +
+            test +
+            '.'
+          : 'JavaScript syntax checked without executing the proposal.') +
+        '\n\n- [ ] Inspect the full diff and review behavior, access to data and save compatibility.\n- [ ] Test the game with isolated credentials, check performance and include before/after captures for visual changes.\n- [ ] Approve and merge for the next release. No deployment is triggered here.',
     })
     if (
       !Number.isSafeInteger(pr.number) ||
-      pr.draft !== true ||
+      pr.number < 1 ||
+      pr.state !== 'open' ||
+      pr.draft !== false ||
       pr.base?.repo?.id !== repositoryId ||
       pr.head?.repo?.id !== repositoryId ||
       pr.base.ref !== 'main' ||
@@ -123,6 +163,8 @@ export function submit(proposal, call = api) {
       throw Error('Unexpected GitHub response.')
     return 'https://github.com/' + repository + '/pull/' + pr.number
   } catch {
-    throw Error('Draft could not be verified. Check branch ' + head + ' on GitHub before retrying.')
+    throw Error(
+      'Ready PR could not be verified. Check branch ' + head + ' on GitHub before retrying.',
+    )
   }
 }

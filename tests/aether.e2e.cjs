@@ -51,24 +51,26 @@ async function main() {
       rejectFirst = false
       await holdChoice
     }
-    const text = input.includes('Adversarially review the complete')
-      ? JSON.stringify({ approve: input.includes('0x00aabb'), finding: 'Checked fog color' })
-      : input.includes('Propose a JavaScript source change')
-        ? JSON.stringify({ edits: [{ find: '0xf0bdca', replace: '0x00aabb' }] })
-        : input.includes('one design turn')
-          ? require('./evolution.cjs').design(['test', 'test2', 'test3', 'test4'].indexOf(model))
-          : invalid
-            ? 'bad response'
-            : character
-              ? JSON.stringify({
-                  name: 'Star ' + model,
-                  look: 'fox',
-                  color: '#50ecdb',
-                  bio: 'Hello <b>isles</b>',
-                })
-              : data.includes('Aether Isles design')
-                ? 'A pavilion for the plaza.\nBlueprint 3'
-                : 'Checkpoint ' + n + ' <b>plain text</b>'
+    const text = input.includes('Choose one Aether Isles improvement')
+      ? JSON.stringify({ area: 'sky', focus: 'Improve visibility by adjusting dawn fog.' })
+      : input.includes('Adversarially review the complete')
+        ? JSON.stringify({ approve: input.includes('0x00aabb'), finding: 'Checked fog color' })
+        : input.includes('Propose a JavaScript source change')
+          ? JSON.stringify({ edits: [{ find: '0xf0bdca', replace: '0x00aabb' }] })
+          : input.includes('one design turn')
+            ? require('./evolution.cjs').design(['test', 'test2', 'test3', 'test4'].indexOf(model))
+            : invalid
+              ? 'bad response'
+              : character
+                ? JSON.stringify({
+                    name: 'Star ' + model,
+                    look: 'fox',
+                    color: '#50ecdb',
+                    bio: 'Hello <b>isles</b>',
+                  })
+                : data.includes('Aether Isles design')
+                  ? 'A pavilion for the plaza.\nBlueprint 3'
+                  : 'Checkpoint ' + n + ' <b>plain text</b>'
     const delta = askPeer
       ? {
           tool_calls: [
@@ -650,9 +652,15 @@ async function verifyCharacters(browser, host, d, requests, releaseChoice) {
     assert.equal(JSON.parse(requests.at(-1)).model, 'test5')
     await start('test5,test2')
     const { launch } = await import('../distribution/studio/server.mjs')
-    const studio = await launch(() => {
-      throw Error('No remote writes in tests')
-    }, page.url())
+    const proposals = []
+    const studio = await launch(
+      (proposal) => {
+        proposals.push(proposal)
+        return 'https://github.com/red-dra/clelie/pull/88'
+      },
+      page.url(),
+      async () => ['sky'],
+    )
     const desk = await browser.newPage()
     try {
       await desk.goto(studio.url)
@@ -681,8 +689,41 @@ async function verifyCharacters(browser, host, d, requests, releaseChoice) {
       )
       assert(turns.every((r) => !r.includes('private-tangerine')))
       assert(turns[1].includes('0x00aabb'))
+      assert.equal(proposals.length, 0)
       await paired.close()
-      console.log('PASS private Mac Studio pairing, model edit, diff and chat isolation')
+      await desk.click('#refresh')
+      await desk
+        .locator('#task option')
+        .filter({ hasText: 'Give the fog a new color' })
+        .waitFor({ state: 'attached' })
+      assert.match(await desk.textContent('#budget'), /5 model calls/)
+      const autoStart = requests.length
+      await desk.click('#start')
+      await desk.waitForSelector('#links a')
+      await desk.locator('#start:visible').waitFor()
+      assert.equal(proposals.length, 1)
+      assert.match(proposals[0].test, /movement/)
+      assert.match(proposals[0].content, /0x00aabb/)
+      assert.equal(requests.length - autoStart, 3)
+      assert(requests.slice(autoStart).every((r) => !r.includes('private-tangerine')))
+      const board = await (
+        await page.request.post(new URL('board', page.url()).href, {
+          headers: { Origin: new URL(page.url()).origin },
+          data: { op: 'read' },
+        })
+      ).json()
+      assert.equal(board.running, false)
+      const item = board.items.find((t) => t.text === 'Give the fog a new color')
+      assert.equal(item.passes, 2)
+      assert.match(item.result, /clelie\/pull\/88/)
+      if (process.env.AETHER_SHOTS)
+        await desk.screenshot({
+          path: path.join(process.env.AETHER_SHOTS, 'autonomy.png'),
+          fullPage: true,
+        })
+      console.log(
+        'PASS private Mac Studio, independent review, autonomous tests, ready PR and saved task checkpoint',
+      )
     } finally {
       studio.server.close()
       await desk.close()

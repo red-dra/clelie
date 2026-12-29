@@ -6,8 +6,11 @@ import { createInterface } from 'node:readline'
 import { pathToFileURL } from 'node:url'
 import { areas } from '../../docs/aether/proposal.js'
 import { selectArea, review, submit } from './review.mjs'
+import { Automation, gameClient } from './automation.mjs'
 
-export async function launch(publish = submit, localHost = null) {
+export async function launch(publish = submit, localHost = null, available) {
+  const auto = localHost ? new Automation(gameClient(localHost), publish, available) : null
+  let submitting = false
   const root = '/' + randomUUID() + '/'
   let snapshot, proposal, origin
   const server = createServer(async (req, res) => {
@@ -34,6 +37,7 @@ export async function launch(publish = submit, localHost = null) {
         return reply(200, {
           areas: Object.entries(areas).map(([area, [label]]) => [area, label]),
           localHost,
+          automation: !!auto,
         })
       return fail()
     }
@@ -52,6 +56,10 @@ export async function launch(publish = submit, localHost = null) {
         chunks.push(chunk)
       }
       const data = JSON.parse(Buffer.concat(chunks))
+      if (auto && path === 'options') return reply(200, await auto.options())
+      if (auto && path === 'progress') return reply(200, auto.state)
+      if (auto && path === 'stop') return reply(200, auto.stop())
+      if (auto && path === 'start' && !submitting) return reply(200, auto.start(data))
       if (path === 'select') {
         proposal = null
         snapshot = selectArea(data.area)
@@ -63,9 +71,16 @@ export async function launch(publish = submit, localHost = null) {
         return reply(200, { id: proposal.id, diff: proposal.diff, file: snapshot.path })
       }
       if (path === 'submit' && proposal && proposal.id === data.id) {
+        if (auto?.state.running || submitting)
+          throw Error('Wait for the current submission or crew run to finish.')
         const accepted = proposal
         proposal = snapshot = null
-        return reply(200, { url: publish(accepted) })
+        submitting = true
+        try {
+          return reply(200, { url: await publish(accepted) })
+        } finally {
+          submitting = false
+        }
       }
       return fail()
     } catch (error) {
@@ -97,6 +112,6 @@ async function localGame() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { url } = await launch(submit, process.argv.includes('--local') ? await localGame() : null)
-  console.log('Local review only. Stop with Ctrl+C.\n' + url)
+  console.log('Private Crew Studio. Stop with Ctrl+C.\n' + url)
   if (process.platform === 'darwin') execFile('open', [url])
 }
