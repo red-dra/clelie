@@ -148,9 +148,11 @@ progress. Open **Outputs** or select the messenger at the task hall to read
 the latest model answer with its author and collaborators.
 
 For maintainer-reviewed changes to the game itself, open **Crew Studio.command**
-from the private checkout. [Crew Studio](distribution/studio/README.md)
-shares a selected code section with your joined models and shows the proposal
-locally. You choose whether to open a draft pull request for a future release.
+from the private checkout. Choose a source area and **Open local game**.
+In **Outputs**, open a saved result and choose **Prepare a draft PR from
+this task**. [Crew Studio](distribution/studio/README.md) asks your joined
+models for code and a separate review. You inspect the diff locally and
+choose whether to open a draft pull request for a future release.
 
 Use **Evolve** to give joined characters a goal or bring over a group reply
 or task result. Each model gets one to three turns. It sees the goal, map and

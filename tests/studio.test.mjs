@@ -27,13 +27,30 @@ test('studio limits edits to one section and never evaluates model output', () =
 test('the publisher detects stale main, uses fixed file and draft only', () => {
   const sky = selectArea('sky')
   const pr = review(sky, edits)
-  assert.throws(() => submit(pr, () => ({ object: { sha: 'outdated' } })), /changed/)
+  const repo = { id: 1503745311, full_name: 'red-dra/clelie', private: true }
+  assert.throws(() => submit(pr, () => ({ ...repo, id: 3 })), /repository/)
+  assert.throws(() => submit(pr, () => ({ ...repo, private: false })), /visibility/)
+  assert.throws(
+    () => submit(pr, (path) => (path ? { object: { sha: 'outdated' } } : repo)),
+    /changed/,
+  )
   const calls = []
-  const url = submit(pr, (path, method, body) => {
+  function fixture(path, method, body) {
+    if (!path) return repo
     calls.push({ path, method, body })
-    return { object: { sha: sky.base }, number: 31 }
-  })
-  assert.equal(url, 'https://github.com/Ismail-Mokoena/clelie/pull/31')
+    if (method === 'PUT')
+      return { commit: { sha: 'reviewed' }, content: { path: 'docs/aether/scene.js' } }
+    if (path === 'pulls')
+      return {
+        draft: true,
+        number: 31,
+        base: { repo, ref: 'main', sha: sky.base },
+        head: { repo, ref: body.head, sha: 'reviewed' },
+      }
+    return { object: { sha: sky.base } }
+  }
+  const url = submit(pr, fixture)
+  assert.equal(url, 'https://github.com/red-dra/clelie/pull/31')
   assert.deepEqual(
     calls.map((c) => c.path),
     ['git/ref/heads/main', 'git/refs', 'contents/docs/aether/scene.js', 'pulls'],
@@ -44,6 +61,17 @@ test('the publisher detects stale main, uses fixed file and draft only', () => {
   assert.equal(Buffer.from(calls[2].body.content, 'base64').toString(), pr.content)
   assert.equal(calls[3].body.draft, true)
   assert.equal(calls[3].body.base, 'main')
+  for (const wrong of [{ sha: 'stale' }, { repo: { id: 4 } }, { ref: 'wrong-branch' }]) {
+    assert.throws(
+      () =>
+        submit(pr, (...args) => {
+          const result = fixture(...args)
+          if (args[0] === 'pulls') Object.assign(result.head, wrong)
+          return result
+        }),
+      /could not be verified/,
+    )
+  }
 })
 test('reject cross-origin writes, bypass, substitution and replay', async (t) => {
   let sent = 0

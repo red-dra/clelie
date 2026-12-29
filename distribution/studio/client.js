@@ -16,7 +16,8 @@ async function api(path, data) {
   if (!response.ok) throw Error(result.error)
   return result
 }
-for (const [area, name] of await api('areas')) el('area').add(new Option(name, area))
+const { areas, localHost } = await api('setup')
+for (const [area, name] of areas) el('area').add(new Option(name, area))
 function openGame(url) {
   if (!url) return
   url.hash = 'studio-' + location.port
@@ -35,10 +36,8 @@ function openGame(url) {
   status(game ? 'Waiting for your game…' : 'Allow the game to open in a new tab.')
 }
 el('launch').disabled = el('mac').disabled = false
-el('launch').onclick = () =>
-  openGame(new URL('https://ismail-mokoena.github.io/clelie-play/live.html'))
-el('mac').onclick = () => {
-  const url = URL.parse(el('host').value)
+function openMac(host) {
+  const url = URL.parse(host)
   if (
     url?.protocol !== 'http:' ||
     url.hostname !== '127.0.0.1' ||
@@ -49,6 +48,15 @@ el('mac').onclick = () => {
   )
     return status('Enter the private loopback URL from Clelie on this Mac.')
   openGame(url)
+}
+el('mac').onclick = () => openMac(el('host').value)
+if (localHost) {
+  el('launch').textContent = 'Open local game ↗'
+  el('launch').onclick = () => openMac(localHost)
+  el('mac').closest('details').hidden = true
+} else {
+  el('launch').onclick = () =>
+    openGame(new URL('https://ismail-mokoena.github.io/clelie-play/live.html'))
 }
 window.addEventListener('message', async (event) => {
   if (!game || event.source !== game || event.origin !== origin) return

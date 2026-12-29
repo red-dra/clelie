@@ -7,14 +7,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { areas, section, revise } from '../../docs/aether/proposal.js'
 
-export const repository = 'Ismail-Mokoena/clelie'
+export const repository = 'red-dra/clelie'
+const repositoryId = 1503745311
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' })
 function api(endpoint, method = 'GET', data) {
   const args = [
     'api',
     '--hostname',
     'github.com',
-    'repos/' + repository + '/' + endpoint,
+    'repos/' + repository + (endpoint ? '/' + endpoint : ''),
     '--method',
     method,
   ]
@@ -82,18 +83,23 @@ export function review(snapshot, changes) {
 export function submit(proposal, call = api) {
   const { snapshot, content, id } = proposal
   const { base, blob, name, area, path } = snapshot
+  const repo = call('')
+  if (repo.id !== repositoryId || repo.full_name !== repository || repo.private !== true)
+    throw Error('Unexpected repository or visibility. No branch created.')
   if (call('git/ref/heads/main').object.sha !== base)
     throw Error('Main has changed. Fetch origin and start again.')
   const head = 'crew/' + area + '-' + id.slice(0, 12)
   const title = 'Aether Isles · ' + name
   call('git/refs', 'POST', { ref: 'refs/heads/' + head, sha: base })
   try {
-    call('contents/' + path, 'PUT', {
+    const written = call('contents/' + path, 'PUT', {
       sha: blob,
       branch: head,
       message: title,
       content: Buffer.from(content).toString('base64'),
     })
+    const commit = written.commit?.sha
+    if (!commit || written.content?.path !== path) throw Error('Unexpected commit.')
     const pr = call('pulls', 'POST', {
       base: 'main',
       head,
@@ -104,9 +110,19 @@ export function submit(proposal, call = api) {
         path +
         '. JavaScript syntax checked without executing the proposal.\n\n- [ ] Inspect the full diff and review behavior, access to data and save compatibility.\n- [ ] Test the game with isolated credentials, check performance and include before/after captures for visual changes.\n- [ ] Approve and merge for the next release. No deployment is triggered here.',
     })
-    if (!Number.isSafeInteger(pr.number)) throw Error('Unexpected GitHub response.')
+    if (
+      !Number.isSafeInteger(pr.number) ||
+      pr.draft !== true ||
+      pr.base?.repo?.id !== repositoryId ||
+      pr.head?.repo?.id !== repositoryId ||
+      pr.base.ref !== 'main' ||
+      pr.base.sha !== base ||
+      pr.head.ref !== head ||
+      pr.head.sha !== commit
+    )
+      throw Error('Unexpected GitHub response.')
     return 'https://github.com/' + repository + '/pull/' + pr.number
   } catch {
-    throw Error('Draft creation interrupted. Check branch ' + head + ' on GitHub before retrying.')
+    throw Error('Draft could not be verified. Check branch ' + head + ' on GitHub before retrying.')
   }
 }

@@ -579,7 +579,7 @@ aside:has(#usagePanel) #crew {max-height: min(22dvh,215px)}
 .gift span {flex:1}
 .gift:disabled {cursor:default;opacity:.7}
 .workBody {border-top:1px solid var(--stroke);margin:15px 0 8px}
-#goal {resize:vertical;min-height:62px;width:100%;font:inherit;color:#eff2fc;background:#10172b;border:1px solid #53627d;padding:10px 12px;border-radius:10px}
+#goal, #taskContext {resize:vertical;min-height:62px;width:100%;font:inherit;color:#eff2fc;background:#10172b;border:1px solid #53627d;padding:10px 12px;border-radius:10px}
 #rounds {width:68px;padding:6px 10px}
 #workshop .primary {margin:0}
 #workLog {font-size:12px;line-height:1.4;color:#d8d7f7;max-height:140px;overflow:auto}

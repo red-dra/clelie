@@ -479,6 +479,20 @@ class ModelActivity {
     $('answer').textContent = item.result
     addProposalControl(item)
     $('returnBoard').onclick = () => this.board.show()
+    if (!window.aetherCopy || window.isles.studio) {
+      $('returnBoard').insertAdjacentHTML(
+        'beforebegin',
+        '<button class="ghost" id="studioOutput">Prepare a draft PR from this task</button>',
+      )
+      $('studioOutput').onclick = () => {
+        if (window.isles.studio) return window.isles.studio.fromTask(item)
+        show(
+          'Pair Crew Studio',
+          '<p>Discussion passes save answers. To turn one into a code change, open <b>Crew Studio.command</b> in the private Clelie checkout on your Mac.</p><p>Choose the source to share and open your private Mac host through Studio. In the paired game, open this output again. You can inspect the exact change before creating a draft on GitHub.</p><button id="backToOutput" class="ghost">Back to output</button>',
+        )
+        $('backToOutput').onclick = () => this.open(item.id)
+      }
+    }
     if (window.isles.evolution) {
       $('returnBoard').insertAdjacentHTML(
         'beforebegin',

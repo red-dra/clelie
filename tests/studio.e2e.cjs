@@ -16,7 +16,7 @@ async function test() {
   const uploads = []
   const { server, url } = await launch((proposal) => {
     uploads.push(proposal)
-    return 'https://github.com/Ismail-Mokoena/clelie/pull/31'
+    return 'https://github.com/red-dra/clelie/pull/31'
   })
   try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
@@ -35,13 +35,20 @@ async function test() {
           contentType: 'text/javascript',
           body: `
         window.calls=[]
+        window.reviews=[]
         window.puter={auth:{isSignedIn:()=>true},ai:{
           listModels:async()=>['a','b','c'].map(id=>({id})),
           chat:async(messages,{model})=>{
             const text=messages.at(-1).content
+            if(text.includes('Adversarially review the complete')) {
+              reviews.push({model,text})
+              const approve=!window.rejectReview && text.includes('0xaa00ee')
+              return {message:{content:JSON.stringify({approve,finding:approve?'Revised fog verified':'Improve dawn contrast'})}}
+            }
+            if(text.includes('Adjust the dawn fog') && !text.includes('Propose a JavaScript')) return {message:{content:'Check the sunrise palette.'}}
             const proposal=text.includes('Propose a JavaScript')
             if(proposal)calls.push(text)
-            const change=model==='a'?{find:'0xf0bdca',replace:'0xabaabb'}:model==='b'?{find:'missing anchor',replace:'no match'}:{find:'0xabaabb',replace:'0x00aabb'}
+            const change=text.includes('Improve dawn contrast')?{find:'0x00aabb',replace:'0xaa00ee'}:model==='a'?{find:'0xf0bdca',replace:'0xabaabb'}:model==='b'?{find:'missing anchor',replace:'no match'}:{find:'0xabaabb',replace:'0x00aabb'}
             return {message:{content:JSON.stringify(proposal?{edits:[change]}:{name:'Nova '+model,bio:'Hi',look:'fox',color:'#ff0088'})}}
           }
         }}`,
@@ -69,19 +76,43 @@ async function test() {
     assert.equal(await game.evaluate(() => calls.length), 3)
     assert.equal(await game.evaluate(() => calls[2].includes('0xabaabb')), true)
     assert.equal(await game.evaluate(() => calls[2].includes('no match')), false)
+    await game.click('#close')
+    await game.click('#boardButton')
+    await game.fill('#taskText', 'Adjust the dawn fog')
+    await game.selectOption('#kind', 'permanent')
+    await game.click('#boardForm button')
+    await game.click('[data-limit="1"]')
+    await game.click('#tasks [data-result]')
+    await game.click('#studioOutput')
+    assert.equal(await game.inputValue('#goal'), 'Adjust the dawn fog')
+    assert.match(await game.inputValue('#taskContext'), /sunrise palette/)
+    assert.equal(await game.evaluate(() => calls.length), 3)
+    await game.evaluate(() => (window.rejectReview = true))
+    await game.click('#writeCode')
+    await game.locator('#draftProgress').filter({ hasText: 'unresolved' }).waitFor()
+    assert.equal(await game.isVisible('#reviewCode'), false)
+    assert.equal(uploads.length, 0)
+    await game.evaluate(() => (window.rejectReview = false))
+    await game.click('#writeCode')
+    await game.waitForSelector('#reviewCode:visible')
+    const reviews = await game.evaluate(() => window.reviews)
+    assert.equal(reviews.length, 4)
+    assert(reviews.every((r) => r.model === 'b' && r.text.includes('sunrise palette')))
+    assert(reviews[2].text.includes('0x00aabb'))
+    assert(reviews[3].text.includes('0xaa00ee'))
     await game.screenshot({ path: 'target/launch/studio.jpg' })
     await game.click('#reviewCode')
     await review.waitForSelector('#review:visible')
-    assert.match(await review.textContent('#diff'), /0x00aabb/)
+    assert.match(await review.textContent('#diff'), /0xaa00ee/)
     assert.equal(uploads.length, 0)
     await review.screenshot({ path: 'target/launch/review-studio.jpg' })
     await review.click('#submit')
     await review.waitForSelector('#status a')
     assert.equal(uploads.length, 1)
-    assert(uploads[0].content.includes('0x00aabb'))
+    assert(uploads[0].content.includes('0xaa00ee'))
     assert.deepEqual(errors, [])
     console.log(
-      'PASS paired Studio, three models, invalid edit skipped, diff, explicit approval and mock draft PR',
+      'PASS task output to Studio, independent review, revision, failed review blocked, diff, explicit approval and mock draft PR',
     )
   } finally {
     server.close()

@@ -7,21 +7,25 @@ all players in a future release.
 
 ## Open a session
 
-1. In a trusted checkout of the private Clelie repo on your Mac, open
-   **Crew Studio.command**. It fetches main and starts the review page on
-   loopback. You need Node 22.12+, Git and a signed-in GitHub CLI with write
-   access to `Ismail-Mokoena/clelie`. Keep this page and Terminal open.
-2. Pick a source area. **Open Puter game** opens the hosted game. For a Mac
-   crew, start Walk 3D first, choose **Use my Mac host instead** and paste
-   its private loopback URL into the local page. Both routes require a build
-   that includes Studio. The regular game and guest invites lack the
-   maintainer pairing. Keep your local URLs private.
-3. Meet your models. Click **Studio**, inspect **Source shared with the
-   crew**, and give a precise goal, such as “Give each cloud bank a
-   different drift speed while respecting reduced motion.” Drafting sends
-   the selected section and goal to your joined models in turn. Calls may
-   cost money. Each sees earlier accepted edits and can pass. Stop discards
-   the draft, but a call in progress may still incur charges.
+1. Finish or stop any existing task worker before starting a second one.
+   Open **Crew Studio.command** from the trusted private checkout on your
+   Mac. The launcher fetches main for comparison, builds the checked-out
+   CLI, and starts a local game and review page. You need Cargo, Node
+   22.12+, Git and a signed-in GitHub CLI with write access to
+   `red-dra/clelie`. Keep this page and Terminal open.
+2. Pick a source area and choose **Open local game**. Meet your models.
+   The new game uses the default local journal. A worker already running in
+   another host stays under that host's control. Opening Studio never starts
+   model work. Keep the local URLs private.
+3. In **Outputs**, pick a saved answer and **Prepare a draft PR from this
+   task**. Inspect the goal, editable excerpt and source before choosing
+   **Draft and review**. At least two joined models are needed. One reviews
+   the proposed code separately from its authors. If challenged, the last
+   author gets one revision and the reviewer checks the revised code.
+   Unresolved objections block that draft. Each run uses at most one call
+   per joined model plus two for revision and review. These calls are
+   separate from the task pass budget and may cost money. **Stop** discards
+   the draft, but an in-flight call may still incur charges.
 4. **Send edits to my Mac for review** returns the proposed edits to the
    review tab. Check every line before selecting **Open draft pull request**.
    Creating the draft writes to a fresh `crew/` branch. The GitHub account
@@ -30,13 +34,20 @@ all players in a future release.
 5. Stop the local review server with Control-C. Reopen the launcher for a
    fresh base if main has changed.
 
+For a standalone proposal without the task review cycle, open **Studio**
+and enter a goal directly. For an existing Studio-enabled Mac host or hosted
+game, run `node distribution/studio/server.mjs` after fetching main and
+select the matching pairing option. Guest invites cannot pair.
+
 ## Review and release
 
 A proposal is limited to one selected JavaScript section. The local process
 reapplies literal edits to the fetched base, rejects ambiguous matches,
 checks JavaScript syntax without execution and displays a diff. It accepts
 only the ID of that exact diff for submission. Credentials stay with the GitHub
-CLI. Game code and models never receive the repository credential.
+CLI. Game code and models never receive the repository credential. The
+publisher checks the private repository ID before writing and verifies
+the returned draft, base, branch and head commit before showing a PR link.
 
 **Read the whole diff before running any proposed code.** Syntax checks
 cannot detect unsafe behavior, broken gameplay, shader errors or regressions.

@@ -1,12 +1,13 @@
 import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
+import { createInterface } from 'node:readline'
 import { pathToFileURL } from 'node:url'
 import { areas } from '../../docs/aether/proposal.js'
 import { selectArea, review, submit } from './review.mjs'
 
-export async function launch(publish = submit) {
+export async function launch(publish = submit, localHost = null) {
   const root = '/' + randomUUID() + '/'
   let snapshot, proposal, origin
   const server = createServer(async (req, res) => {
@@ -29,11 +30,11 @@ export async function launch(publish = submit) {
         return reply(200, readFileSync(new URL('./index.html', import.meta.url)), 'text/html')
       if (path === 'client.js')
         return reply(200, readFileSync(new URL('./client.js', import.meta.url)), 'text/javascript')
-      if (path === 'areas')
-        return reply(
-          200,
-          Object.entries(areas).map(([area, [label]]) => [area, label]),
-        )
+      if (path === 'setup')
+        return reply(200, {
+          areas: Object.entries(areas).map(([area, [label]]) => [area, label]),
+          localHost,
+        })
       return fail()
     }
     if (
@@ -76,8 +77,26 @@ export async function launch(publish = submit) {
   return { server, url: origin + root }
 }
 
+// Start only the trusted checkout build on an explicit maintainer launch.
+// Keep its private URL out of command arguments, browser history on the review
+// origin, game messages, and logs. Opening the host does not start a worker.
+async function localGame() {
+  const child = spawn('./target/debug/clelie', ['world', 'explore'], {
+    stdio: ['ignore', 'pipe', 'inherit'],
+  })
+  process.once('exit', () => child.kill())
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, () => process.exit())
+  child.once('exit', () => process.exit())
+  const lines = createInterface({ input: child.stdout })
+  for await (const line of lines) {
+    const host = line.match(/http:\/\/127\.0\.0\.1:\d+\/[0-9a-f-]{36}\//)
+    if (host) return host[0]
+  }
+  throw Error('Start the local game with Crew Studio.command.')
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { url } = await launch()
+  const { url } = await launch(submit, process.argv.includes('--local') ? await localGame() : null)
   console.log('Local review only. Stop with Ctrl+C.\n' + url)
   if (process.platform === 'darwin') execFile('open', [url])
 }
