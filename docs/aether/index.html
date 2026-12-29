@@ -455,10 +455,14 @@ function meter(){
 function row(j){
  return '<button class="out" data-site="'+j.site.id+'"><canvas data-art="'+j.plan.id+'"></canvas><div>'+esc(j.title||j.plan.name)+'<small>'+j.site.name+' · '+j.lead.name+' · '+(phases[j.phase]||'Queued')+'</small></div></button>'
 }
-function bindRows(el){previews(el);el.querySelectorAll('[data-site]').forEach(b=>b.onclick=()=>{const s=sites[+b.dataset.site];s.job?inspect(s.job):picker(s.id)})}
+function bindRows(el){
+ if(window.isles?.renderMarkdown) for(const message of el.querySelectorAll('.traceMessage')){
+  window.isles.renderMarkdown(message,message.textContent)
+ }
+ previews(el);el.querySelectorAll('[data-site]').forEach(b=>b.onclick=()=>{const s=sites[+b.dataset.site];s.job?inspect(s.job):picker(s.id)})}
 function listing(all=false){
  if(tab==='outputs')return modelOutputs.map(item=>'<button class="out" data-result="'+item.id+'">'+icon('list')+'<div>'+esc(item.text.slice(0,90))+'<small>'+esc(item.author)+' · Pass '+item.passes+'</small></div></button>').join('')+outputs.map(row).join('')||'<p>No finished outputs yet.</p>'
- return events.slice(0,all?120:18).map(e=>'<div class="entry"><i class="dot" style="--c:'+e.color+'"></i><time>'+e.time+'</time><b>'+esc(e.by)+'</b>'+esc(e.msg)+'</div>').join('')
+ return events.slice(0,all?120:18).map(e=>'<div class="entry"><i class="dot" style="--c:'+e.color+'"></i><time>'+e.time+'</time><b>'+esc(e.by)+'</b><div class="traceMessage">'+esc(e.msg)+'</div></div>').join('')
 }
 function feed(){$('num').textContent=outputs.length+modelOutputs.length;$('feed').innerHTML=listing();bindRows($('feed'))}
 for(const mode of ['trace','outputs'])$(mode).onclick=()=>{

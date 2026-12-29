@@ -3,6 +3,7 @@ import { modelControls, previewTasks } from './models.js'
 import { TaskBoard, IslandSession, UsagePanel } from './board.js'
 import { SocialRoom, GuestSession, visiting } from './room.js'
 import { View, toWorld, toMap } from './scene.js'
+import { renderMarkdown } from './markdown.js'
 
 // The map owns the crew, tasks, chat, and buildings. Walking is a second camera
 // on the same simulation. Only movement input is different in this view.
@@ -291,6 +292,7 @@ class WalkController {
 }
 
 window.isles = visiting ? new GuestSession() : new IslandSession()
+window.isles.renderMarkdown = renderMarkdown
 window.prepareCrew = async () => {
   if (window.aetherCopy) return
   const { Characters } = await import('./characters.js')

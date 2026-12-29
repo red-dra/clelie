@@ -182,11 +182,56 @@
   color: var(--mint);
   margin: 6px 0;
 }
-#tasks pre {
-  white-space: pre-wrap;
-  font: inherit;
-  color: #c2ccdf;
+#tasks details { min-width: 0; }
+#tasks details[open] > .markdown { margin: 12px 0; font-size: 13px; }
+#dlg:has(#answer), #dlg:has(#reader .traceMessage) {
+  width: min(810px, 95vw);
+  max-height: 90dvh;
 }
+.markdown {
+  min-width: 0;
+  color: #d2dcf1;
+  line-height: 1.58;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.markdown :is(h2,h3,h4,h5,h6) { margin: 1.3em 0 .5em; line-height: 1.32; color: #f2f6ff; font-size: 1.1em; }
+.markdown :is(h2,h3) { font-size: 1.24em; }
+.markdown strong, #crewReply .markdown strong { font-weight: 680; color: #f4f7ff; }
+.markdown p, #taskLayout .markdown p { font-size: inherit; line-height: inherit; color: inherit; margin: .65em 0; }
+.markdown :is(ul,ol) { padding-left: 1.5em; margin: .65em 0; }
+.markdown li + li { margin-top: .3em; }
+.markdown li::marker, .markdown a { color: var(--mint); }
+.markdown blockquote {
+  margin: .85em 0;
+  padding: .7em 1em;
+  background: #6ce6d409;
+  border-left: 3px solid #6ce6d492;
+  border-radius: 0 9px 9px 0;
+}
+.markdown hr { border: 0; border-top: 1px solid var(--stroke); margin: 1.3em 0; }
+.markdown code { font: .91em/1.5 ui-monospace,monospace; color: #b2f9ed; }
+.markdown :not(pre) > code { padding: .1em .28em; background: #070d1d99; border-radius: 4px; }
+.markdown .tableScroll {
+  margin: .9em 0;
+  overflow-x: auto;
+  border: 1px solid var(--stroke);
+  border-radius: 10px;
+}
+.markdown table { width: 100%; border-collapse: collapse; font-size: .94em; }
+.markdown th, .markdown td {
+  padding: .65em .85em;
+  text-align: left;
+  min-width: 8em;
+  vertical-align: top;
+  border-bottom: 1px solid var(--stroke);
+}
+.markdown th { background: #6ce6d410; color: var(--mint); }
+.markdown tbody tr:nth-child(even) { background: #ffffff04; }
+.markdown tbody tr:last-child td { border: 0; }
+.markdown > :first-child, .markdown blockquote > :first-child { margin-top: 0; }
+.markdown > :last-child, .markdown blockquote > :last-child { margin-bottom: 0; }
 @media (max-width: 1100px) {
   header {
     gap: 10px;
@@ -274,13 +319,7 @@
 #liveActivity small {
   color: #cee5ec;
 }
-#answer {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font: inherit;
-  line-height: 1.65;
-  color: #e1ecff;
-}
+#answer { margin: 18px 0; font-size: 15px; }
 #subject {
   overflow-wrap: anywhere;
   margin: 12px 0;
@@ -460,6 +499,7 @@
 }
 #crewReply [role=status] {
   flex:1;
+  min-width:0;
   max-height:min(22dvh,180px);
   overflow:auto;
   white-space:pre-wrap;
@@ -470,14 +510,15 @@
 #world:has(#crewReply:not([hidden])) #guide { visibility:hidden }
 
 #crewReply small:not(:empty) { display:block; color:var(--soft); margin-bottom:5px }
-#crewReply pre {
+.markdown pre {
   margin:4px 0;
   padding:10px;
   border-radius:8px;
   background:#090d1d;
   color:#d2fff6;
   font:13px/1.5 ui-monospace,monospace;
-  white-space:pre-wrap;
+  overflow-x:auto;
+  white-space:pre;
 }
 .entry { white-space:pre-wrap }
 

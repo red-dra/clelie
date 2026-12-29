@@ -1,3 +1,4 @@
+import { renderMarkdown } from './markdown.js'
 import { request } from './board.js'
 
 const looks = { comet: 1, fox: 2, crystal: 3 }
@@ -98,18 +99,7 @@ export class Characters {
     reply.querySelector('strong').textContent = who
     reply.querySelector('small').textContent = detail
     const body = reply.querySelector('[role=status] div')
-    body.replaceChildren()
-    // Preserve indentation and treat every byte of provider output as plain text.
-    const fence = '```'
-    message.split(fence).forEach((part, index) => {
-      if (index % 2 === 0) {
-        body.append(part)
-        return
-      }
-      const code = document.createElement('pre')
-      code.textContent = part.replace(/^[\w.+-]*\r?\n/, '').trimEnd()
-      body.append(code)
-    })
+    renderMarkdown(body, message)
     reply.hidden = false
     reply.querySelector('[role=status]').scrollTop = 0
   }
@@ -320,7 +310,9 @@ export class Characters {
         const note = document.createElement('details')
         const label = document.createElement('summary')
         label.textContent = this.actor(from)?.name || from
-        note.append(label, message)
+        const result = document.createElement('div')
+        renderMarkdown(result, message)
+        note.append(label, result)
         $('crewReply').querySelector('[role=status] div').append(note)
       }
       if (!id && window.isles.evolution) {
