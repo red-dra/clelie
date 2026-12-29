@@ -132,7 +132,8 @@ exports.verify = async (browser, host, d, requests) => {
     await page.waitForSelector('#approveBrief:visible')
     const path = d + '/library-world/' + (await page.textContent('#briefPath'))
     assert.equal(await page.inputValue('#briefText'), fs.readFileSync(path, 'utf8'))
-    const fromDisk = 'Check dawn contrast from the bridge.'
+    const fromDisk =
+      '## Direction\n\n- Check **dawn** contrast from the bridge.\n\n|Check|Target|\n|---|---|\n|Path|Visible|\n\n<img src=x onerror=alert(1)>'
     fs.writeFileSync(path, fromDisk)
     await page.click('#approveBrief')
     await page.locator('#workNote').filter({ hasText: 'changed on disk' }).waitFor()
@@ -140,8 +141,17 @@ exports.verify = async (browser, host, d, requests) => {
     await review.click()
     await page.waitForSelector('#approveBrief:visible')
     assert.equal(await page.inputValue('#briefText'), fromDisk)
-    const approved = 'Keep the island paths visible at dawn. Verify the skyline from Port Helix.'
+    assert.equal(await page.isVisible('#briefText'), false)
+    assert.equal(await page.innerText('#briefPreview h3'), 'Direction')
+    assert.equal(await page.innerText('#briefPreview li strong'), 'dawn')
+    assert.equal(await page.locator('#briefPreview td').count(), 2)
+    assert.equal(await page.locator('#briefPreview img').count(), 0)
+    const approved =
+      'Keep the island paths **visible** at dawn. Verify the skyline from Port Helix.'
+    await page.click('#editBrief')
     await page.fill('#briefText', approved)
+    await page.click('#editBrief')
+    assert.equal(await page.innerText('#briefPreview strong'), 'visible')
     await page.screenshot({ path: 'target/brief-review.jpg' })
     await page.click('#approveBrief')
     await page.waitForSelector('#boardForm')
@@ -159,8 +169,13 @@ exports.verify = async (browser, host, d, requests) => {
     await guided.locator('[data-workspace=files]').click()
     await page.locator('#fileSteps button').nth(4).waitFor()
     assert.match(await page.innerText('#fileBody'), /Ready for review/)
+    assert.equal(
+      await page.getAttribute('#workDelivery a:last-child', 'href'),
+      'https://github.com/red-dra/clelie/pull/80/commits',
+    )
+    assert.equal(await page.locator('#saveFile,#publishReport').count(), 0)
     await page.click('#fileSteps button:text-is("Brief")')
-    assert((await page.innerText('#fileBody')).includes(approved))
+    assert((await page.innerText('#fileBody')).includes(approved.replaceAll('**', '')))
     await page.click('#fileSteps button:text-is("Edits")')
     assert.match(await page.innerText('#fileBody'), /0x00aabb/)
     await page.click('#fileSteps button:text-is("Review")')
@@ -171,6 +186,36 @@ exports.verify = async (browser, host, d, requests) => {
     assert((await page.innerText('#fileBody')).includes(sha))
     assert(await page.locator('#dlg').evaluate((d) => d.scrollWidth <= d.clientWidth + 1))
     assert.equal(requests.length - before, 5)
+    await page.click('#toTasks')
+    const explanation = page.locator('#tasks article').filter({ hasText: 'Explain release' })
+    await explanation.locator('[data-result]').click()
+    await page.waitForSelector('#publishReport')
+    assert.equal(writes(), 9)
+    await page.click('#publishReport')
+    await page.locator('#workDelivery a').first().waitFor()
+    assert.equal(
+      await page.getAttribute('#workDelivery a:last-child', 'href'),
+      'https://github.com/red-dra/clelie/commit/' + 'a'.repeat(40),
+    )
+    assert.equal(writes(), 12)
+    assert.equal(requests.length - before, 5)
+    await open()
+    await explanation.locator('.taskPR').waitFor()
+    assert.equal(
+      await explanation.locator('.taskPR').getAttribute('href'),
+      'https://github.com/red-dra/clelie/pull/81',
+    )
+    await explanation.locator('[data-workspace=files]').click()
+    await page.locator('#workDelivery a').first().waitFor()
+    assert.equal(await page.locator('#saveFile,#publishReport').count(), 0)
+    assert.equal(
+      await page.getAttribute('#workDelivery a:first-child', 'href'),
+      'https://github.com/red-dra/clelie/pull/81',
+    )
+    assert(await page.locator('#dlg').evaluate((d) => d.scrollWidth <= d.clientWidth + 1))
+    console.log(
+      'PASS Markdown preview, report-only PR, verified commit and durable delivery on mobile',
+    )
     console.log(
       'PASS brief gate, disk edits, stale approval rejection, scoped handoff and five inspectable files',
     )
@@ -213,6 +258,7 @@ function fixture() {
     if (path === '-play') return output({ full_name: 'red-dra/clelie-play', private: false })
     if (path.endsWith('/git/ref/heads/main')) return output({ object: { sha } })
     if (path.startsWith('/pulls?')) return output([])
+    if (path.startsWith('/git/matching-refs/heads/crew/report-')) return output([])
     if (path === '-play/contents/README.md?ref=' + sha)
       return output({
         type: 'file',
@@ -224,8 +270,18 @@ function fixture() {
   }
   const body = JSON.parse(fs.readFileSync(0, 'utf8'))
   fs.appendFileSync(file, path + '\n')
-  if (path === '/git/refs' && body.sha === sha && body.ref.startsWith('refs/heads/crew/sky-'))
+  if (
+    path === '/git/refs' &&
+    body.sha === sha &&
+    /^refs\/heads\/crew\/(sky|report)-/.test(body.ref)
+  )
     return output({})
+  if (
+    /^\/contents\/docs\/research\/[a-f0-9]{20}\.md$/.test(path) &&
+    Buffer.from(body.content, 'base64').toString().includes('**World library**') &&
+    !body.sha
+  )
+    return output({ commit: { sha: 'a'.repeat(40) }, content: { path: path.slice(10) } })
   if (
     path === '/contents/docs/aether/scene.js' &&
     Buffer.from(body.content, 'base64').toString().includes('0x00aabb')
@@ -237,7 +293,11 @@ function fixture() {
       state: 'open',
       draft: false,
       base: { repo, ref: 'main', sha },
-      head: { repo, ref: body.head, sha: 'fixed' },
+      head: {
+        repo,
+        ref: body.head,
+        sha: body.head.startsWith('crew/report-') ? 'a'.repeat(40) : 'fixed',
+      },
     })
   process.exit(1)
 }

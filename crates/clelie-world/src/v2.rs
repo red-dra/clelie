@@ -45,6 +45,7 @@ enum Event {
     TaskProposed { actor: Actor, task: u64, text: String, #[serde(default)] mode: Mode,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")] guided: bool },
     TaskBrief { task: u64, brief: Option<workspace::Brief> },
+    ReportPublished { task: u64, pass: u64, receipt: workspace::Receipt },
     TaskControl { task: u64, action: Control },
     IslandSaved { layout: isles::Layout },
     TaskClaimed { actor: Actor, task: u64 },
@@ -81,6 +82,7 @@ struct Task {
     guided: bool,
     brief: Option<workspace::Brief>,
     pulls: Vec<u64>,
+    deliveries: Vec<workspace::Delivery>,
     event: u64,
     revision: u64,
     last_pass: Option<u64>,
@@ -140,7 +142,8 @@ impl State {
                             }
                             item.revision = record.id;
                             item.last_pass = Some(record.id);
-                            item.result = Some(text.clone());
+                            item.result = Some(workspace::document(text).to_owned());
+                            item.deliveries.push(workspace::Delivery { reply: record.id, pull: *pull, commit: None });
                             if pull.is_none() && model != "Crew Studio" {
                                 item.discussion = Some(record.id);
                             }
@@ -175,13 +178,16 @@ impl State {
                 let item = self.tasks.get_mut(task).context("Unknown task")?;
                 item.apply_brief(brief, record.id)?;
             }
+            Event::ReportPublished { task, pass, receipt } => {
+                self.apply_report(*task, *pass, receipt)?;
+            }
             Event::TaskProposed { actor, task, text, mode, guided } => {
                 ensure!(*actor == Actor::Human || *actor == Actor::Atlas, "only Human or Atlas may propose a task");
                 ensure!(*task == next_task_id(self), "task ID is not the next ID");
                 validate_text(text)?;
                 self.tasks.insert(*task, Task {
                     guided: *guided, brief: None,
-                    pulls: Vec::new(),
+                    pulls: Vec::new(), deliveries: Vec::new(),
                     event: record.id, revision: record.id, last_pass: None,
                     mode: *mode, paused: false, archived: false, passes: 0,
                     text: text.clone(), phase: TaskPhase::Open, result: None, discussion: None,
@@ -497,6 +503,8 @@ pub fn snapshot(dir: &Path) -> Result<Snapshot> {
                 Event::Reply { parent, text, .. } => format!("You replied to #{parent}  ·  {text}"),
                 Event::IslandSaved { layout } => format!("Aether Isles · {} projects saved", layout.projects.len()),
                 Event::TaskControl { task, action } => format!("{action:?} task #{task}"),
+                Event::ReportPublished { task, pass, receipt } =>
+                    format!("Task #{task} · pass {pass} report · PR #{}", receipt.pull),
                 Event::TaskBrief { task, brief } => format!("Task #{task} · {}", match brief {
                     None => "New brief requested",
                     Some(b) if b.approved => "Brief approved",

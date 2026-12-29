@@ -2,6 +2,7 @@
 // in the game. The host checks the reservation before every call and write.
 import { createInterface } from 'node:readline'
 import { runTask } from './library.mjs'
+import { publishReport } from './review.mjs'
 
 const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]()
 const emit = (data) => process.stdout.write(JSON.stringify(data) + '\n')
@@ -19,11 +20,14 @@ async function request(data) {
 }
 
 try {
-  const result = await runTask(await receive(), {
-    send: ({ slot, brief }) => request({ op: 'model', slot, brief }),
-    guard: () => request({ op: 'guard' }),
-    status: (message) => emit({ op: 'stage', message }),
-  })
+  const job = await receive()
+  const result = Object.hasOwn(job, 'report')
+    ? await publishReport(job.report)
+    : await runTask(job, {
+        send: ({ slot, brief }) => request({ op: 'model', slot, brief }),
+        guard: () => request({ op: 'guard' }),
+        status: (message) => emit({ op: 'stage', message }),
+      })
   emit({ op: 'result', ...result })
 } catch (error) {
   const message =

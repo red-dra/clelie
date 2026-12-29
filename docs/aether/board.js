@@ -53,7 +53,11 @@ async function post(command, endpoint, signal) {
     signal: ['talk', 'character', 'design'].includes(command.op)
       ? signal
       : AbortSignal.timeout(
-          command.op === 'chatgpt' ? 470000 : command.op === 'share' ? 36000 : 8000,
+          ['chatgpt', 'publish_report'].includes(command.op)
+            ? 470000
+            : command.op === 'share'
+              ? 36000
+              : 8000,
         ),
   })
   if (!response.ok) throw new Error('World server disconnected')
@@ -510,12 +514,14 @@ class ModelActivity {
     if (!item) return
     show(
       'Model output',
-      '<small id="byline"></small><h3 id="subject"></h3><div id="answer"></div><button class="ghost" id="returnBoard">Task board</button>',
+      '<small id="byline"></small><h3 id="subject"></h3><div id="answer"></div><div id="workDelivery"></div><button class="ghost" id="returnBoard">Task board</button>',
     )
     $('byline').textContent =
       '#' + id + ' · ' + [item.author, ...item.peers].join(' + ') + ' · Pass ' + item.passes
     $('subject').textContent = item.text
     renderMarkdown($('answer'), item.result)
+    if (item.delivery)
+      this.board.workspace.delivery($('workDelivery'), item.delivery, id, item.passes)
     addProposalControl(item)
     $('returnBoard').onclick = () => this.board.show()
     if (window.isles.studio) {
@@ -550,7 +556,7 @@ class ModelActivity {
       log('Task #' + b.active, b.progress || 'Started model work', '#79f5df')
     }
     const latest = b.items.filter((i) => i.result).sort((a, b) => b.last_pass - a.last_pass)
-    const signature = latest.map((i) => i.last_pass).join(',')
+    const signature = latest.map((i) => [i.last_pass, i.delivery?.pull].join('/')).join(',')
     if (signature === this.signature) return
     this.signature = signature
     modelOutputs.splice(0, modelOutputs.length, ...latest)
@@ -666,7 +672,7 @@ export class TaskBoard {
                     <summary>World library · 2 repositories</summary>
                     <p><a href="https://github.com/red-dra/clelie" target="_blank" rel="noopener noreferrer">clelie ↗</a> · Game source, tests and reviewed PRs</p>
                     <p><a href="https://github.com/red-dra/clelie-play" target="_blank" rel="noopener noreferrer">clelie-play ↗</a> · Release guide and site, read only</p>
-                    <p>Passes read merged main. Source excerpts go to your selected models. Only you approve, merge and release changes.</p>
+                    <p>Research searches selected files on the main branch of these two repositories. Your models receive matching excerpts. There is no general web search. You approve, merge and release changes.</p>
                   </details>
                 </div>
                 <div id="runState" role="status"></div>
@@ -774,7 +780,9 @@ export class TaskBoard {
         ? 'Answer tasks without reading or changing repositories.'
         : access === 'research' || b.models.length < 2
           ? 'Read merged code and release notes. ' +
-            (access === 'auto' ? 'Select at least two models to open PRs.' : 'No changes or PRs.')
+            (access === 'auto'
+              ? 'Select two models for code PRs.'
+              : 'The crew only reads. You can publish a report from View output.')
           : 'Questions get answers. For game changes, the crew can open one ready PR per pass after independent review and tests.'
     const log = b.log || []
     $('taskLog').hidden = !log.length

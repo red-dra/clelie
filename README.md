@@ -175,9 +175,16 @@ release stay with you.
 
 For an editable checkpoint, select **Review a brief before work starts**
 when assigning a task. This uses an extra crew round. Review the direction
-and acceptance check in **Tasks**, then approve and queue delivery.
-Permanent tasks can reuse a brief. **Work files** shows the saved stages
-for each completed pass. See the [task workspace guide](docs/aether/workflow/CONTEXT.md)
+and acceptance check in **Tasks**. Use **Edit Markdown** and **Preview**
+before approving. Permanent tasks can reuse a brief. **Work files** shows
+the saved stages for each completed pass.
+
+To submit a finished report from the linked Mac checkout, open **View output**
+or **Work files → Delivery**. Review the text for private details, then choose
+**Commit report & open PR**. This adds the Markdown document to the private
+repository and links the verified commit and ready PR to the task. It uses
+no model calls. Game changes still follow the automatic code review process.
+See the [task workspace guide](docs/aether/workflow/CONTEXT.md)
 for editing the Markdown instructions and handling private source files.
 
 Use **Evolve** to give joined characters a goal or bring over a group reply

@@ -29,6 +29,11 @@ brief checkpoint is separate from independent code review and PR approval.
    publication adds a PR badge. These badges stay on the task after later
    passes and restarts. A merge becomes available for research on the next
    pass. Rebuilding and releasing the game are separate steps.
+6. For a completed answer without a PR, you can submit the report yourself
+   through **View output → Commit report & open PR**. Use **Work files → Delivery**
+   for a previous pass. Review the Markdown for private information first.
+   This action sends only the final report, including any citations or source
+   snippets in that report. It makes no model calls and leaves game code alone.
 
 ## Maintainer setup
 
@@ -69,6 +74,11 @@ fetch missing Git objects without updating the worktree. Models receive
 task context, selected excerpts and the section they are editing. This can
 send private source to the providers selected for the run.
 
+The library has no general web search or browser. If a literal lookup misses
+in a gameplay file, the helper checks the other island, controls, signals and
+circuit files at the same commit. The citation identifies the actual match.
+Embedded image data is excluded from excerpts.
+
 - **red-dra/clelie** supplies game source, tests and documentation. Ready
   PRs target its private main branch. The editable sections cover sky,
   terrain, architecture, landmarks, movement, materials, gameplay rules and
@@ -104,6 +114,12 @@ Only the local publisher uses GitHub CLI credentials. It verifies the
 private repository ID and main revision, writes a fresh `crew/` branch and
 checks the resulting PR's open and ready state, repository, base, branch
 and commit. The signed-in GitHub account is the author.
+
+For reports, the publisher reads the selected answer from the private journal.
+The document goes to `docs/research/<content-id>.md`. The same report uses
+the same branch on retry. Recovery checks the single added file and its exact
+contents before using an existing commit. The saved receipt belongs to the
+original pass. It does not advance the queue or replace the crew's discussion.
 
 **Read the entire diff before running changes in a real game.** Inspect
 data access and compatibility, test with isolated accounts, and check

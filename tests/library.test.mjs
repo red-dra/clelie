@@ -7,7 +7,13 @@ import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { WorldLibrary, runTask } from '../distribution/studio/library.mjs'
 import { contract } from '../distribution/studio/workflow.mjs'
-import { mainRevision, repository, selectArea, review } from '../distribution/studio/review.mjs'
+import {
+  mainRevision,
+  repository,
+  selectArea,
+  review,
+  publishReport,
+} from '../distribution/studio/review.mjs'
 import { validate } from '../distribution/studio/validate.mjs'
 import { revise } from '../docs/aether/proposal.js'
 
@@ -110,6 +116,89 @@ function fixture({ sha = main, pulls = [] } = {}) {
   }
   return { library: new WorldLibrary(call), log, merge: (next) => (sha = next) }
 }
+
+test('island names and actions resolve across gameplay files without leaving pinned main', async () => {
+  const { library, log } = fixture()
+  for (const [key, find] of [
+    ['controls', 'Launch shuttle'],
+    ['circuit', 'Port Helix'],
+  ]) {
+    const hit = await library.read({ key, find })
+    assert.equal(hit.path, 'docs/aether/index.html')
+    assert(hit.text.includes(find))
+    assert(library.notes.at(-1).includes('/blob/' + main + '/' + hit.path + '#L' + hit.line))
+  }
+  assert((await library.read({ key: 'circuit', find: 'no-such-location-on-any-island' })).missing)
+  assert.equal(library.notes.length, 2)
+  const terrain = await library.read({ key: 'islands', find: 'id="terrain"' })
+  assert(terrain.text.includes('[embedded image]'))
+  assert(!terrain.text.includes(';base64,'))
+  assert.deepEqual(log, ['', 'git/ref/heads/main'])
+})
+
+test('report publication resumes an interrupted write, verifies the exact diff and never duplicates a PR', async () => {
+  const report = '# Island review\n\nVerified observations.'
+  const commit = 'a'.repeat(40)
+  const writes = []
+  let branch,
+    path,
+    content,
+    pr,
+    extra = false
+  const call = (route, method, body) => {
+    if (!route) return repo
+    if (route === 'git/ref/heads/main') return head(main)
+    if (route.startsWith('pulls?')) return pr ? [pr] : []
+    if (route.startsWith('git/matching-refs/')) return branch ? [branch] : []
+    if (route === 'git/refs') {
+      writes.push(route)
+      branch = { ref: body.ref, object: { sha: body.sha } }
+      throw Error('Lost response after branch write')
+    }
+    if (method === 'PUT') {
+      writes.push(route)
+      assert.equal(body.sha, undefined)
+      content = body.content
+      path = route.slice(9)
+      branch.object.sha = commit
+      throw Error('Lost response after commit')
+    }
+    if (route === 'compare/' + main + '...' + commit)
+      return { ahead_by: 1, files: [{ filename: path, status: 'added' }, ...(extra ? [{}] : [])] }
+    if (route === 'contents/' + path + '?ref=' + commit)
+      return { path, content, type: 'file', encoding: 'base64' }
+    if (route === 'pulls') {
+      writes.push(route)
+      pr = {
+        number: 25,
+        state: 'open',
+        draft: body.draft,
+        head: { repo, ref: body.head, sha: commit },
+        base: { repo, ref: body.base, sha: main },
+      }
+      throw Error('Lost response after PR')
+    }
+    throw Error('Unexpected route ' + route)
+  }
+  const retry = () => assert.rejects(publishReport(report, call), /could not be verified/)
+  await retry()
+  await retry()
+  assert.match(path, /^docs\/research\/[a-f0-9]{20}\.md$/)
+  assert.equal(Buffer.from(content, 'base64').toString(), report + '\n')
+  extra = true
+  await retry()
+  extra = false
+  const original = content
+  content = Buffer.from('other').toString('base64')
+  await retry()
+  content = original
+  assert.equal(writes.length, 2)
+  await retry()
+  assert.deepEqual(await publishReport(report, call), { pull: 25, commit })
+  pr.draft = true
+  await retry()
+  assert.deepEqual(writes, ['git/refs', 'contents/' + path, 'pulls'])
+})
 
 test('missing merged objects are fetched without changing the checked-out file or branch', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'clelie-merge-'))

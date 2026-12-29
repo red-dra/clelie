@@ -6,9 +6,10 @@ This is the map of the task stages. The game host owns the queue, model selectio
 
 1. Open **Tasks** with **T**. Add a one-time or permanent task. To steer the work before delivery, check **Review a brief before work starts**. Leave it off to use the ordinary flow.
 2. Start the worker. A brief uses one run slot and an extra crew round, which can cost money. It makes no GitHub calls. A waiting brief leaves the queue available to other tasks. The worker stops if the brief is the only work left.
-3. Select **Review brief**. Clarify the intended result and give a check the crew can perform. Choose **Approve & queue**. **Queue a new brief** requests a new planning round. A running worker can take queued work immediately. Otherwise choose the desired access and run budget.
+3. Select **Review brief** to see the formatted direction and acceptance check. Use **Edit Markdown** to revise it and **Preview** to check the result. Choose **Approve & queue**. **Queue a new brief** requests a new planning round. A running worker can take queued work immediately. Otherwise choose the desired access and run budget.
 4. For permanent work, **Reuse this brief for future passes** keeps the same direction until you edit or replace it. Leave it unchecked for a fresh review each cycle. **Edit brief** can correct a saved direction without paying for a new plan.
-5. After completion, open **Work files**, select a pass, then select a stage. Download individual files if useful. Only a verified publication adds a PR badge on the task. Approving a brief never approves or merges a PR.
+5. After completion, open **Work files**, select a pass, then select a stage. **Delivery** shows the final Markdown and links to any verified PR and its commits. Approving a brief never approves or merges a PR.
+6. On the linked Mac host, open **View output** for the latest report or **Delivery** for a previous pass. Check the full text for private information. **Commit report & open PR** publishes just that report as a Markdown document in the private game repository. The crew still needs **Auto** to change game code. Research and Answers runs cannot publish by themselves.
 
 For example, give the crew a goal of improving dawn visibility. In the brief, specify that the player should see the next bridge from Port Helix and still distinguish the path at night. Inspect the research links, compare revisions, and check the reviewer's finding against those two conditions. A smoke test alone cannot judge visibility.
 
@@ -46,7 +47,7 @@ The default private root is `~/.clelie/world/workspaces/task-<id>/pass-<n>/`. Wi
 - The host rechecks `approved.md` against the journal before use. If it changed, use **Edit brief** to confirm the intended version. Approval records never come from model messages or edited files.
 - On delivery the local host exports applicable files including `sources.json`, `edits.json`, `reviews.json` and `result.md`. They may contain private source. Inspect them before sharing. The journal remains authoritative. Archiving hides a task and its files from the board and leaves the local records on disk.
 - The hosted edition keeps at most five completed passes per task in the browser profile. Archiving removes those records. No private workspace ships inside a game export. Each selected provider can receive the data used for its stage.
-- Use the updated host for a world after enabling brief review. Earlier versions cannot replay the new review events.
+- Use the updated host for a world after enabling brief review or submitting reports. Earlier versions cannot replay the new journal events.
 
 ## Why this design
 

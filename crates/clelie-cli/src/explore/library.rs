@@ -85,14 +85,8 @@ async fn send(pipe: &mut tokio::process::ChildStdin, value: Value) -> Result<()>
     Ok(())
 }
 
-async fn consult(
-    app: &App,
-    root: &Path,
-    pass: &mut board::Pass,
-    access: Access,
-    world: Option<&characters::WorldView>,
-) -> Result<Option<Outcome>> {
-    let mut child = tokio::process::Command::new("node")
+fn helper(root: &Path) -> Result<tokio::process::Child> {
+    tokio::process::Command::new("node")
         .arg("distribution/studio/task.mjs")
         .current_dir(root)
         .stdin(Stdio::piped())
@@ -100,7 +94,40 @@ async fn consult(
         .stderr(Stdio::null())
         .kill_on_drop(true)
         .spawn()
-        .context("Start the world library with Node 22.12 or newer.")?;
+        .context("Start the world library with Node 22.12 or newer.")
+}
+
+pub(super) async fn publish_report(dir: &Path, task: u64, pass: u64, reply: u64) -> Result<Value> {
+    let root = checkout().context("World library unavailable.")?;
+    let report = workspace::report(dir, task, pass, reply)?;
+    let mut child = helper(&root)?;
+    let mut input = child.stdin.take().context("Library input unavailable")?;
+    send(&mut input, json!({"report":report})).await?;
+    drop(input);
+    let output = child.wait_with_output().await?;
+    ensure!(
+        output.status.success(),
+        "Publication interrupted. Check GitHub before retrying."
+    );
+    let response: Value =
+        serde_json::from_slice(&output.stdout).context("Invalid publisher response")?;
+    if let Some(error) = response["message"].as_str() {
+        bail!("{error}");
+    }
+    ensure!(response["op"] == "result", "Missing GitHub receipt");
+    let receipt = serde_json::from_value(response.clone()).context("Invalid GitHub receipt")?;
+    workspace::record_report(dir, task, pass, &report, receipt)?;
+    Ok(response)
+}
+
+async fn consult(
+    app: &App,
+    root: &Path,
+    pass: &mut board::Pass,
+    access: Access,
+    world: Option<&characters::WorldView>,
+) -> Result<Option<Outcome>> {
+    let mut child = helper(root)?;
     let mut input = child.stdin.take().context("Library input unavailable")?;
     let mut lines =
         BufReader::new(child.stdout.take().context("Library output unavailable")?).lines();
@@ -300,7 +327,7 @@ pub(super) async fn work(
                     );
                 }
                 references_text = references(citations);
-                if let Some(reason) = warning {
+                if let Some(reason) = warning.filter(|s| !s.trim().is_empty()) {
                     references_text.push_str(&format!("\n\n**No PR submitted.** {reason}"));
                 }
                 app.runner.lock().await.message = format!("Answering task #{}", pass.id);

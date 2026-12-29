@@ -1,7 +1,7 @@
 // The only code allowed to write to GitHub. This runs locally in Node.
 // Paths, destination and branch names never come from game or model data.
 import { execFileSync, spawnSync, execFile } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -138,32 +138,90 @@ export async function submit(proposal, call = api, beforeWrite = () => {}) {
   await beforeWrite()
   const head = 'crew/' + area + '-' + id.slice(0, 12)
   const title = 'Aether Isles · ' + name
+  const body =
+    'Submitted through Clelie Crew Studio. Changes are confined to ' +
+    path +
+    '. ' +
+    (test
+      ? 'The crew independently reviewed the final revision. Automated checks compared the edited section and recognized signatures and screened for restricted identifiers. These checks cannot establish safety. An isolated JavaScriptCore smoke test passed — ' +
+        test +
+        '.'
+      : 'JavaScript syntax checked without executing the proposal.') +
+    '\n\n- [ ] Inspect the full diff and review behavior, access to data and save compatibility.\n- [ ] Test the game with isolated credentials, check performance and include before/after captures for visual changes.\n- [ ] Approve and merge for the next release. No deployment is triggered here.'
+  const { pull } = await publishFile(call, { base, head, title, path, blob, content, body })
+  return 'https://github.com/' + repository + '/pull/' + pull
+}
+
+// Reports use the same private repository, ready PR checks and single-file
+// publisher as game edits. The report path is derived from its contents.
+export async function publishReport(text, call = api) {
+  if (typeof text !== 'string' || !text.trim() || Buffer.byteLength(text) > 65536)
+    throw Error('Missing or oversized task report.')
+  const content = text.trimEnd() + '\n'
+  const id = createHash('sha256').update(content).digest('hex').slice(0, 20)
+  const base = await sourceHead(call, true)
+  const head = 'crew/report-' + id
+  const path = 'docs/research/' + id + '.md'
+  const heading = content.match(/^# ([^\n]{1,95})\n/)?.[1]
+  const title = 'Crew report · ' + (heading?.replace(/[@#]/g, '').trim() || 'Aether Isles')
+  const body =
+    'The maintainer submitted a completed task report from Aether Isles. This PR adds one Markdown document. Recommendations and proposed tests still need review. No game code or releases are changed.'
+  return publishFile(call, { base, head, title, path, content, body })
+}
+
+// A dropped connection can leave a branch, a commit, or a ready PR. Only
+// resume a single addition with exactly the report the owner inspected.
+async function recoverReport(call, { base, head, path, content }) {
+  const previous = await call(
+    'pulls?state=all&base=main&head=' + encodeURIComponent('red-dra:' + head),
+  )
+  if (!Array.isArray(previous) || previous.length > 1) throw Error('Unexpected PR history.')
+  const pr = previous[0]
+  const refs = await call('git/matching-refs/heads/' + head)
+  if (!Array.isArray(refs)) throw Error('Unexpected refs.')
+  const branch = refs.find((r) => r.ref === 'refs/heads/' + head)
+  if (!branch && !pr) return {}
+  const commit = branch?.object?.sha
+  if (!pr && commit === base) return { branch: true }
+  if (!/^[0-9a-f]{40}$/.test(commit)) throw Error('Missing report commit.')
+  const diff = await call('compare/' + base + '...' + commit)
+  if (
+    diff.ahead_by !== 1 ||
+    diff.files?.length !== 1 ||
+    diff.files[0].filename !== path ||
+    diff.files[0].status !== 'added'
+  )
+    throw Error('Unexpected report changes.')
+  const file = await call('contents/' + path + '?ref=' + commit)
+  if (
+    file.type !== 'file' ||
+    file.encoding !== 'base64' ||
+    file.path !== path ||
+    Buffer.from(file.content, 'base64').toString() !== content
+  )
+    throw Error('Report changed.')
+  return { branch: true, commit, pr }
+}
+
+async function publishFile(call, file) {
+  const { base, head, title, path, blob, content, body } = file
   try {
-    await call('git/refs', 'POST', { ref: 'refs/heads/' + head, sha: base })
-    const written = await call('contents/' + path, 'PUT', {
-      sha: blob,
-      branch: head,
-      message: title,
-      content: Buffer.from(content).toString('base64'),
-    })
-    const commit = written.commit?.sha
-    if (!commit || written.content?.path !== path) throw Error('Unexpected commit.')
-    const pr = await call('pulls', 'POST', {
-      base: 'main',
-      head,
-      title,
-      draft: false,
-      body:
-        'Submitted through Clelie Crew Studio. Changes are confined to ' +
-        path +
-        '. ' +
-        (test
-          ? 'The crew independently reviewed the final revision. Automated checks compared the edited section and recognized signatures and screened for restricted identifiers. These checks cannot establish safety. An isolated JavaScriptCore smoke test passed — ' +
-            test +
-            '.'
-          : 'JavaScript syntax checked without executing the proposal.') +
-        '\n\n- [ ] Inspect the full diff and review behavior, access to data and save compatibility.\n- [ ] Test the game with isolated credentials, check performance and include before/after captures for visual changes.\n- [ ] Approve and merge for the next release. No deployment is triggered here.',
-    })
+    const prior = blob ? {} : await recoverReport(call, file)
+    if (!prior.branch) await call('git/refs', 'POST', { ref: 'refs/heads/' + head, sha: base })
+    let commit = prior.commit
+    if (!commit) {
+      const written = await call('contents/' + path, 'PUT', {
+        ...(blob ? { sha: blob } : {}),
+        branch: head,
+        message: title,
+        content: Buffer.from(content).toString('base64'),
+      })
+      commit = written.commit?.sha
+      if (!commit || written.content?.path !== path || (!blob && !/^[0-9a-f]{40}$/.test(commit)))
+        throw Error('Unexpected commit.')
+    }
+    const pr =
+      prior.pr || (await call('pulls', 'POST', { base: 'main', head, title, draft: false, body }))
     if (
       !Number.isSafeInteger(pr.number) ||
       pr.number < 1 ||
@@ -177,7 +235,7 @@ export async function submit(proposal, call = api, beforeWrite = () => {}) {
       pr.head.sha !== commit
     )
       throw Error('Unexpected GitHub response.')
-    return 'https://github.com/' + repository + '/pull/' + pr.number
+    return { pull: pr.number, commit }
   } catch {
     throw Error(
       'Ready PR could not be verified. Check branch ' + head + ' on GitHub before retrying.',

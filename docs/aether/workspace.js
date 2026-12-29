@@ -13,8 +13,7 @@ const node = (tag, text) => {
   return element
 }
 
-// The download always contains the original artifact. Render snippets as
-// literal text, even if they include HTML or Markdown.
+// Keep source snippets literal, even if they contain HTML or Markdown.
 function displayFile(content, file) {
   if (file.name.endsWith('.md')) return renderMarkdown(content, file.text)
   try {
@@ -132,8 +131,10 @@ export class TaskWorkspace {
       item,
       pending ? 'Review brief' : 'Approved brief',
       '<small id="briefBy"></small><p id="briefPath"></p>' +
-        '<label for="briefText">Direction and acceptance check</label>' +
-        '<textarea id="briefText" rows="9" disabled></textarea>' +
+        '<div class="briefHeader"><strong id="briefTitle">Direction and acceptance check</strong>' +
+        '<button class="ghost" id="editBrief" aria-controls="briefPreview briefText" disabled>Edit Markdown</button></div>' +
+        '<div id="briefPreview" aria-labelledby="briefTitle"></div>' +
+        '<textarea aria-labelledby="briefTitle" id="briefText" rows="12" hidden></textarea>' +
         '<label class="reviewOption" hidden id="reuseRow"><input type="checkbox" id="reuseBrief"> Reuse this brief for future passes</label>' +
         '<p id="reviewHint"></p><button class="primary" id="approveBrief" hidden>Approve &amp; queue</button>' +
         '<button id="replan" class="ghost">Queue a new brief</button>',
@@ -169,7 +170,18 @@ export class TaskWorkspace {
         path || (board.local ? 'Saved in this browser' : 'Approved in this world')
       const saved = this.unsaved.get(key)
       field.value = saved?.original === text ? saved.value : text
-      field.disabled = false
+      const preview = $('briefPreview'),
+        edit = $('editBrief')
+      const display = (editing) => {
+        field.hidden = !editing
+        preview.hidden = editing
+        edit.textContent = editing ? 'Preview' : 'Edit Markdown'
+        if (editing) field.focus()
+        else renderMarkdown(preview, field.value)
+      }
+      edit.disabled = false
+      edit.onclick = () => display(field.hidden)
+      display(false)
       const approve = $('approveBrief')
       if (!pending) approve.textContent = 'Save revised brief'
       $('reuseBrief').checked = item.brief.reuse
@@ -196,14 +208,14 @@ export class TaskWorkspace {
     const panel = this.show(
       item,
       'Work files',
-      '<div class="between"><select aria-label="Completed pass" id="workPass"></select><button id="saveFile" class="ghost" disabled>Download file ↓</button></div>' +
-        '<p id="workPath"></p><nav id="fileSteps" aria-label="Stage"></nav><div id="fileBody"></div>',
+      '<select aria-label="Completed pass" id="workPass"></select>' +
+        '<p id="workPath"></p><nav id="fileSteps" aria-label="Stage"></nav><div id="fileBody"></div><div id="workDelivery"></div>',
     )
     const menu = $('workPass'),
       steps = $('fileSteps'),
       body = $('fileBody'),
       note = $('workNote'),
-      save = $('saveFile')
+      delivery = $('workDelivery')
     const passes = this.board.local
       ? item.history.map((h) => h.pass)
       : Array.from({ length: item.passes }, (_, i) => i + 1)
@@ -213,7 +225,7 @@ export class TaskWorkspace {
       const current = ++generation
       steps.replaceChildren()
       body.replaceChildren()
-      save.disabled = true
+      delivery.replaceChildren()
       note.textContent = 'Loading…'
       try {
         const pass = Number(menu.value)
@@ -233,14 +245,9 @@ export class TaskWorkspace {
             const content = node('div', '')
             body.append(content)
             displayFile(content, file)
-            save.disabled = false
-            save.onclick = () => {
-              const link = document.createElement('a')
-              link.href = URL.createObjectURL(new Blob([file.text], { type: 'text/plain' }))
-              link.download = 'task-' + item.id + '-pass-' + pass + '-' + file.name
-              link.click()
-              setTimeout(() => URL.revokeObjectURL(link.href), 1000)
-            }
+            delivery.replaceChildren()
+            if (file.stage === '05-delivery' && result.delivery)
+              this.delivery(delivery, result.delivery, item.id, pass)
           }
           steps.append(tab)
         }
@@ -251,5 +258,54 @@ export class TaskWorkspace {
     }
     menu.onchange = load
     load()
+  }
+
+  delivery(container, result, task, pass) {
+    const repo = 'https://github.com/red-dra/clelie'
+    if (result.pull) {
+      const link = (text, path) => {
+        const a = node('a', text)
+        a.href = repo + path
+        a.target = '_blank'
+        a.rel = 'noopener noreferrer'
+        container.append(a)
+      }
+      const pr = '/pull/' + result.pull
+      link('Open PR #' + result.pull + ' ↗', pr)
+      if (result.commit)
+        link('Commit ' + result.commit.slice(0, 7) + ' ↗', '/commit/' + result.commit)
+      else link('View commits ↗', pr + '/commits')
+      return
+    }
+    if (!this.board.data.library || !result.reply) return
+    const publish = node('button', 'Commit report & open PR')
+    publish.id = 'publishReport'
+    publish.className = 'primary'
+    const status = node(
+      'p',
+      'Check the report above for private details. Only this Markdown goes to red-dra/clelie for review. No game code changes.',
+    )
+    status.setAttribute('role', 'status')
+    container.append(status, publish)
+    publish.onclick = async () => {
+      publish.disabled = true
+      status.textContent = 'Committing the report and verifying the pull request…'
+      try {
+        const receipt = await this.board.inspect({
+          op: 'publish_report',
+          task,
+          pass,
+          reply: result.reply,
+        })
+        Object.assign(result, { pull: receipt.pull, commit: receipt.commit })
+        this.board.sync()
+        if (!publish.isConnected) return
+        container.replaceChildren()
+        this.delivery(container, receipt, task, pass)
+      } catch (error) {
+        status.textContent = error.message
+        publish.disabled = false
+      }
+    }
   }
 }

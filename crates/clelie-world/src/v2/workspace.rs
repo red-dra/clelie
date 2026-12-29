@@ -280,15 +280,103 @@ impl Artifacts {
     }
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Receipt {
+    pub pull: u64,
+    pub commit: String,
+}
+
+// Only the immutable reply for this pass may be published. The client
+// identifies what was previewed, never a path, destination or replacement text.
+#[derive(Clone, Debug, Serialize)]
+pub struct Delivery {
+    pub(super) reply: u64,
+    pub(super) pull: Option<u64>,
+    pub(super) commit: Option<String>,
+}
+
+// Older library answers carried a blank publication warning. Omit that
+// status from the document while keeping the original journal intact.
+pub(super) fn document(text: &str) -> &str {
+    text.strip_suffix("\n\n**No PR submitted.**")
+        .unwrap_or(text)
+}
+
+impl State {
+    fn delivery(&self, task: u64, pass: u64) -> Result<(&Delivery, &str)> {
+        let item = self.tasks.get(&task).context("Unknown task")?;
+        ensure!(
+            item.mode != Mode::Local && (1..=item.passes).contains(&pass),
+            "Unknown task pass"
+        );
+        let delivery = &item.deliveries[(pass - 1) as usize];
+        let Event::ModelReply { text, .. } = &self.events[delivery.reply as usize] else {
+            anyhow::bail!("Missing delivery")
+        };
+        Ok((delivery, document(text)))
+    }
+
+    pub(super) fn apply_report(&mut self, task: u64, pass: u64, receipt: &Receipt) -> Result<()> {
+        ensure!(
+            receipt.pull > 0
+                && receipt.commit.len() == 40
+                && receipt.commit.bytes().all(|b| b.is_ascii_hexdigit()),
+            "Invalid GitHub receipt"
+        );
+        ensure!(
+            self.delivery(task, pass)?.0.pull.is_none(),
+            "Already published"
+        );
+        let item = self.tasks.get_mut(&task).context("Unknown task")?;
+        let delivery = &mut item.deliveries[(pass - 1) as usize];
+        delivery.pull = Some(receipt.pull);
+        delivery.commit = Some(receipt.commit.clone());
+        if !item.pulls.contains(&receipt.pull) {
+            item.pulls.push(receipt.pull);
+        }
+        Ok(())
+    }
+}
+
+pub fn report(dir: &Path, task: u64, pass: u64, reply: u64) -> Result<String> {
+    let state = read_only(dir)?;
+    let (delivery, text) = state.delivery(task, pass)?;
+    ensure!(
+        !state.tasks[&task].archived && delivery.reply == reply,
+        "Reopen the completed pass."
+    );
+    ensure!(
+        delivery.pull.is_none(),
+        "Already published. Reopen the pass for the link."
+    );
+    Ok(text.to_owned())
+}
+
+pub fn record_report(dir: &Path, task: u64, pass: u64, text: &str, receipt: Receipt) -> Result<()> {
+    let mut journal = Journal::open(dir)?;
+    let (original, saved) = journal.state.delivery(task, pass)?;
+    ensure!(saved == text, "Delivery changed. Check GitHub.");
+    if original.pull == Some(receipt.pull) && original.commit.as_ref() == Some(&receipt.commit) {
+        return Ok(());
+    }
+    journal.append(Event::ReportPublished {
+        task,
+        pass,
+        receipt,
+    })?;
+    Ok(())
+}
+
 pub fn files(dir: &Path, task: u64, pass: u64) -> Result<Value> {
     let state = read_only(dir)?;
-    let item = state.tasks.get(&task).context("Unknown task")?;
-    ensure!(
-        !item.archived && item.mode != Mode::Local && (1..=item.passes).contains(&pass),
-        "Unknown task pass"
-    );
+    let (delivery, text) = state.delivery(task, pass)?;
+    ensure!(!state.tasks[&task].archived, "Archived task");
     let mut files = Vec::new();
     for (stage, name) in STAGES {
+        if stage == "05-delivery" {
+            files.push(json!({"stage":stage,"name":name,"text":text}));
+            continue;
+        }
         let result = output(dir, task, pass, stage, false).and_then(|folder| read(&folder, name));
         match result {
             Ok(text) => files.push(json!({"stage":stage,"name":name,"text":text})),
@@ -301,7 +389,10 @@ pub fn files(dir: &Path, task: u64, pass: u64) -> Result<Value> {
             Err(e) => return Err(e),
         }
     }
-    Ok(json!({"files":files,"path":format!("workspaces/task-{task}/pass-{pass}")}))
+    Ok(
+        json!({"files":files,"path":format!("workspaces/task-{task}/pass-{pass}"),
+        "delivery":delivery}),
+    )
 }
 
 #[cfg(test)]
@@ -356,6 +447,49 @@ mod tests {
         assert!(files(&dir, 1, 2).is_err());
         control(&dir, 1, Control::Archive)?;
         assert!(files(&dir, 1, 1).is_err());
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn report_uses_the_reviewed_pass_and_preserves_task_progress() -> Result<()> {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        add(&dir, "Report".into(), Mode::Permanent)?;
+        let first = claim(&dir, true)?.unwrap().question.publish(
+            &dir,
+            "a".into(),
+            vec![],
+            "# Findings\n\n**No PR submitted.**",
+        )?;
+        let second = claim(&dir, true)?.unwrap().question.with_pull(12).publish(
+            &dir,
+            "b".into(),
+            vec![],
+            "Game PR",
+        )?;
+        let file = output(&dir, 1, 1, "05-delivery", false)?.join("result.md");
+        fs::write(file, "Do not publish this edit")?;
+        assert_eq!(files(&dir, 1, 1)?["files"][0]["text"], "# Findings");
+        assert_eq!(report(&dir, 1, 1, first)?, "# Findings");
+        assert!(report(&dir, 1, 1, second).is_err());
+        assert!(report(&dir, 1, 2, second).is_err());
+        assert!(report(&dir, 1, 0, first).is_err());
+        let receipt = Receipt {
+            pull: 31,
+            commit: "a".repeat(40),
+        };
+        assert!(record_report(&dir, 1, 1, "Changed", receipt.clone()).is_err());
+        for _ in 0..2 {
+            record_report(&dir, 1, 1, "# Findings", receipt.clone())?;
+        }
+        assert!(report(&dir, 1, 1, first).is_err());
+        let item = &list(&dir)?[0];
+        assert_eq!(item.passes, 2);
+        assert_eq!(item.revision, second);
+        assert_eq!(item.result.as_deref(), Some("Game PR"));
+        assert_eq!(item.pulls, [12, 31]);
+        assert_eq!(files(&dir, 1, 1)?["delivery"]["commit"], receipt.commit);
+        assert_eq!(files(&dir, 1, 2)?["delivery"]["pull"], 12);
         fs::remove_dir_all(dir)?;
         Ok(())
     }

@@ -32,6 +32,9 @@ const catalog = {
   releaseStyles: 'style.css',
 }
 const libraryFor = (key) => (key.startsWith('release') ? release : repository)
+// Place names and actions may be declared separately from their handlers.
+// On a literal miss keep the same pin, catalog and one-excerpt budget.
+const gameplay = ['islands', 'signals', 'circuit', 'controls']
 const verified = (sha) => {
   if (!/^[0-9a-f]{40}$/.test(sha)) throw Error('No verified main revision.')
   return sha
@@ -85,6 +88,7 @@ export class WorldLibrary {
     this.call = call
     this.pin = pin
     this.sources = new Map()
+    this.documents = new Map()
     this.notes = []
   }
 
@@ -109,30 +113,40 @@ export class WorldLibrary {
   async read(request) {
     if (!validRead(request)) throw Error('Invalid library reference.')
     const { key, find } = request
-    const path = catalog[key]
     const repo = libraryFor(key)
     const sha = await this.main(repo)
-    let text
-    if (repo === repository) {
-      text = execFileSync('git', ['show', sha + ':' + path], {
-        encoding: 'utf8',
-        maxBuffer: 512 * 1024,
-      })
-    } else {
-      const file = await this.call('contents/' + path + '?ref=' + sha, 'GET', undefined, repo)
-      if (
-        file.type !== 'file' ||
-        file.path !== path ||
-        file.encoding !== 'base64' ||
-        file.size > 100000
-      )
-        throw Error('Unexpected release document.')
-      text = Buffer.from(file.content, 'base64').toString('utf8')
+    const candidates = gameplay.includes(key) ? [key, ...gameplay.filter((k) => k !== key)] : [key]
+    for (const candidate of candidates) {
+      const path = catalog[candidate]
+      if (!this.documents.has(candidate))
+        this.documents.set(candidate, await this.document(repo, sha, path))
+      const part = excerpt(this.documents.get(candidate), find)
+      if (!part) continue
+      this.cite(repo, sha, path, part.line)
+      return { key, path, ...part }
     }
-    const part = excerpt(text, find)
-    if (!part) return { key, missing: true }
-    this.cite(repo, sha, path, part.line)
-    return { key, path, ...part }
+    return { key, missing: true }
+  }
+
+  async document(repo, sha, path) {
+    if (repo === repository) {
+      // The island page embeds an 8 MB terrain image. Keep source line
+      // numbers intact without searching or sending the image to a model.
+      const text = execFileSync('git', ['show', sha + ':' + path], {
+        encoding: 'utf8',
+        maxBuffer: path === catalog.islands ? 16 * 1024 * 1024 : 512 * 1024,
+      })
+      return text.replace(/data:image\/[\w.+-]+;base64,[a-z0-9+/=]+/gi, '[embedded image]')
+    }
+    const file = await this.call('contents/' + path + '?ref=' + sha, 'GET', undefined, repo)
+    if (
+      file.type !== 'file' ||
+      file.path !== path ||
+      file.encoding !== 'base64' ||
+      file.size > 100000
+    )
+      throw Error('Unexpected release document.')
+    return Buffer.from(file.content, 'base64').toString('utf8')
   }
 
   cite(repo, sha, path, line) {

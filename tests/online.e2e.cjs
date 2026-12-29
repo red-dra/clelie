@@ -261,7 +261,11 @@ async function test() {
         calls.every((c) => c.messages.at(-1).content.includes('Crew brief')),
       ),
     )
-    await page.fill('#briefText', 'Keep the garden entrance visible')
+    await page.waitForSelector('#briefPreview.markdown')
+    await page.click('#editBrief')
+    await page.fill('#briefText', 'Keep the **garden entrance** visible')
+    await page.click('#editBrief')
+    assert.equal(await page.innerText('#briefPreview strong'), 'garden entrance')
     await page.click('#approveBrief')
     await page.click('[data-limit="1"]')
     await page
@@ -269,6 +273,8 @@ async function test() {
       .filter({ hasText: 'Design a garden view' })
       .locator('[data-workspace=files]')
       .click()
+    await page.waitForSelector('#fileBody .markdown')
+    assert.equal(await page.locator('#publishReport,#saveFile').count(), 0)
     await page.click('#fileSteps button:text-is("Brief")')
     assert.match(await page.innerText('#fileBody'), /garden entrance/)
     assert.equal(await page.evaluate(() => calls.length), 8)
