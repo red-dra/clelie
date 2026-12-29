@@ -313,7 +313,7 @@ export class UsagePanel {
       button.setAttribute('aria-pressed', String(this.scope === button.dataset.scope))
     const seconds = this.scope === 'request' ? usage.duration : usage.elapsed
     const phase = $('usagePanel').querySelector('.usagePhase')
-    phase.classList.toggle('working', !!usage.running)
+    phase.classList.toggle('working', !!usage.running || !!board.other_worker?.active)
     const waiting = usage.request.waiting
     phase.querySelector('b').textContent = waiting.length
       ? 'Thinking · ' + (waiting.length > 1 ? waiting.length + ' models' : waiting[0])
@@ -322,6 +322,12 @@ export class UsagePanel {
         (usage.running && !usage.owner ? ' · ' + usage.running + ' running' : '')
     phase.querySelector('time').textContent =
       Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
+    if (board.other_worker && !usage.running) {
+      const { port, active } = board.other_worker
+      phase.querySelector('b').textContent =
+        (active ? 'Task #' + active : 'Worker') + (port ? ' · Port ' + port : ' · Other window')
+      phase.querySelector('time').textContent = 'Local usage'
+    }
     const tokens = total.tokens
     const counts = [
       ['Input', tokens.input_tokens],
@@ -395,8 +401,10 @@ export class UsagePanel {
 const pending = (item) => item.status === 'queued' || item.status === 'permanent'
 
 function taskStatus(item, board) {
+  if (item.id === board.other_worker?.active) return 'running in another window'
   if (item.id === board.active) return board.running ? 'running' : 'stopping'
   if (!pending(item)) return item.status
+  if (board.other_worker) return 'queued in another window'
   if (!board.models.length) return 'needs models'
   return board.running ? 'queued' : 'worker off'
 }
@@ -414,7 +422,12 @@ function workerStatus(b) {
   const continuous = b.items.some((item) => item.status === 'permanent')
   let label = b.message || 'Worker off'
   let hint = ''
-  if (b.running) {
+  if (b.other_worker) {
+    const { port, active } = b.other_worker
+    const host = port ? 'port ' + port : 'another Clelie window'
+    label = (active ? 'Task #' + active + ' running on ' : 'Worker on ') + host
+    hint = 'View usage or stop work in that window. Finished passes appear here.'
+  } else if (b.running) {
     label = b.progress || b.message
     hint = budgetLabel(b.remaining)
   } else if (b.active) {
@@ -423,7 +436,7 @@ function workerStatus(b) {
     if (!b.models.length) hint = 'Connect models to start'
     else hint = continuous ? 'Choose Run until stopped to repeat' : 'Choose a run to start'
   }
-  return { waiting, continuous, label, hint }
+  return { waiting, continuous, label, hint, on: b.running || !!b.other_worker }
 }
 
 class ModelActivity {
@@ -460,7 +473,7 @@ class ModelActivity {
       board.show()
       $('taskText').value = text
       $('taskText').focus()
-      $('feedback').textContent = board.data?.running
+      $('feedback').textContent = board.status?.on
         ? 'Adding will queue live work.'
         : 'Add your task, then start live work.'
     })
@@ -490,13 +503,13 @@ class ModelActivity {
   }
   render(b, previous, status) {
     if (b.usage) this.usage.render(b)
-    const task = b.items.find((item) => item.id === b.active)
+    const task = b.items.find((item) => item.id === (b.active ?? b.other_worker?.active))
     const button = $('liveActivity')
-    button.toggleAttribute('data-idle', !b.running)
-    button.hidden = !b.running && !status.waiting && !b.active
+    button.toggleAttribute('data-idle', !status.on)
+    button.hidden = !status.on && !status.waiting && !b.active
     button.querySelector('b').textContent = task
       ? '#' + task.id + ' · ' + task.text
-      : b.running
+      : status.on
         ? 'Model worker'
         : 'Worker off · ' + status.waiting + ' waiting'
     button.querySelector('small').textContent =
@@ -550,14 +563,14 @@ export class TaskBoard {
       this.status = workerStatus(board)
       this.activity.render(board, this.data, this.status)
       this.data = board
-      this.button.classList.toggle('live', board.running)
-      this.button.querySelector('span').textContent = board.running
+      this.button.classList.toggle('live', this.status.on)
+      this.button.querySelector('span').textContent = this.status.on
         ? 'Tasks · On'
         : this.status.waiting
           ? 'Tasks · Off'
           : 'Tasks'
-      this.ui.footer.textContent = board.running
-        ? 'Live board · ' + board.message
+      this.ui.footer.textContent = this.status.on
+        ? 'Live board · ' + this.status.label
         : this.local
           ? board.models.length
             ? 'Live crew · Tasks off'
@@ -625,7 +638,7 @@ export class TaskBoard {
       ) {
         if (field.value.trim() === text) field.value = ''
         if ($('to').value === 'models' && $('msg').value.trim() === text) $('msg').value = ''
-        $('feedback').textContent = this.data.running
+        $('feedback').textContent = this.status.on
           ? 'Added to the live queue'
           : this.local
             ? this.local.temporary
@@ -657,22 +670,22 @@ export class TaskBoard {
 
   refresh() {
     const b = this.data
-    const { waiting, continuous, label, hint } = this.status
+    const { waiting, continuous, label, hint, on } = this.status
     const count = b.models.length
-    $('boardForm').querySelector('button').textContent = b.running ? 'Queue task' : 'Save task'
-    $('boardJoin').hidden = !!count || b.running
+    $('boardForm').querySelector('button').textContent = on ? 'Queue task' : 'Save task'
+    $('boardJoin').hidden = !!count || on
     $('boardJoin').textContent =
       this.local && window.isles.characters?.live ? 'Meet your models' : 'Models / Sign in'
-    $('roster').hidden = !count
+    $('roster').hidden = !count || !!b.other_worker
     $('roster').querySelector('summary').textContent = this.local
       ? count + ' of ' + (window.aetherOnline.members?.length || 0) + ' models joined'
       : count + (count === 1 ? ' model selected' : ' models selected')
     $('roster').querySelector('p').textContent = b.models.join('  +  ')
-    $('runOptions').hidden = b.running || !!b.active || !count || !waiting
+    $('runOptions').hidden = on || !!b.active || !count || !waiting
     $('runOptions').querySelector('[data-limit="0"]').hidden = !!this.local && !continuous
     $('workToggle').hidden = !b.running
     $('runState').textContent = [label, hint].filter(Boolean).join(' · ')
-    const signature = JSON.stringify([b.items, b.active, b.running, count])
+    const signature = JSON.stringify([b.items, b.active, b.running, b.other_worker, count])
     if (signature === this.rendered) return
     this.rendered = signature
     const expanded = new Set(

@@ -191,6 +191,11 @@ clelie world tasks
   response first. Permanent tasks rotate when the queue is clear, with 60 seconds
   between permanent passes. Each gets up to the last 8,000 characters of its prior
   answer and the usual Town Square context. Separate CLI chats run independently.
+- Walk 3D and Crew Studio can share the same local board. Only one host can
+  run it at a time, including during the wait between passes. Other windows
+  show the active task and the host port. Check usage or select **Stop worker**
+  in that host before starting another. Pausing or archiving a task in either
+  window discards its pending answer and leaves the rest of the queue intact.
 - Expand **Latest output** to read a result. Pause, resume or archive tasks as
   needed. **Stop worker** stops all live work on this server. Closing the tab or
   pausing the simulation leaves the worker running. **Ctrl+C** in the hosting

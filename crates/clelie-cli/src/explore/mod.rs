@@ -29,6 +29,7 @@ use worker::Runner;
 
 type Reply = Response<Full<Bytes>>;
 struct App {
+    port: u16,
     dir: PathBuf,
     traces: PathBuf,
     registry: CardRegistry,
@@ -191,9 +192,15 @@ impl App {
             Command::Stop => self.runner.lock().await.stop(),
         }
         let runner = self.runner.lock().await;
+        let other = if runner.enabled {
+            None
+        } else {
+            board::other_worker(&self.dir)?
+        };
         Ok(json!({
             "usage": self.usage.snapshot(),
             "items": board::list(&self.dir)?, "models": self.models,
+            "other_worker": other.filter(|owner| owner.port != self.port),
             "progress":runner.active.map(|_|runner.progress.status()),
             "running": runner.enabled, "active": runner.active,
             "remaining": runner.remaining, "message": runner.message,
@@ -422,6 +429,7 @@ impl Host {
         let host = listener.local_addr()?.to_string();
         let app = Arc::new(Owner::new(
             App {
+                port: listener.local_addr()?.port(),
                 dir,
                 traces,
                 registry: disc.registry.clone(),
