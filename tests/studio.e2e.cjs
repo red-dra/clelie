@@ -14,7 +14,13 @@ async function test() {
     args: ['--enable-unsafe-swiftshader'],
   })
   const uploads = []
-  const { server, url } = await launch((proposal) => {
+  let offline = true
+  const { server, url } = await launch((proposal, _, beforeWrite) => {
+    if (offline) {
+      offline = false
+      throw Error('Preflight offline')
+    }
+    beforeWrite()
     uploads.push(proposal)
     return 'https://github.com/red-dra/clelie/pull/31'
   })
@@ -38,8 +44,17 @@ async function test() {
         window.reviews=[]
         window.puter={auth:{isSignedIn:()=>true},ai:{
           listModels:async()=>['a','b','c'].map(id=>({id})),
-          chat:async(messages,{model})=>{
+          chat:async(messages,{model,signal,max_tokens})=>{
             const text=messages.at(-1).content
+            if(text.includes('Propose a JavaScript')){
+              window.designLimit=max_tokens
+              window.designSignal=signal
+              if(window.holdDesign) return new Promise(()=>{})
+              if(window.authFailure){
+                window.authCalls++
+                throw {status:401}
+              }
+            }
             if(text.includes('Adversarially review the complete')) {
               reviews.push({model,text})
               const approve=!window.rejectReview && text.includes('0xaa00ee')
@@ -107,12 +122,62 @@ async function test() {
     assert.equal(uploads.length, 0)
     await review.screenshot({ path: 'target/launch/review-studio.jpg' })
     await review.click('#submit')
+    await review.locator('#status').filter({ hasText: 'Preflight offline' }).waitFor()
+    assert(await review.isEnabled('#submit'))
+    assert.match(await review.textContent('#diff'), /0xaa00ee/)
+    assert.equal(uploads.length, 0)
+    await review.click('#submit')
     await review.waitForSelector('#status a')
     assert.equal(uploads.length, 1)
     assert(uploads[0].content.includes('0xaa00ee'))
+    const sendDraft = async () => {
+      await game.click('#writeCode')
+      await game.click('#reviewCode')
+    }
+    await sendDraft()
+    await game.locator('#draftProgress').filter({ hasText: 'Received on your Mac' }).waitFor()
+    await sendDraft()
+    await game.locator('#draftProgress').filter({ hasText: 'Your edits are still here' }).waitFor()
+    assert(await game.isVisible('#reviewCode'))
+    await review.click('#discard')
+    await review.waitForSelector('#review', { state: 'hidden' })
+    await game.click('#reviewCode')
+    await game.locator('#draftProgress').filter({ hasText: 'Received on your Mac' }).waitFor()
+    await review.reload()
+    await review.waitForSelector('#review:visible')
+    assert.match(await review.textContent('#diff'), /0xaa00ee/)
+    assert.equal(uploads.length, 1)
+    await game.evaluate(() => {
+      window.holdDesign = true
+      window.designSignal = null
+    })
+    await game.click('#writeCode')
+    await game.waitForFunction(() => !!window.designSignal)
+    assert((await game.evaluate(() => window.designLimit)) > 1000)
+    await game.click('#writeCode')
+    await game.waitForFunction(() => window.designSignal.aborted && !window.isles.studio.running)
+    assert.equal(await game.isVisible('#reviewCode'), false)
+    await game.evaluate(() => {
+      window.holdDesign = false
+      window.authFailure = true
+      window.authCalls = 0
+    })
+    await game.click('#writeCode')
+    await game.locator('#draftProgress').filter({ hasText: 'sign in again' }).waitFor()
+    assert.equal(await game.evaluate(() => window.authCalls), 1)
+    assert.equal(
+      await game.evaluate(async () => {
+        try {
+          await window.isles.characters.send({ op: 'design', slot: 0, expected: 'wrong' })
+        } catch (error) {
+          return error.fatal
+        }
+      }),
+      true,
+    )
     assert.deepEqual(errors, [])
     console.log(
-      'PASS task output to Studio, independent review, revision, failed review blocked, diff, explicit approval and mock ready PR',
+      'PASS repeated proposal receipts, preflight retry, pending recovery, Puter stop and fatal errors, independent review and mock ready PR',
     )
   } finally {
     server.close()

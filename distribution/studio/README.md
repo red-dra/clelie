@@ -43,6 +43,19 @@ It has no web listener. Guests, hosted sessions and standard downloads
 have no publisher. The optional legacy manual diff tool is available
 to maintainers through `node distribution/studio/server.mjs`.
 
+The paired game keeps edits until the review tab confirms receipt. You can
+reuse that pair for another proposal. Submit or discard the pending diff
+before sending its replacement. Reloading the review tab recovers the pending
+diff while the local review server is running. A failed GitHub preflight
+leaves it available for retry. If main changes, inspect the reapplied diff
+before resubmitting. Once a write starts, the submission ID is spent even
+if the response is lost. Check GitHub before proposing the change again.
+
+Legacy Auto-improve reserves the crew across all its turns, including checks
+between model calls. Chat and character changes resume when it finishes.
+Local Skip waits for the host to release the specific turn. Puter Stop
+discards late output locally. The provider may still charge for work sent.
+
 ## Research and publication
 
 A rotating planner can request up to three focused excerpts from a fixed
@@ -67,13 +80,16 @@ selected model. Each library pass has up to three more planning, editing
 and review calls than the selected model count. An ordinary answer or
 research summary can also invoke the full discussion crew. The host checks
 the board reservation before calls and publication. Stale tasks, unresolved
-reviews and failed checks cannot issue a PR.
+reviews and failed checks cannot issue a PR. Later passes retain the latest
+discussion alongside the PR checkpoint. The host reduces optional context
+when necessary to fit the 20,000-byte brief without cutting reviewed code.
 
 ## Validation and release
 
 The local process reapplies literal edits to the fetched base, rejects
-ambiguous matches and checks syntax. Manual proposals stay unexecuted.
-The Tasks worker additionally checks scope and interfaces and runs a smoke
+ambiguous matches, checks syntax and section boundaries, compares signatures
+and screens for restricted browser access. These checks are heuristic.
+Manual proposals stay unexecuted. The Tasks worker also runs a smoke
 test in a fresh, time-limited JavaScriptCore process with no file, network
 or process APIs exposed to JavaScript. The scene test uses Three.js core,
 mock drawing surfaces and a mock renderer. It constructs the city, steps
@@ -101,6 +117,7 @@ cargo build --locked -p clelie-cli
 cc -Wall -Werror -framework JavaScriptCore distribution/studio/check.c -o target/debug/clelie-studio-check
 node --test tests/*.test.mjs
 node tests/studio.e2e.cjs
+IDLE_ONLY=1 node tests/aether.e2e.cjs
 LIBRARY_ONLY=1 node tests/aether.e2e.cjs
 CLELIE_BIN=target/debug/clelie node tests/aether.e2e.cjs
 ```

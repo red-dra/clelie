@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { hostCall } from '../../docs/aether/calls.js'
 import { areas, ProposalRound } from '../../docs/aether/proposal.js'
 import {
   availableAreas,
@@ -16,7 +17,7 @@ export function gameClient(host) {
   const origin = new URL(host).origin
   if (!/^http:\/\/127\.0\.0\.1:\d+\/[\da-f-]{36}\/$/.test(host))
     throw Error('Expected a private local game.')
-  return async (command, signal) => {
+  const send = async (command, signal) => {
     const response = await fetch(host + 'board', {
       method: 'POST',
       redirect: 'error',
@@ -30,6 +31,7 @@ export function gameClient(host) {
       throw Object.assign(Error(data.error), { unavailable: data.unavailable === true })
     return data
   }
+  return (command, signal) => hostCall(command, signal, send)
 }
 
 export class Improvement extends ProposalRound {
@@ -92,6 +94,15 @@ export async function publishReviewed(snapshot, result, status, step, publish = 
   if (!/^https:\/\/github\.com\/red-dra\/clelie\/pull\/[1-9]\d*$/.test(url))
     throw Error('Unverified PR link.')
   return { url, label: snapshot.name, test }
+}
+
+export function taskNotes(...entries) {
+  return (
+    entries
+      .filter(Boolean)
+      .map((text) => text.slice(-800))
+      .join('\n') || undefined
+  )
 }
 
 function checkpoint(links) {
@@ -220,10 +231,13 @@ export class Automation {
         this.current = new AbortController()
         state.currentCall = randomUUID()
         state.working = joined.find((p) => p.id === cmd.slot + 1)?.model
-        return await this.game({ ...cmd, studio: token }, this.current.signal)
+        return await this.game(
+          { ...cmd, studio: token, call: state.currentCall },
+          this.current.signal,
+        )
       } catch (e) {
         if (cancelled()) throw Error('Stopped.')
-        if (this.current?.signal.aborted) throw Error('Cancelled by the maintainer.')
+        if (this.current?.signal.aborted && !e.fatal) throw Error('Cancelled by the maintainer.')
         // Only model failures are recoverable. Never bypass a lease or transport error.
         throw Object.assign(e, { fatal: !this.current || !e.unavailable })
       } finally {
@@ -250,7 +264,14 @@ export class Automation {
         const round = new Improvement({
           goal: task.text,
           limit: callsPerPass,
-          task: { pass, notes: task.result?.slice(-800) },
+          task: {
+            pass,
+            notes: taskNotes(
+              task.discussion,
+              task.result,
+              state.links.length && checkpoint(state.links),
+            ),
+          },
           send,
           status,
           cancelled,
@@ -274,7 +295,6 @@ export class Automation {
         // Save verified links even if Stop arrived while GitHub was writing.
         const report = checkpoint(state.links)
         await this.game({ op: 'studio_step', token, report })
-        task.result = report
       }
       status('Finished · ' + state.links.length + ' ready for review.')
     } finally {

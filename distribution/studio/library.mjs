@@ -3,7 +3,7 @@
 import { execFileSync } from 'node:child_process'
 import { areas } from '../../docs/aether/proposal.js'
 import { api, repository, sourceHead, openAreas, selectArea } from './review.mjs'
-import { Improvement, publishReviewed } from './automation.mjs'
+import { Improvement, publishReviewed, taskNotes } from './automation.mjs'
 import { checkRuntime } from './validate.mjs'
 
 const release = 'red-dra/clelie-play'
@@ -165,7 +165,7 @@ export async function runTask(job, { send, status, guard, library = new WorldLib
   const writable = job.access === 'auto' && joined.length >= 2
   const round = new Improvement({
     goal: job.text,
-    task: { pass: job.passes, notes: job.previous?.slice(-800) },
+    task: { pass: job.passes, notes: taskNotes(job.discussion, job.previous) },
     limit: joined.length + 3,
     send,
     status,

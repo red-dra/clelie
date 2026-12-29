@@ -6,6 +6,7 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { areas, section, revise } from '../../docs/aether/proposal.js'
+import { checkScope } from './validate.mjs'
 
 export const repository = 'red-dra/clelie'
 const repositoryId = 1503745311
@@ -72,6 +73,7 @@ export function review(snapshot, changes) {
   const text = changes.reduce(revise, snapshot.code)
   if (text === snapshot.code) throw Error('No change.')
   const content = checkedSource(snapshot, text)
+  checkScope({ snapshot, content }, text)
   const dir = mkdtempSync(join(tmpdir(), 'clelie-review-'))
   try {
     writeFileSync(join(dir, 'original.js'), snapshot.source)
@@ -109,7 +111,7 @@ export async function sourceHead(call = api, write = false) {
 
 export async function availableAreas(base, call = api) {
   if ((await sourceHead(call, true)) !== base)
-    throw Error('Main has changed. Fetch origin and start again.')
+    throw Object.assign(Error('Main has changed. Fetch origin and start again.'), { stale: true })
   return openAreas(call)
 }
 
@@ -156,7 +158,7 @@ export async function submit(proposal, call = api, beforeWrite = () => {}) {
         path +
         '. ' +
         (test
-          ? 'The crew independently reviewed the final revision. JavaScript syntax, scope and interface checks passed. Smoke test in an isolated JavaScriptCore process passed — ' +
+          ? 'The crew independently reviewed the final revision. Automated checks compared the edited section and recognized signatures and screened for restricted identifiers. These checks cannot establish safety. An isolated JavaScriptCore smoke test passed — ' +
             test +
             '.'
           : 'JavaScript syntax checked without executing the proposal.') +

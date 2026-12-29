@@ -29,12 +29,25 @@ pub struct Item {
     pub status: &'static str,
     pub passes: u64,
     pub result: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub discussion: Option<String>,
     pub author: Option<String>,
     pub peers: Vec<String>,
     pub last_pass: Option<u64>,
 }
 
 impl Task {
+    // A PR receipt replaces the displayed result, not the discussion that
+    // informed it. The journal already contains both, even on older boards.
+    fn prior_discussion(&self, events: &[Event]) -> Option<String> {
+        let id = self.discussion.filter(|id| Some(*id) != self.last_pass)?;
+        let Event::ModelReply { text, .. } = events.get(id as usize)? else {
+            return None;
+        };
+        let offset = text.char_indices().rev().nth(799).map_or(0, |(i, _)| i);
+        Some(text[offset..].to_owned())
+    }
+
     pub(super) fn status(&self) -> &'static str {
         if self.archived {
             return "archived";
@@ -97,6 +110,7 @@ pub fn list(dir: &Path) -> Result<Vec<Item>> {
                 _ => (None, vec![]),
             };
             Item {
+                discussion: t.prior_discussion(&state.events),
                 author,
                 peers,
                 last_pass: t.last_pass,
@@ -242,6 +256,7 @@ impl Worker {
             id,
             text: task.text.clone(),
             previous: task.result.clone(),
+            discussion: task.prior_discussion(&state.events),
             passes: task.passes,
             permanent: task.mode == Mode::Permanent,
             question,
@@ -254,6 +269,7 @@ pub struct Pass {
     pub id: u64,
     pub text: String,
     pub previous: Option<String>,
+    pub discussion: Option<String>,
     pub passes: u64,
     pub permanent: bool,
     pub question: Question,
@@ -382,7 +398,12 @@ mod tests {
             pass.question.with_pull(number).publish(&dir, "a".into(), vec!["b".into()], "PR ready")
         };
         write(worker.claim(true)?.unwrap(), 44)?;
+        worker.claim(true)?.unwrap().question.publish(&dir, "a".into(), vec![], "Improve contrast")?;
         write(worker.claim(true)?.unwrap(), 45)?;
+        let next = worker.claim(true)?.unwrap();
+        assert_eq!(next.previous.as_deref(), Some("PR ready"));
+        assert_eq!(next.discussion.as_deref(), Some("Improve contrast"));
+        assert_eq!(list(&dir)?[0].discussion, next.discussion);
         worker.claim(true)?.unwrap().question.publish(&dir, "a".into(), vec![],
             "Untrusted claim https://github.com/red-dra/clelie/pull/99")?;
         let items = list(&dir)?;

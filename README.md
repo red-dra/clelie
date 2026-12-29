@@ -404,6 +404,14 @@ If a read-only peer submits an answer that fails verification, the owner gets
 the open checks and can make the repair. A stuck run can keep using tokens until
 you interrupt it with **Ctrl+C**. Provider limits and timeouts still apply.
 
+The CLI and local Walk 3D host watch each model independently. After 15 minutes
+without model output or tool progress, the host drops the stalled request.
+An active stream can run longer. Connection heartbeats alone do not count.
+Set `CLELIE_MODEL_IDLE_SECS` to a value from 1 to 86400 before starting Clelie
+to change the inactivity threshold. A stalled contributor can drop out while
+the remaining crew finishes. If the whole pass fails, the task worker stops
+and releases the board for another run.
+
 A consulted model can ask another eligible teammate. Follow-up consultations
 run one at a time and replies return to each caller in turn. Models waiting for a reply cannot be
 called again until they resume. Only the owner can transfer the task. A quarantined

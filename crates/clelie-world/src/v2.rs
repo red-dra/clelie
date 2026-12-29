@@ -86,6 +86,7 @@ struct Task {
     text: String,
     phase: TaskPhase,
     result: Option<String>,
+    discussion: Option<u64>,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -131,6 +132,9 @@ impl State {
                             item.revision = record.id;
                             item.last_pass = Some(record.id);
                             item.result = Some(text.clone());
+                            if pull.is_none() && model != "Crew Studio" {
+                                item.discussion = Some(record.id);
+                            }
                             if let Some(number) = pull {
                                 ensure!(*number > 0, "Invalid pull request number");
                                 item.pulls.push(*number);
@@ -166,7 +170,7 @@ impl State {
                     pulls: Vec::new(),
                     event: record.id, revision: record.id, last_pass: None,
                     mode: *mode, paused: false, archived: false, passes: 0,
-                    text: text.clone(), phase: TaskPhase::Open, result: None,
+                    text: text.clone(), phase: TaskPhase::Open, result: None, discussion: None,
                 });
             }
             Event::TaskClaimed { actor, task } => {

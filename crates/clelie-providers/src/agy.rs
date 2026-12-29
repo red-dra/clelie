@@ -183,6 +183,9 @@ async fn infer(req: &CompletionRequest) -> Result<CompletionResponse> {
         while let Some(line) = lines.next_line().await.map_err(|_| FAILED)? {
             if line.is_empty() { continue; }
             let mut msg: Value = serde_json::from_str(&line).map_err(|_| INVALID)?;
+            if matches!(msg["event"].as_str(), Some("message" | "assistant" | "delta" | "result" | "thought" | "thinking" | "tool_call")) {
+                crate::idle::progress();
+            }
             if msg["event"] == "result" {
                 if result.is_some() { return Err(INVALID); }
                 result = Some(msg["result"].take());
@@ -206,7 +209,7 @@ impl ModelProvider for AgyProvider {
         if !signed_in().await? {
             return Err(AgySignInRequired);
         }
-        infer(request).await
+        crate::idle::guard(infer(request)).await
     }
 }
 

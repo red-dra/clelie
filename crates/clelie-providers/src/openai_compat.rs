@@ -451,6 +451,7 @@ impl ModelProvider for OpenAiCompatProvider {
                         if let Some(args) =
                             call.pointer("/function/arguments").and_then(|v| v.as_str())
                         {
+                            if !args.is_empty() { crate::idle::progress(); }
                             entry.raw_args.push_str(args);
                         }
                     }

@@ -1,8 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { areas, revise } from '../docs/aether/proposal.js'
+import { areas, revise, sectionLimit, ProposalRound } from '../docs/aether/proposal.js'
 import { selectArea, review, submit, availableAreas } from '../distribution/studio/review.mjs'
 import { launch } from '../distribution/studio/server.mjs'
+import { WorldLibrary } from '../distribution/studio/library.mjs'
+import { hostCall } from '../docs/aether/calls.js'
 
 import { Automation } from '../distribution/studio/automation.mjs'
 import { validate } from '../distribution/studio/validate.mjs'
@@ -14,7 +16,7 @@ const edits = [
 test('manual review limits edits to one section and checks syntax without execution', () => {
   for (const area of Object.keys(areas)) {
     const selected = selectArea(area)
-    assert(selected.code.length > 1000 && selected.code.length < 13000)
+    assert(selected.code.length > 1000 && selected.code.length <= sectionLimit)
   }
   assert.throws(() => selectArea('../../.env'))
   assert.throws(() => selectArea('constructor'))
@@ -22,9 +24,41 @@ test('manual review limits edits to one section and checks syntax without execut
   const sky = selectArea('sky')
   assert.throws(() => review(sky, [[{ find: '  building(pad, id) {', replace: 'foo' }]]))
   assert.throws(() => review(sky, [[{ find: '0xf0bdca', replace: '!@' }]]), /syntax/)
+  assert.throws(
+    () => review(sky, [[{ find: '  sky() {', replace: '  sky(tint = 0) {' }]]),
+    /Source changed/,
+  )
+  for (const replace of ["window['fet'+'ch']", '\\u0066etch']) {
+    assert.throws(() => review(sky, [[{ find: '0xf0bdca', replace }]]), /capability/)
+  }
   const patch = review(sky, edits)
   assert(patch.diff.includes('0xffbb88'))
   assert.equal(patch.content, sky.source.replace('0xf0bdca', '0xffbb88'))
+})
+
+test('briefs size optional context by bytes and never charge a model for oversized source', async () => {
+  const sent = []
+  const round = new ProposalRound({
+    goal: '·'.repeat(980),
+    area: 'materials',
+    task: { notes: '—'.repeat(1780) },
+    send: async ({ brief }) => {
+      sent.push(brief)
+      return { text: '{}' }
+    },
+    status: () => {},
+  })
+  const code = 'a'.repeat(sectionLimit)
+  const member = { id: 1 }
+  await round.request(member, 'Edit', { code })
+  assert(Buffer.byteLength(sent[0]) <= 20000)
+  assert.equal(JSON.parse(sent[0].split('\n')[1]).code, code)
+  await assert.rejects(
+    round.attempt(member, (p) => round.request(p, 'Edit', { code: '—'.repeat(9000) })),
+    { fatal: true },
+  )
+  assert.equal(sent.length, 1)
+  assert.equal(round.failed.size, 0)
 })
 
 test('the publisher detects stale main, uses fixed file and requires a ready PR', async () => {
@@ -126,6 +160,64 @@ test('reject cross-origin writes, bypass, substitution and replay', async (t) =>
   assert.equal(sent, 1)
 })
 
+test('failed preflight keeps a pending diff, but an ambiguous write cannot be replayed', async (t) => {
+  t.mock.method(WorldLibrary.prototype, 'main', async () => selectArea('sky').base)
+  let attempts = 0
+  const { server, url } = await launch(async (_, __, begin) => {
+    if (++attempts === 1) throw Error('Offline')
+    if (attempts === 2) throw Object.assign(Error('Stale main'), { stale: true })
+    begin()
+    throw Error('Write interrupted')
+  })
+  t.after(() => server.close())
+  const post = async (path, data = {}) =>
+    (
+      await fetch(url + path, {
+        method: 'POST',
+        headers: { origin: new URL(url).origin, 'content-type': 'application/json' },
+        body: JSON.stringify(data),
+      })
+    ).json()
+  await post('select', { area: 'sky' })
+  const first = await post('review', { changes: edits })
+  const key = { id: first.id }
+  assert.equal((await post('submit', key)).retryable, true)
+  assert.deepEqual(await post('pending'), { ...first, area: 'sky' })
+  const refreshed = await post('submit', key)
+  assert.equal(refreshed.retryable, true)
+  assert.notEqual(refreshed.updated.id, key.id)
+  assert.match(refreshed.updated.diff, /0xffbb88/)
+  assert((await post('submit', key)).error)
+  const latest = { id: refreshed.updated.id }
+  assert.equal((await post('submit', latest)).retryable, false)
+  assert.equal(await post('pending'), null)
+  assert((await post('submit', latest)).error)
+  assert.equal(attempts, 3)
+})
+
+test('skip waits for the original call to finish and fails closed if the connection drops', async () => {
+  for (const disconnected of [false, true]) {
+    const controller = new AbortController()
+    const events = []
+    const pending = Promise.withResolvers()
+    const result = hostCall({ op: 'design', call: 'this-turn' }, controller.signal, async (cmd) => {
+      events.push(cmd.op)
+      assert.equal(cmd.call, 'this-turn')
+      if (cmd.op === 'design') return pending.promise
+      return {}
+    }).finally(() => events.push('finished'))
+    controller.abort()
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.deepEqual(events, ['design', 'cancel_call'])
+    if (disconnected) pending.reject(Error('Connection lost'))
+    else pending.resolve({ skipped: true })
+    await assert.rejects(
+      result,
+      disconnected ? { fatal: true, cancellationLost: true } : { name: 'AbortError' },
+    )
+  }
+})
+
 function fixtureRun({ respond, failCheck, available = ['sky', 'rules'], count = 3 } = {}) {
   const prompts = [],
     reports = [],
@@ -135,7 +227,13 @@ function fixtureRun({ respond, failCheck, available = ['sky', 'rules'], count = 
     .slice(0, count)
     .map((id) => ({ id, model: id, name: id }))
   const data = { task: 5, limit: 2, roster: members.map((p) => p.id) }
-  const item = { id: 5, text: 'Improve this world', passes: 0, status: 'permanent' }
+  const item = {
+    id: 5,
+    text: 'Improve this world',
+    passes: 0,
+    status: 'permanent',
+    result: 'Prior discussion about contrast',
+  }
   const game = async (cmd, signal) => {
     ops.push(cmd.op)
     if (cmd.op === 'read') return { items: [item] }
@@ -218,7 +316,9 @@ test('two autonomous improvements rotate review, recheck the revision, run game 
   assert.match(uploads[1].test, /save round trip/)
   assert.match(reports[1], /pull\/1/)
   assert.match(reports[1], /pull\/2/)
-  assert.equal(prompts.filter((p) => p.kind === 'plan')[1].taskNotes, reports[0])
+  const plans = prompts.filter((p) => p.kind === 'plan')
+  assert.match(plans[0].taskNotes, /Prior discussion/)
+  assert.equal(plans[1].taskNotes, plans[0].taskNotes + '\n' + reports[0])
 })
 
 test('a stop, changed task, stale roster, invalid plan or unresolved review never publishes', async () => {

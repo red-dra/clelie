@@ -1,4 +1,32 @@
-import { areas, ProposalRound } from './proposal.js'
+import { areas, ProposalRound, sectionLimit } from './proposal.js'
+
+function deliver(owner, origin, changes) {
+  if (owner.closed) return Promise.reject(Error('The review tab is closed.'))
+  return new Promise((resolve, reject) => {
+    const request = crypto.randomUUID()
+    const finish = (error) => {
+      clearTimeout(timer)
+      removeEventListener('message', receipt)
+      if (error) reject(Error(error))
+      else resolve()
+    }
+    const receipt = ({ source, origin: sender, data }) => {
+      if (
+        source === owner &&
+        sender === origin &&
+        data?.type === 'clelie-receipt' &&
+        data.request === request
+      )
+        finish(data.error)
+    }
+    const timer = setTimeout(
+      () => finish('No receipt. Check the review tab before retrying.'),
+      15000,
+    )
+    addEventListener('message', receipt)
+    owner.postMessage({ type: 'clelie-proposal', request, changes }, origin)
+  })
+}
 
 // Only a maintainer launch provides an opener. No token, file path, provider
 // history, account details or GitHub action crosses this window boundary.
@@ -18,13 +46,13 @@ export function pairStudio() {
     if (
       !Object.hasOwn(areas, data.area) ||
       typeof data.code !== 'string' ||
-      data.code.length > 13000
+      data.code.length > sectionLimit
     )
       return
     removeEventListener('message', ready)
     window.isles.studio = new Studio(
       data,
-      (changes) => owner.postMessage({ type: 'clelie-proposal', changes }, origin),
+      (changes) => deliver(owner, origin, changes),
       data.automation
         ? () => {
             owner.postMessage({ type: 'clelie-focus' }, origin)
@@ -52,7 +80,7 @@ class Studio {
   }
 
   fromTask(item) {
-    if (this.running) return toast('Finish the current draft first.')
+    if (this.running || this.sending) return toast('Finish the current draft first.')
     this.goal = item.text
     this.task = { id: item.id, pass: item.passes, notes: item.result }
     this.entries = []
@@ -137,13 +165,20 @@ class Studio {
         return $(window.isles.characters?.live ? 'characters' : 'models').click()
       this.run(joined)
     }
-    $('reviewCode').onclick = () => {
-      if (this.running || !this.changes.length) return
-      this.send(this.changes)
-      this.changes = []
-      this.status(
-        'Sent to your Mac. Return to the review tab to check the diff and open a pull request ready for review.',
-      )
+    $('reviewCode').onclick = async () => {
+      if (this.running || this.sending || !this.changes.length) return
+      this.sending = true
+      this.status('Waiting for the review tab to confirm receipt…')
+      try {
+        await this.send(this.changes)
+        this.changes = []
+        this.status('Received on your Mac. Check the diff in the review tab.')
+      } catch (error) {
+        this.status(error.message + ' Your edits are still here.')
+      } finally {
+        this.sending = false
+        this.status()
+      }
     }
     this.status()
   }
@@ -152,6 +187,10 @@ class Studio {
     if (note) this.entries.push(note)
     if (!$('draftProgress')) return
     $('draftProgress').textContent = this.entries.join('\n')
+    $('writeCode').disabled = !!this.sending
+    $('reviewCode').disabled = !!this.sending
+    for (const id of ['goal', 'taskContext', 'clearTask'])
+      if ($(id)) $(id).disabled = !!(this.running || this.sending)
     $('reviewCode').hidden = this.running || !this.changes.length
   }
 

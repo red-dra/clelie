@@ -1,10 +1,14 @@
 // Only bundled in the dedicated Pages game. The itch frame, offline copies,
 // host and guests never import the provider SDK or receive sign-in state.
 import { BrowserTasks } from './tasks.js'
+import { interruptible } from './calls.js'
 import { Characters } from './characters.js'
 
 import { liveGame } from './release.js'
 import { BrowserUsage } from './puter-usage.js'
+
+const fatal = (message) => Object.assign(Error(message), { fatal: true })
+const reconnect = () => fatal('Open Models to sign in again.')
 
 class BrowserModels {
   constructor() {
@@ -114,15 +118,21 @@ class BrowserModels {
     this.usage.models = ids
     this.histories = new Map()
     this.round = 0
-    const characters = new Characters((cmd) =>
+    const characters = new Characters((cmd, signal) =>
       this.usage.run(async () => {
         if (cmd.op === 'design') {
           const m = this.members[cmd.slot]
-          if (!m?.id || m.id !== cmd.expected)
-            throw new Error('Crew changed. Reopen the design panel.')
-          return {
-            text: await this.ask(m.model, 'Design', [{ role: 'user', content: cmd.brief }], 1000),
-          }
+          if (!m?.id || m.id !== cmd.expected) throw fatal('Crew changed. Reopen the design panel.')
+          const text = await this.ask(
+            m.model,
+            'Design',
+            [{ role: 'user', content: cmd.brief }],
+            16384,
+            signal,
+          )
+          if (this.members[cmd.slot]?.id !== cmd.expected)
+            throw fatal('Crew changed. Reopen the design panel.')
+          return { text }
         }
         return cmd.op === 'character' ? this.character(cmd) : this.talk(cmd)
       }),
@@ -166,19 +176,36 @@ class BrowserModels {
     this.usage.panel.crew.publish({ from, work, action, message })
   }
 
-  async ask(model, work, messages, limit = 1500) {
+  async ask(model, work, messages, limit = 1500, signal) {
     const finish = this.usage.panel.crew.begin(model, work)
     let response,
       failed = true
     try {
-      if (!this.sdk.auth.isSignedIn()) throw new Error('Open Models to sign in again.')
-      response = await this.sdk.ai.chat(messages, {
-        model,
-        max_tokens: limit,
-        normalize: true,
-        stream: false,
-        fallback: false,
-      })
+      if (!this.sdk.auth.isSignedIn()) throw reconnect()
+      response = await interruptible(signal, () =>
+        this.sdk.ai.chat(messages, {
+          model,
+          ...(signal ? { signal } : {}),
+          max_tokens: limit,
+          normalize: true,
+          stream: false,
+          fallback: false,
+        }),
+      )
+      if (!this.sdk.auth.isSignedIn()) throw reconnect()
+      if (response?.error || [401, 403].includes(response?.status)) throw response
+      if (
+        work === 'Design' &&
+        ['length', 'max_tokens', 'max_output_tokens'].includes(
+          response?.finish_reason ??
+            response?.finishReason ??
+            response?.stop_reason ??
+            response?.choices?.[0]?.finish_reason,
+        )
+      )
+        throw Object.assign(Error('Model output was truncated. Try a smaller edit.'), {
+          truncated: true,
+        })
       const content = response?.message?.content
       const answer = Array.isArray(content)
         ? content
@@ -190,10 +217,18 @@ class BrowserModels {
       failed = false
       return answer.trim()
     } catch (e) {
+      if (e?.fatal || e?.truncated || signal?.aborted) throw e
       const code = e?.error?.code || e?.code || e?.error
+      if (
+        !this.sdk.auth.isSignedIn() ||
+        [401, 403].includes(Number(e?.status ?? e?.error?.status ?? code)) ||
+        /unauthori[sz]ed|invalid.token|auth(?:entication)?.required|not.signed.in|session.expired/i.test(
+          [code, e?.message, e?.error?.message].join(' '),
+        )
+      )
+        throw reconnect()
       if (typeof code === 'string' && /fund|credit|quota|limit|balance/.test(code))
         throw new Error('Check your Puter usage limit or choose another model.')
-      if (!this.sdk.auth.isSignedIn()) throw new Error('Open Models to sign in again.')
       throw new Error('Puter returned no answer. Check model availability, connection and quota.')
     } finally {
       this.usage.record(model, response, messages, failed)
@@ -291,6 +326,7 @@ class BrowserModels {
         if (group && joined.length > 1)
           exchanges.push({ from: model, action: 'contribution', message: answer })
       } catch (e) {
+        if (e.fatal) throw e
         lastError = e
         publish(model, 'unavailable', e.message)
         exchanges.push({ from: model, action: 'unavailable', message: e.message })

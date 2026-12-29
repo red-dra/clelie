@@ -106,6 +106,7 @@ async fn consult(
         &mut input,
         json!({
             "text":pass.text, "passes":pass.passes, "previous":pass.previous,
+            "discussion":pass.discussion,
             "world":world, "access":access, "models":app.models,
         }),
     )

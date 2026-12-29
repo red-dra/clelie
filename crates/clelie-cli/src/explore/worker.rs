@@ -6,6 +6,7 @@ use tokio::{sync::oneshot, task::JoinHandle};
 use uuid::Uuid;
 
 struct StudioLease {
+    _exclusive: tokio::sync::OwnedRwLockWriteGuard<()>,
     worker: board::Worker,
     token: Uuid,
     revision: u64,
@@ -74,11 +75,17 @@ impl Runner {
 
     pub fn begin_studio(&mut self, app: &App, task: u64) -> Result<Uuid> {
         ensure!(!self.enabled, "Stop the ordinary task worker first.");
+        let exclusive = app
+            .interactions
+            .clone()
+            .try_write_owned()
+            .context("Wait for current chat, character or design work to finish.")?;
         let worker = board::Worker::acquire(&app.dir, app.port)?;
         let (revision, _) = worker.permanent(task, None)?;
         worker.set_active(Some(task))?;
         let token = Uuid::new_v4();
         self.studio = Some(StudioLease {
+            _exclusive: exclusive,
             worker,
             token,
             revision,

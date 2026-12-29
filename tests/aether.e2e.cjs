@@ -43,6 +43,16 @@ async function main() {
     if (data.includes('delayed-job')) await new Promise((resolve) => setTimeout(resolve, 7000))
     const { model, messages } = JSON.parse(data)
     const input = messages.findLast((m) => m.role === 'user')?.content || ''
+    if (
+      (model === 'test2' && input.includes('idle-fixture')) ||
+      (model === 'test5' && data.includes('Create your own original character') && skipFixture)
+    ) {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      res.write(': open\n\n')
+      const pulse = setInterval(() => res.write(': heartbeat\n\n'), 120)
+      res.on('close', () => clearInterval(pulse))
+      return
+    }
     const taskPlan = input.includes('Choose how to complete the assigned task')
     const libraryGoal = taskPlan ? JSON.parse(input.split('\n').at(-1)).goal : ''
     if (libraryGoal === 'Skip the silent planner' && model === 'test2') return
@@ -176,7 +186,8 @@ require('node:readline').createInterface({input:process.stdin}).on('line', (line
 `,
     { mode: 0o700 },
   )
-  const host = (models, dir, library = false) =>
+  let skipFixture = false
+  const host = (models, dir, library = false, idle) =>
     spawn(
       process.env.CLELIE_BIN || 'target/debug/clelie',
       [
@@ -193,6 +204,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line', (line
       {
         env: {
           HOME: d,
+          ...(idle ? { CLELIE_MODEL_IDLE_SECS: String(idle) } : {}),
           // Ordinary game fixtures have no trusted checkout or GitHub access.
           ...(library ? {} : { CLELIE_LIBRARY_ROOT: '' }),
           PATH: d + ':' + process.env.PATH,
@@ -229,6 +241,10 @@ require('node:readline').createInterface({input:process.stdin}).on('line', (line
       return await verifyCharacters(browser, host, d, requests, releaseChoice, releasePreview)
     if (process.env.LIBRARY_ONLY)
       return await require('./library.cjs').verify(browser, host, d, requests)
+    if (process.env.IDLE_ONLY) {
+      skipFixture = true
+      return await verifyIdle(browser, host, d + '/idle', requests)
+    }
     await page.goto(url)
     await page.locator('#view').waitFor()
     await page.waitForFunction(() => window.isles.ready)
@@ -363,6 +379,8 @@ require('node:readline').createInterface({input:process.stdin}).on('line', (line
     await page.close()
     await verifyWorkerOwnership(browser, host, d + '/workers', requests)
     await verifyCharacters(browser, host, d, requests, releaseChoice, releasePreview)
+    skipFixture = true
+    await verifyIdle(browser, host, d + '/idle', requests)
   } finally {
     await browser?.close()
     server.kill()
@@ -374,6 +392,66 @@ main().catch((error) => {
   console.error(error)
   process.exitCode = 1
 })
+
+async function verifyIdle(browser, host, dir, requests) {
+  const servers = []
+  const page = await browser.newPage()
+  page.setDefaultTimeout(12000)
+  const open = async (models, idle = 1) => {
+    const server = host(models, dir, false, idle)
+    servers.push(server)
+    return String((await once(server.stdout, 'data'))[0]).match(/http:\S+/)[0]
+  }
+  const run = async (url) => {
+    const post = async (data) =>
+      (
+        await page.request.post(url + 'board', { headers: { Origin: new URL(url).origin }, data })
+      ).json()
+    if (!(await post({ op: 'read' })).items.length)
+      await post({ op: 'add', text: 'idle-fixture', mode: 'once' })
+    let state = await post({ op: 'start', limit: 1 })
+    assert(!state.error, state.error)
+    for (let count = 0; state.running && count < 90; count++) {
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      state = await post({ op: 'read' })
+    }
+    assert.equal(state.running, false, state.message)
+    return state
+  }
+  try {
+    const failed = await run(await open('test2'))
+    assert.equal(failed.items[0].status, 'queued')
+    assert.match(failed.message, /Stopped/)
+    // The first host remains alive. A second one must acquire the same lock.
+    const before = requests.length
+    const completed = await run(await open('test,test2'))
+    assert.equal(completed.items[0].status, 'done')
+    assert.match(completed.items[0].result, /Checkpoint/)
+    assert(
+      requests
+        .slice(before)
+        .some((r) => JSON.parse(r).model === 'test2' && r.includes('public contribution')),
+    )
+    console.log(
+      'PASS idle heartbeat releases worker lock and a healthy crew finishes without a stalled peer',
+    )
+    await page.goto(await open('test5,test3', 60))
+    await page.click('#characters')
+    const started = page.waitForRequest((r) => r.postData()?.includes('"op":"character"'))
+    await page.click('#chooseAll')
+    await started
+    const cancelled = page.waitForRequest((r) => r.postData()?.includes('"op":"cancel_call"'))
+    await page.click('#skipChoice')
+    await cancelled
+    await page.waitForFunction(() => !window.isles.characters.busy)
+    assert.match(await page.textContent('#choiceStatus'), /Skipped 1/)
+    assert.match(await page.textContent('#cast'), /Star test3/)
+    console.log('PASS skipping a stalled character immediately allows the next character to join')
+  } finally {
+    await page.close()
+    for (const server of servers) server.kill()
+  }
+}
 
 async function verifyWorkerOwnership(browser, host, dir, requests) {
   const servers = []
@@ -774,6 +852,26 @@ async function verifyCharacters(browser, host, d, requests, releaseChoice, relea
       assert(turns[1].includes('0x00aabb'))
       assert.equal(proposals.length, 0)
       await paired.close()
+      const post = async (data) =>
+        (
+          await page.request.post(new URL('board', page.url()).href, {
+            headers: { Origin: new URL(page.url()).origin },
+            data,
+          })
+        ).json()
+      const task = (await post({ op: 'read' })).items.find(
+        (t) => t.text === 'Give the fog a new color',
+      )
+      const { token } = await post({ op: 'studio_begin', task: task.id })
+      assert(token)
+      const world = await page.evaluate(() => window.isles.characters.worldView())
+      const expected = (await post({ op: 'crew' })).members[0].id
+      assert.match((await post({ op: 'character', slot: 0, expected })).error, /reserved/)
+      assert.match((await post({ op: 'talk', text: 'During review', world })).error, /reserved/)
+      assert.deepEqual(await post({ op: 'studio_step', token, end: true }), {})
+      console.log(
+        'PASS Studio retains the crew between turns and blocks competing chat and casting',
+      )
       await desk.click('#refresh')
       await desk
         .locator('#task option')

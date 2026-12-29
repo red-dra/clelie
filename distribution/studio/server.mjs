@@ -6,14 +6,16 @@ import { createInterface } from 'node:readline'
 import { pathToFileURL } from 'node:url'
 import { liveGame } from '../../docs/aether/release.js'
 import { areas } from '../../docs/aether/proposal.js'
-import { selectArea, review, submit } from './review.mjs'
+import { selectArea, review, submit, repository } from './review.mjs'
 import { Automation, gameClient } from './automation.mjs'
+import { WorldLibrary } from './library.mjs'
 
 export async function launch(publish = submit, localHost = null, available) {
   const auto = localHost ? new Automation(gameClient(localHost), publish, available) : null
   let submitting = false
   const root = '/' + randomUUID() + '/'
-  let snapshot, proposal, origin
+  let snapshot, proposal, edits, origin
+  const preview = () => ({ id: proposal.id, diff: proposal.diff, file: snapshot.path })
   const server = createServer(async (req, res) => {
     const reply = (status, body, mime = 'application/json') => {
       res.writeHead(status, {
@@ -64,24 +66,60 @@ export async function launch(publish = submit, localHost = null, available) {
       if (auto && path === 'skip') return reply(200, auto.skip(data.call))
       if (auto && path === 'stop') return reply(200, auto.stop())
       if (auto && path === 'start' && !submitting) return reply(200, auto.start(data))
+      if (submitting) return reply(409, { error: 'Wait for the current submission to finish.' })
       if (path === 'select') {
-        proposal = null
-        snapshot = selectArea(data.area)
+        if (proposal && snapshot.area !== data.area)
+          throw Error('Submit or discard the current review before switching areas.')
+        if (!proposal && snapshot?.area !== data.area) snapshot = selectArea(data.area)
         return reply(200, { area: snapshot.area, code: snapshot.code })
       }
       if (path === 'review' && snapshot) {
-        proposal = null
+        if (proposal) throw Error('A different proposal is under review. Check the review tab.')
         proposal = review(snapshot, data.changes)
-        return reply(200, { id: proposal.id, diff: proposal.diff, file: snapshot.path })
+        edits = data.changes
+        return reply(200, preview())
+      }
+      if (path === 'pending')
+        return reply(200, proposal ? { ...preview(), area: snapshot.area } : null)
+      if (path === 'discard' && proposal && proposal.id === data.id) {
+        proposal = edits = null
+        return reply(200, {})
       }
       if (path === 'submit' && proposal && proposal.id === data.id) {
-        if (auto?.state.running || submitting)
-          throw Error('Wait for the current submission or crew run to finish.')
+        if (auto?.state.running)
+          return reply(409, { error: 'Wait for the current crew run to finish.', retryable: true })
         const accepted = proposal
-        proposal = snapshot = null
         submitting = true
         try {
-          return reply(200, { url: await publish(accepted) })
+          // Consume the id immediately before the first remote write. An
+          // ambiguous response after that boundary must never enable replay.
+          const consume = () => {
+            proposal = edits = null
+          }
+          const url = await publish(accepted, undefined, consume)
+          consume()
+          return reply(200, { url })
+        } catch (error) {
+          if (proposal && error.stale) {
+            try {
+              const latest = selectArea(snapshot.area, await new WorldLibrary().main(repository))
+              const updated = review(latest, edits)
+              snapshot = latest
+              proposal = updated
+              return reply(409, {
+                error: 'Main changed. Inspect the refreshed diff before submitting.',
+                retryable: true,
+                updated: preview(),
+              })
+            } catch {
+              return reply(409, {
+                error:
+                  'Could not reapply edits to new main. Original diff saved. Check GitHub and the changed source.',
+                retryable: true,
+              })
+            }
+          }
+          return reply(400, { error: error.message, retryable: proposal === accepted })
         } finally {
           submitting = false
         }

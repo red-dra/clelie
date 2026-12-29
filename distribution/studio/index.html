@@ -180,7 +180,7 @@
       <button id="stop" class="secondary" hidden>Stop run</button>
     </div>
     <small
-      >Model calls may cost money. Studio waits without a timer. Use <b>Skip current model</b> for a
+      >Model calls may cost money. Silent providers can time out. Use <b>Skip current model</b> for a
       stuck call or <b>Stop run</b> to end the run. Closing this tab leaves Studio running.
       Providers may still bill a cancelled call. A GitHub submission already in progress can
       finish.</small
@@ -225,6 +225,7 @@
       branch. Only a later merge and release can change the game.
     </p>
     <button id="submit">Open pull request for review</button>
+    <button class="secondary" id="discard">Discard this diff</button>
   </section>
   <script type="module" src="client.js"></script>
 </html>

@@ -290,6 +290,13 @@ impl Server {
             let msg = self.next().await?;
             let params = &msg["params"];
             if params["threadId"] != id { continue; }
+            if let Some(method) = msg["method"].as_str() {
+                if matches!(method, "item/started" | "item/completed")
+                    || (method.starts_with("item/") && (method.ends_with("Delta") || method.ends_with("/delta"))
+                        && params["delta"].as_str().is_some_and(|s| !s.is_empty())) {
+                    crate::idle::progress();
+                }
+            }
             match msg["method"].as_str() {
                 // End this inference step at the tool boundary. Clelie authorizes and
                 // executes the call, then includes the result in its next request.
@@ -363,8 +370,10 @@ pub struct ChatGptProvider;
 #[async_trait]
 impl ModelProvider for ChatGptProvider {
     async fn complete(&self, request: &CompletionRequest) -> Result<CompletionResponse> {
-        let mut server = Server::start().await?;
-        server.authenticated(request, Server::complete).await
+        crate::idle::guard(async {
+            let mut server = Server::start().await?;
+            server.authenticated(request, Server::complete).await
+        }).await
     }
 }
 

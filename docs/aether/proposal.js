@@ -1,5 +1,6 @@
 // Invariant shared by the game and the maintainer's independent recheck.
 // Every edit must match exactly one literal substring of the chosen section.
+export const sectionLimit = 14500
 export const areas = {
   sky: ['Sky and lighting', 'scene.js', '  sky() {', '  cliff(g, r) {'],
   islands: ['Terrain, trees and gardens', 'scene.js', '  cliff(g, r) {', '  bridge(center) {'],
@@ -27,6 +28,7 @@ export function section(source, area) {
   const start = source.indexOf(begin)
   const stop = end ? source.indexOf(end, start) : source.length
   if (start < 0 || stop <= start) throw Error('Source changed. Update your copy of Clelie.')
+  if (stop - start > sectionLimit) throw Error('Source section exceeds the game limit.')
   return source.slice(start, stop)
 }
 
@@ -47,7 +49,7 @@ export function revise(source, edits) {
     if (start < 0 || source.lastIndexOf(edit.find) !== start)
       throw Error('Edit has no unique match.')
     source = source.slice(0, start) + edit.replace + source.slice(start + edit.find.length)
-    if (source.length > 14500) throw Error('Split this change into smaller proposals.')
+    if (source.length > sectionLimit) throw Error('Split this change into smaller proposals.')
   }
   return source
 }
@@ -90,20 +92,31 @@ export class ProposalRound {
 
   async request(person, instruction, payload) {
     if (this.cancelled()) throw Error('Stopped.')
-    const message = (research) =>
+    const message = (research, notes = this.task?.notes) =>
       instruction +
       '\n' +
       JSON.stringify({
         goal: this.goal,
         area: areas[this.area]?.[0],
-        taskNotes: this.task?.notes,
+        taskNotes: notes,
         research,
         ...payload,
       })
+    const encoder = new TextEncoder()
+    const oversized = (text) => encoder.encode(text).length > 20000
     let brief = message(this.research)
-    if (this.research && new TextEncoder().encode(brief).length > 20000) brief = message(undefined)
-    if (new TextEncoder().encode(brief).length > 20000)
-      throw Error('Shorten the goal or task notes to fit the source section.')
+    if (this.research && oversized(brief)) brief = message(undefined)
+    // Only optional context may shrink. Never truncate the goal, code or finding.
+    let notes = Array.from(this.task?.notes || '')
+    while (notes.length && oversized(brief)) {
+      notes = notes.slice(Math.ceil(notes.length / 2))
+      brief = message(undefined, notes.join(''))
+    }
+    if (oversized(brief))
+      throw Object.assign(
+        Error('The design brief exceeds 20,000 bytes. Shorten the goal or split the change.'),
+        { fatal: true },
+      )
     if (this.remaining <= 0)
       throw Object.assign(Error('Model call limit reached.'), { fatal: true })
     this.remaining--

@@ -1,4 +1,5 @@
 //! Local owner endpoint and explicitly enabled, revocable guest rooms.
+mod calls;
 mod characters;
 mod library;
 mod models;
@@ -38,6 +39,8 @@ struct App {
     conversation: Mutex<characters::CrewChat>,
     usage: Arc<crate::usage::WorldUsage>,
     casting: Mutex<()>,
+    calls: calls::Calls,
+    interactions: Arc<tokio::sync::RwLock<()>>,
     runner: Mutex<Runner>,
     sharing: Mutex<Option<share::Share>>,
 }
@@ -57,17 +60,20 @@ struct Endpoint {
 enum Command {
     Crew,
     Character {
+        call: Option<uuid::Uuid>,
         slot: usize,
         resume: Option<uuid::Uuid>,
         expected: Option<uuid::Uuid>,
     },
     Design {
+        call: Option<uuid::Uuid>,
         slot: usize,
         expected: uuid::Uuid,
         brief: String,
         studio: Option<uuid::Uuid>,
     },
     Talk {
+        call: Option<uuid::Uuid>,
         slot: Option<usize>,
         text: String,
         expected: Option<uuid::Uuid>,
@@ -106,6 +112,9 @@ enum Command {
         world: Option<Box<characters::WorldView>>,
     },
     Stop,
+    CancelCall {
+        call: uuid::Uuid,
+    },
     SkipModel {
         call: uuid::Uuid,
     },
@@ -123,40 +132,70 @@ enum Command {
 
 impl App {
     async fn board(self: &Arc<Self>, cmd: Command) -> Result<serde_json::Value> {
+        let _interaction = match &cmd {
+            Command::Character { .. }
+            | Command::Talk { .. }
+            | Command::Share { .. }
+            | Command::Design { studio: None, .. } => Some(
+                self.interactions
+                    .try_read()
+                    .context("Auto-improve has reserved the crew. Wait for the run to finish.")?,
+            ),
+            _ => None,
+        };
         match cmd {
+            Command::CancelCall { call } => {
+                self.calls.cancel(call);
+                return Ok(json!({}));
+            }
             Command::Crew => return self.roster(false),
             Command::Character {
+                call,
                 slot,
                 resume,
                 expected,
-            } => return self.character(slot, resume, expected).await,
+            } => {
+                return self
+                    .calls
+                    .run(call, self.character(slot, resume, expected))
+                    .await
+            }
             Command::Design {
+                call,
                 slot,
                 expected,
                 brief,
                 studio,
             } => {
-                let result = if let Some(token) = studio {
-                    let (cancelled, stage) = {
-                        let mut runner = self.runner.lock().await;
-                        let cancelled = runner.studio_call(token)?;
-                        let role = runner
-                            .message
-                            .split_once(" · ")
-                            .map_or("Studio", |(_, role)| role);
-                        (
-                            cancelled,
-                            format!("Task #{} · {role}", runner.active.context("Task paused.")?),
-                        )
-                    };
-                    tokio::select! {
-                        biased;
-                        _ = cancelled => anyhow::bail!("Studio run stopped."),
-                        result = self.design(slot, expected, brief, stage) => result,
-                    }
-                } else {
-                    self.design(slot, expected, brief, "Design".into()).await
-                };
+                let result = self
+                    .calls
+                    .run(call, async {
+                        if let Some(token) = studio {
+                            let (cancelled, stage) = {
+                                let mut runner = self.runner.lock().await;
+                                let cancelled = runner.studio_call(token)?;
+                                let role = runner
+                                    .message
+                                    .split_once(" · ")
+                                    .map_or("Studio", |(_, role)| role);
+                                (
+                                    cancelled,
+                                    format!(
+                                        "Task #{} · {role}",
+                                        runner.active.context("Task paused.")?
+                                    ),
+                                )
+                            };
+                            tokio::select! {
+                                biased;
+                                _ = cancelled => anyhow::bail!("Studio run stopped."),
+                                result = self.design(slot, expected, brief, stage) => result,
+                            }
+                        } else {
+                            self.design(slot, expected, brief, "Design".into()).await
+                        }
+                    })
+                    .await;
                 return match result {
                     Err(e) if e.is::<live_world::Unavailable>() => Ok(json!({
                         "error":e.to_string(), "unavailable":true
@@ -165,11 +204,17 @@ impl App {
                 };
             }
             Command::Talk {
+                call,
                 slot,
                 text,
                 expected,
                 world,
-            } => return self.talk(slot, text, expected, *world).await,
+            } => {
+                return self
+                    .calls
+                    .run(call, self.talk(slot, text, expected, *world))
+                    .await
+            }
             Command::Share { reach, scene } => {
                 let _guard = self
                     .casting
@@ -232,9 +277,15 @@ impl App {
                 board::control(&self.dir, task, action)?;
                 self.runner.lock().await.cancel_pass(task);
             }
-            Command::Start { limit, world, access } => {
-                self.runner.lock().await.start(self.clone(), limit, world, access)?
-            }
+            Command::Start {
+                limit,
+                world,
+                access,
+            } => self
+                .runner
+                .lock()
+                .await
+                .start(self.clone(), limit, world, access)?,
             Command::Stop => self.runner.lock().await.stop(),
             Command::SkipModel { call } => self.runner.lock().await.skip(call),
             Command::StudioBegin { task } => {
@@ -262,7 +313,11 @@ impl App {
         };
         let progress = runner.active.map(|_| {
             let current = runner.progress.status();
-            if runner.in_studio() || current.is_empty() { runner.message.clone() } else { current }
+            if runner.in_studio() || current.is_empty() {
+                runner.message.clone()
+            } else {
+                current
+            }
         });
         Ok(json!({
             "usage": self.usage.snapshot(),
@@ -339,6 +394,7 @@ impl Endpoint {
                 "room.js" => js(include_bytes!("../../../../docs/aether/room.js")),
                 "studio.js" => js(include_bytes!("../../../../docs/aether/studio.js")),
                 "proposal.js" => js(include_bytes!("../../../../docs/aether/proposal.js")),
+                "calls.js" => js(include_bytes!("../../../../docs/aether/calls.js")),
                 "circuit.js" => js(include_bytes!("../../../../docs/aether/circuit.js")),
                 "evolution.js" => js(include_bytes!("../../../../docs/aether/evolution.js")),
                 "world.js" => js(include_bytes!("../../../../docs/aether/world.js")),
@@ -552,6 +608,8 @@ impl Host {
                 conversation: Mutex::default(),
                 usage: Arc::default(),
                 casting: Mutex::default(),
+                calls: calls::Calls::default(),
+                interactions: Arc::default(),
                 runner: Mutex::default(),
             },
             disc,

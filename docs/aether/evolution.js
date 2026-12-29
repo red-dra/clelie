@@ -419,6 +419,11 @@ export class Evolution {
             finished++
           } else this.record(person, 'Passed this turn.')
         } catch (e) {
+          if (!this.stopped && e.fatal) {
+            this.stopped = true
+            this.record(person, 'Stopped · ' + e.message)
+            break
+          }
           if (!this.stopped) this.record(person, 'Skipped · ' + e.message)
         } finally {
           await this.controller.board.sync()

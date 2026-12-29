@@ -8,6 +8,7 @@ export async function playableCopy(asset, layout, online = false) {
     'isles-scene': 'scene.js',
     'isles-crew': 'crew.js',
     'isles-board': 'board.js',
+    'isles-calls': 'calls.js',
     'isles-markdown': 'markdown.js',
     'isles-marked': 'vendor/marked.esm.js',
     'isles-room': 'room.js',

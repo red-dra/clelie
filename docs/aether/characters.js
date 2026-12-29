@@ -116,6 +116,7 @@ export class Characters {
     // The Mac host can chat with joined characters while another is casting.
     return (
       this.talking ||
+      this.controller?.board?.data?.studio ||
       window.isles.studio?.running ||
       window.isles.evolution?.running ||
       !!window.aetherOnline?.tasks.active
@@ -204,7 +205,9 @@ export class Characters {
       this.stopping = true
       $('stopChoosing').hidden = true
     }
-    $('choiceStatus').textContent = this.message || ''
+    $('choiceStatus').textContent = this.controller?.board?.data?.studio
+      ? 'Auto-improve has reserved the crew. Wait for this run to finish.'
+      : this.message || ''
   }
 
   async choose(slots, resume) {
@@ -213,6 +216,7 @@ export class Characters {
     this.choosing = slots.length > 1
     this.stopping = false
     const errors = []
+    let skipped = 0
     for (const slot of slots) {
       if (this.stopping) break
       const m = this.roster.members[slot]
@@ -227,18 +231,24 @@ export class Characters {
           ),
         )
       } catch (e) {
-        errors.push(m.model + ' · ' + e.message)
+        if (e.name === 'AbortError') skipped++
+        else {
+          errors.push(m.model + ' · ' + e.message)
+          if (e.cancellationLost) break
+        }
       }
     }
     this.casting = false
     this.choosing = false
     this.message =
       errors.join('\n') ||
-      (this.stopping
-        ? 'Stopped. Completed choices are saved.'
-        : window.aetherOnline
-          ? 'Characters ready in this tab.'
-          : 'Character choices saved.')
+      (skipped
+        ? 'Skipped ' + skipped + '. Completed choices are saved.'
+        : this.stopping
+          ? 'Stopped. Completed choices are saved.'
+          : window.aetherOnline
+            ? 'Characters ready in this tab.'
+            : 'Character choices saved.')
     this.render()
     this.controller.board.sync()
     if (!dlg.open) toast(this.message)
@@ -267,6 +277,8 @@ export class Characters {
   }
 
   async chat(id, text) {
+    if (this.controller?.board?.data?.studio)
+      return toast('Auto-improve has reserved the crew. Your message is still here.')
     if (this.turnBusy || (this.casting && window.aetherOnline))
       return toast('Wait for the current turn.')
     const { members } = this.roster

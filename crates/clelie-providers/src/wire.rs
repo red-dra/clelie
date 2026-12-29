@@ -8,6 +8,8 @@ use std::time::Duration;
 pub(crate) fn build_http_client() -> reqwest::Client {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(30))
+        .read_timeout(crate::idle::limit())
+        .tcp_keepalive(Duration::from_secs(60))
         .build()
         .unwrap_or_else(|_| reqwest::Client::new())
 }

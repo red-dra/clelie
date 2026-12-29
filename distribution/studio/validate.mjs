@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { existsSync, mkdirSync, renameSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { section } from '../../docs/aether/proposal.js'
 
 const binary = fileURLToPath(new URL('../../target/debug/clelie-studio-check', import.meta.url))
@@ -129,6 +130,14 @@ function guidanceTest(read) {
   `
 }
 
+// Conservative screen, not a security boundary. Keep the existing browser
+// integration lines intact, disallow new global access and escaped names.
+function sensitiveLines(code) {
+  const sensitive =
+    /\b(?:window|self|global|document|frames|parent|opener|Reflect|constructor|__proto__|prototype|setTimeout|setInterval)\b|\btop\s*(?:\.|\[)|\\[ux]|[\w)\]]\s*\[\s*['"\x60]/u
+  return code.split('\n').filter((line) => sensitive.test(line))
+}
+
 export function checkScope({ snapshot, content }, approved) {
   const candidate = section(content, snapshot.area)
   if (
@@ -144,6 +153,7 @@ export function checkScope({ snapshot, content }, approved) {
   const next = signatures(content)
   if (
     !signatures(snapshot.source).every((line) => next.includes(line)) ||
+    !isDeepStrictEqual(sensitiveLines(snapshot.code), sensitiveLines(candidate)) ||
     /\b(import|fetch|XMLHttpRequest|WebSocket|EventSource|navigator|location|localStorage|sessionStorage|indexedDB|eval|Function|Worker|globalThis|postMessage|require|process)\b|https?:\/\/|\x00/.test(
       candidate,
     )

@@ -13,7 +13,11 @@ async function api(path, data) {
       : {},
   )
   const result = await response.json()
-  if (!response.ok) throw Error(result.error)
+  if (!response.ok)
+    throw Object.assign(Error(result.error), {
+      retryable: result.retryable,
+      updated: result.updated,
+    })
   return result
 }
 const { areas, localHost, liveGame, automation, failover } = await api('setup')
@@ -25,7 +29,9 @@ if (!failover) {
 }
 for (const [area, name] of areas) el('area').add(new Option(name, area))
 function openGame(url) {
-  if (!url) return
+  if (!url || manualBusy) return
+  if (draft && selectedArea !== el('area').value)
+    return status('Submit or discard this diff before changing areas.')
   url.hash = 'studio-' + location.port
   selectedArea = el('area').value
   game = window.open(url, '_blank')
@@ -37,11 +43,8 @@ function openGame(url) {
       16000,
     )
   origin = url.origin
-  el('review').hidden = true
-  draft = null
   status(game ? 'Waiting for your game…' : 'Allow the game to open in a new tab.')
 }
-el('launch').disabled = el('mac').disabled = false
 function openMac(host) {
   const url = URL.parse(host)
   if (
@@ -63,53 +66,111 @@ if (localHost) {
 } else {
   el('launch').onclick = () => openGame(new URL(liveGame))
 }
-window.addEventListener('message', async (event) => {
-  if (!game || event.source !== game || event.origin !== origin) return
-  try {
-    if (automation && event.data?.type === 'clelie-focus') {
-      el('autoTitle').focus()
-      el('refresh').click()
-    }
-    if (event.data?.type === 'clelie-ready') {
-      clearTimeout(notice)
+let manualBusy = false
+function manualLock(busy) {
+  manualBusy = busy
+  for (const id of ['launch', 'mac', 'submit', 'discard']) el(id).disabled = busy
+}
+function displayDiff(result) {
+  draft = result.id
+  el('diff').replaceChildren()
+  for (const line of result.diff.split('\n')) {
+    const row = document.createElement('div')
+    row.className = line.startsWith('+') ? 'add' : line.startsWith('-') ? 'remove' : ''
+    row.textContent = line
+    el('diff').append(row)
+  }
+  el('file').textContent = result.file
+  el('review').hidden = false
+  el('submit').disabled = false
+}
+const pending = await api('pending', {})
+if (pending) {
+  selectedArea = el('area').value = pending.area
+  displayDiff(pending)
+  status('Recovered the pending review. Check the diff before submitting.')
+}
+manualLock(false)
+window.addEventListener('message', async ({ source, origin: sender, data }) => {
+  if (!game || source !== game || sender !== origin) return
+  if (automation && data?.type === 'clelie-focus') {
+    el('autoTitle').focus()
+    el('refresh').click()
+  }
+  if (data?.type === 'clelie-ready') {
+    clearTimeout(notice)
+    try {
       const selected = await api('select', { area: selectedArea })
-      if (event.source !== game) return
-      game.postMessage({ type: 'clelie-section', automation, ...selected }, origin)
+      if (source !== game) return
+      source.postMessage({ type: 'clelie-section', automation, ...selected }, sender)
       status('Connected. Choose Studio in your game.')
+    } catch (e) {
+      status(e.message)
     }
-    if (event.data?.type === 'clelie-proposal' && !draft) {
-      const result = await api('review', { changes: event.data.changes })
-      if (event.source !== game) return
-      draft = result.id
-      el('diff').replaceChildren()
-      for (const line of result.diff.split('\n')) {
-        const row = document.createElement('div')
-        row.className = line.startsWith('+') ? 'add' : line.startsWith('-') ? 'remove' : ''
-        row.textContent = line
-        el('diff').append(row)
-      }
-      el('file').textContent = result.file
-      el('review').hidden = false
-      el('submit').disabled = false
-      status('Review the exact change below. Nothing has been sent to GitHub.')
-      game = null
-    }
+  }
+  if (data?.type !== 'clelie-proposal') return
+  const acknowledge = (error) =>
+    source.postMessage({ type: 'clelie-receipt', request: data.request, error }, sender)
+  if (manualBusy || draft) {
+    const message = 'Finish or discard the pending review on your Mac, then send these edits again.'
+    status(message)
+    return acknowledge(message)
+  }
+  manualLock(true)
+  try {
+    const result = await api('review', { changes: data.changes })
+    displayDiff(result)
+    status('Review the exact change below. Nothing has been sent to GitHub.')
+    acknowledge()
   } catch (e) {
     status(e.message)
+    acknowledge(e.message)
+  } finally {
+    manualLock(false)
   }
 })
-el('submit').onclick = async () => {
-  if (!draft) return
-  el('submit').disabled = true
-  status('Opening a ready PR on GitHub…')
+
+async function resolveDiff(path) {
+  if (!draft || manualBusy) return
+  manualLock(true)
+  const submit = path === 'submit'
+  status(submit ? 'Opening a ready PR on GitHub…' : 'Discarding diff…')
+  let retry = false
   try {
-    const { url } = await api('submit', { id: draft })
+    const result = await api(path, { id: draft })
     draft = null
-    el('status').replaceChildren(prLink(url, 'Review PR on GitHub ↗'))
+    el('review').hidden = true
+    if (submit) el('status').replaceChildren(prLink(result.url, 'Review PR on GitHub ↗'))
+    else status('Diff discarded. You can send another proposal from the paired game.')
   } catch (e) {
-    status(e.message)
+    // A dropped connection can hide either a preflight failure or a write.
+    // Only the server's unspent id can authorize another attempt.
+    if (submit && e.retryable === undefined) {
+      const saved = await api('pending', {}).catch(() => null)
+      if (saved) {
+        displayDiff(saved)
+        retry = true
+        status('Recovered a pending diff. Inspect it before submitting.')
+        return
+      }
+    }
+    if (e.updated) displayDiff(e.updated)
+    retry = !submit || e.retryable === true
+    status(
+      e.message +
+        (retry
+          ? ' Your diff is available for review.'
+          : ' Check GitHub and reload the review tab before trying another submission.'),
+    )
+    if (!retry) draft = null
+  } finally {
+    manualLock(false)
+    el('submit').disabled = !retry
+    el('discard').disabled = !draft
   }
 }
+el('submit').onclick = () => resolveDiff('submit')
+el('discard').onclick = () => resolveDiff('discard')
 
 function prLink(url, text) {
   const link = document.createElement('a')

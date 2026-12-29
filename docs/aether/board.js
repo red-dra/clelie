@@ -1,4 +1,5 @@
 import { CrewPanel } from './crew.js'
+import { hostCall } from './calls.js'
 import { renderMarkdown } from './markdown.js'
 import { skin } from './circuit.js'
 
@@ -39,6 +40,10 @@ function browserSave() {
 }
 
 export async function request(command, endpoint = 'board', signal) {
+  return hostCall(command, signal, (data, connection) => post(data, endpoint, connection))
+}
+
+async function post(command, endpoint, signal) {
   const response = await fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -584,7 +589,9 @@ export class TaskBoard {
       if (revision !== this.sequence) return
       this.status = workerStatus(board)
       this.activity.render(board, this.data, this.status)
+      const reservationChanged = !!board.studio !== !!this.data?.studio
       this.data = board
+      if (reservationChanged) window.isles.characters?.render()
       this.button.classList.toggle('live', this.status.on)
       this.button.querySelector('span').textContent = this.status.on
         ? 'Tasks · On'
