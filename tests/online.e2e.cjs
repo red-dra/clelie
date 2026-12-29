@@ -57,6 +57,7 @@ async function test() {
     await page.goto(url + '#models')
     await page.waitForFunction(() => window.isles?.ready)
     await page.getByRole('button', { name: 'Sign in with Puter' }).waitFor()
+    assert.match(await page.innerText('.ownModels'), /ChatGPT through Codex.*Anthropic API/)
     await page.screenshot({ path: dir + 'signin.jpg' })
     if (popup) {
       const open = page.waitForEvent('popup')
@@ -147,9 +148,19 @@ async function test() {
       await page.waitForFunction(() => document.getElementById('taskText').value === '')
     }
     await addTask('permanent', 'Keep improving my guide')
+    assert.match(await page.innerText('#roster summary'), /4 of 4 models joined/)
+    assert.match(await page.textContent('#tasks small'), /worker off/)
+    assert.match(await page.innerText('#runState'), /Worker off.*Run until stopped/)
+    assert.match(await page.textContent('#boardButton'), /Tasks · Off/)
+    assert.match(await page.textContent('#liveActivity'), /Worker off/)
+    await page.screenshot({ path: dir + 'tasks-off.jpg' })
+    await page.setViewportSize({ width: 375, height: 812 })
+    await page.screenshot({ path: dir + 'tasks-phone.jpg' })
+    assert(await page.locator('#dlg').evaluate((el) => el.scrollWidth <= el.clientWidth))
+    await page.setViewportSize({ width: 1280, height: 800 })
     await addTask('once', 'Priority task')
     assert.equal(await page.evaluate(() => window.calls.length), 0)
-    await page.click('#workToggle')
+    await page.click('[data-limit="1"]')
     await page.waitForFunction(
       () => document.querySelector('#tasks details') && !window.aetherOnline.tasks.running,
     )
@@ -158,17 +169,42 @@ async function test() {
       Array(4).fill('Priority task'),
     )
     assert.equal(await page.locator('#tasks i').count(), 0)
+    assert.match(await page.textContent('#runState'), /Pass budget reached/)
     await page.click('#tasks [data-result]')
     await page.click('#evolveOutput')
     assert.match(await page.inputValue('#goal'), /responded/)
     await page.click('#close')
     await page.click('#boardButton')
-    await page.selectOption('#limit', '5')
-    await page.click('#workToggle')
+    // The user can start a worker while a crew conversation is still active.
+    await page.evaluate(() => (window.isles.characters.talking = true))
+    const repeat = page.getByRole('button', { name: 'Run until stopped', exact: true })
+    await repeat.click()
+    await page.locator('#runState').filter({ hasText: 'Waiting for the crew' }).waitFor()
+    assert.equal(await page.evaluate(() => calls.length), 4)
+    await page.evaluate(() => (window.isles.characters.talking = false))
     await page.waitForFunction(() => document.querySelectorAll('#tasks details').length === 2)
     assert.equal(await page.evaluate(() => calls.length), 8)
+    await page
+      .locator('#runState')
+      .filter({ hasText: /Next permanent pass in \d+s · Until stopped/ })
+      .waitFor()
     await page.screenshot({ path: dir + 'tasks.jpg' })
+    // Leave the board closed. Only advance the cooldown clock, so the ordinary
+    // game poll must start the next pass without another player action.
+    await page.click('#close')
+    await page.evaluate(() => {
+      const now = Date.now
+      Date.now = () => now() + 61000
+    })
+    await page.waitForFunction(() => calls.length === 12 && !window.aetherOnline.tasks.active)
+    for (const prompt of await page.evaluate(() =>
+      calls.slice(8).map((c) => c.messages.at(-1).content),
+    )) {
+      assert.match(prompt, /Keep improving my guide.*Previous answer follows.*responded/s)
+    }
+    await page.click('#boardButton')
     await page.click('#workToggle')
+    assert.match(await page.textContent('#runState'), /Stopped/)
     await page.click('#tasks [data-action=pause]')
     await page.reload()
     await page.waitForFunction(() => window.isles?.ready)
@@ -178,16 +214,31 @@ async function test() {
     assert.equal(await page.evaluate(() => window.aetherOnline.tasks.running), false)
     assert.equal(await page.evaluate(() => calls.length), 0)
     await page.click('#tasks [data-action=resume]')
+    assert.match(await page.textContent('#runState'), /Connect models/)
     await page.locator('#tasks [data-action=archive]').first().click()
     assert.equal(await page.locator('#tasks article').count(), 1)
     await page.click('#boardJoin')
     await page.click('#login')
-    for (const name of ['one', 'two', 'three', 'four'])
-      await page.check('#profiles input[value=' + name + ']')
-    await page.click('#applyModels')
+    await page.getByRole('button', { name: 'Restore 4 joined models' }).click()
+    await page.locator('#boardForm').waitFor()
+    assert.match(await page.textContent('#roster summary'), /4 of 4 models joined/)
+    assert.equal(await page.evaluate(() => calls.length), 0)
+    assert.equal(await page.evaluate(() => window.aetherOnline.tasks.running), false)
+    await page.evaluate(() => {
+      window.puter.ai.chat = async () => {
+        throw { code: 'quota_exceeded' }
+      }
+    })
+    await addTask('once', 'Show quota errors')
+    await repeat.click()
+    await page
+      .locator('#runState')
+      .filter({ hasText: /Worker stopped.*Puter usage limit/ })
+      .waitFor()
+    assert.equal(await page.evaluate(() => window.aetherOnline.tasks.running), false)
     await page.click('#close')
     console.log(
-      'PASS live browser Tasks, priority, permanent rotation, all models, stop, offline queue restore and archive',
+      'PASS worker states, priority, repeated work with prior answers, stop, crew restore without calls and archive',
     )
     await page.click('#models')
     await page.uncheck('#profiles input[value=one]')
