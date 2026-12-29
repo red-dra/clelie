@@ -59,6 +59,11 @@ enum Command {
         resume: Option<uuid::Uuid>,
         expected: Option<uuid::Uuid>,
     },
+    Design {
+        slot: usize,
+        expected: uuid::Uuid,
+        brief: String,
+    },
     Talk {
         slot: Option<usize>,
         text: String,
@@ -106,6 +111,11 @@ impl App {
                 resume,
                 expected,
             } => return self.character(slot, resume, expected).await,
+            Command::Design {
+                slot,
+                expected,
+                brief,
+            } => return self.design(slot, expected, brief).await,
             Command::Talk {
                 slot,
                 text,
@@ -246,6 +256,8 @@ impl Endpoint {
                 "models.js" => js(include_bytes!("../../../../docs/aether/models.js")),
                 "characters.js" => js(include_bytes!("../../../../docs/aether/characters.js")),
                 "room.js" => js(include_bytes!("../../../../docs/aether/room.js")),
+                "circuit.js" => js(include_bytes!("../../../../docs/aether/circuit.js")),
+                "evolution.js" => js(include_bytes!("../../../../docs/aether/evolution.js")),
                 "world.js" => js(include_bytes!("../../../../docs/aether/world.js")),
                 "board.js" => js(include_bytes!("../../../../docs/aether/board.js")),
                 "scene.js" => js(include_bytes!("../../../../docs/aether/scene.js")),

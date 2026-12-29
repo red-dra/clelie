@@ -78,16 +78,19 @@ async function verify() {
     await page.keyboard.down('w')
     await game.waitForFunction((y) => you.y !== y, initial)
     await page.keyboard.up('w')
-    assert.equal(
-      await game.locator('#share, #to option[value=models], #boardButton:visible').count(),
-      0,
-    )
+    assert.equal(await game.locator('#share, #to option[value=models]').count(), 0)
     await game.click('#build')
     await game.click('#commit')
     await game.waitForFunction(() => !!sites[0].job)
     await page.keyboard.press('m')
     await game.waitForFunction(() => !document.body.classList.contains('walking'))
     await page.keyboard.press('t')
+    assert(await game.locator('#boardButton').isVisible())
+    assert.equal(
+      await game.locator('#openLive').getAttribute('href'),
+      'https://ismail-mokoena.github.io/clelie-play/live.html#tasks',
+    )
+    await game.click('#previewDistricts')
     await game.locator('#content [data-site="0"]').waitFor()
     assert.deepEqual(failures, [])
     console.log('PASS embedded demo, walking, building, map and districts without requests')

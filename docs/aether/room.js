@@ -94,8 +94,9 @@ export class SocialRoom {
     this.controller = controller
     if (window.aetherCopy) {
       document.querySelector('header .badge').textContent = 'Offline'
-      document.querySelector('footer').textContent = 'Simulated crew · Changes reset on reload'
-      $('boardButton').hidden = true
+      document.querySelector('footer').textContent = window.aetherOnline
+        ? 'Simulated crew · Local browser saves'
+        : 'Simulated crew · Changes reset on reload'
       for (const p of crew) p.row.querySelector('small').textContent = 'Sim'
       return
     }

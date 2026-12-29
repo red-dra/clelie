@@ -8,12 +8,24 @@ const webLink =
   site +
   'live.html#models" target="_blank" rel="noopener noreferrer">Open live game &amp; sign in ↗</a>'
 
+export function previewTasks() {
+  show(
+    'Task board',
+    '<p>Open the live game to save one-time and permanent tasks in your browser. You can plan before signing in. Running a task with your models uses provider quota and may cost money.</p>' +
+      webLink
+        .replace('#models', '#tasks')
+        .replace('Open live game &amp; sign in', 'Open live task board') +
+      '<button class="ghost" id="previewDistricts">View districts</button>',
+  )
+  $('previewDistricts').onclick = districts
+}
+
 export function modelControls(controller) {
   const online = window.aetherOnline
   const preview = window.aetherCopy && !online
   const live = window.isles.characters?.live
   if (!live) $('to').options[0].text = 'Crew · Sim'
-  document.querySelector('header .badge').textContent = 'Alpha 4'
+  document.querySelector('header .badge').textContent = 'Alpha 5'
   $('mode').insertAdjacentHTML(
     'afterend',
     '<button id="models">' +
@@ -23,13 +35,14 @@ export function modelControls(controller) {
       '</button>',
   )
   $('models').onclick = () => {
+    if (online?.tasks.running) return toast('Stop the worker in Tasks before changing models.')
     if (window.isles.characters?.busy) return toast('Finish the current request first.')
     if (preview) {
       show(
         'Models & sign-in',
         `
         <div class="modelSetup">
-        <p>Alpha 4 · Nova, Sage and Pip use scripted dialogue here.</p>
+        <p>Alpha 5 · Nova, Sage and Pip use scripted dialogue here.</p>
         <h3>Play with live models</h3>
         <p>Start a new world in a separate Clelie tab. Sign in with Puter and choose one or more models. Messages and map details go to your selected providers through Puter. Usage may cost money.</p>
         ${webLink}
@@ -41,6 +54,7 @@ export function modelControls(controller) {
     }
     new ModelPicker(online, controller).show()
   }
+  if (online && location.hash === '#tasks') controller.board.show()
   if (online && location.hash === '#models') $('models').click()
   if (location.hash === '#meet' && live) {
     history.replaceState(null, '', location.pathname)
@@ -78,7 +92,7 @@ class ModelPicker {
           <div id="profiles"></div>
           <button class="primary" id="applyModels" disabled>Select models</button>
         </div>
-        <p>Choosing characters and chatting share your prompt and game context with ${web ? 'Puter and ' : ''}the selected providers. Each model may charge for usage. Construction stays simulated.</p>
+        <p>Character creation, chat, Tasks and Evolve share your request and game context with ${web ? 'Puter and ' : ''}the selected providers. Each model may charge for usage.</p>
         ${web ? macLink : '<small>Local models appear here when Ollama is running at launch. You can also add profiles in Clelie with F2.</small>'}
       </div>`,
     )

@@ -1,11 +1,13 @@
-import { modelControls } from './models.js'
+import { Evolution } from './evolution.js'
+import { modelControls, previewTasks } from './models.js'
 import { TaskBoard, IslandSession, UsagePanel } from './board.js'
 import { SocialRoom, GuestSession, visiting } from './room.js'
 import { View, toWorld, toMap } from './scene.js'
 
 // The map owns the crew, tasks, chat, and buildings. Walking is a second camera
 // on the same simulation. Only movement input is different in this view.
-const panel = window.aetherCopy ? 'Districts' : visiting ? 'Players' : 'Tasks'
+const preview = window.aetherCopy && !window.aetherOnline
+const panel = visiting ? 'Players' : 'Tasks'
 
 class WalkController {
   constructor(board, room) {
@@ -59,14 +61,16 @@ class WalkController {
         ? show(
             'Walk the islands',
             '<p>Use WASD or arrow keys to walk. Hold Shift to run. Drag to turn. Press V for first person and M for the world map.</p>' +
-              '<p>Follow a glowing bridge. Approach a plot or crew member and press E to interact. Press T for ' +
+              '<p>Open Evolve to link island actions and give your crew a goal. Follow a glowing bridge. Approach a plot or crew member and press E to interact. Press T for ' +
               panel +
               '.</p>' +
-              (window.aetherCopy
+              (preview
                 ? '<p>Open Models for live chat. Choose Build to start a simulated project. Open Outputs when it’s ready to try it. Reloading resets the islands.</p>'
-                : window.isles.characters?.live
-                  ? '<p>Crew chat uses your selected providers. Choose a character for a private conversation or Crew for a group discussion. Building animations are simulated.</p>'
-                  : '<p>Room messages go to people here. Crew dialogue is simulated. The host controls model work and construction.</p>'),
+                : window.aetherOnline
+                  ? '<p>Tasks and island progress save in this browser. Start a worker in Tasks or use Evolve to design the islands. Model calls use your Puter account.</p>'
+                  : window.isles.characters?.live
+                    ? '<p>Crew chat uses your selected providers. Choose a character for a private conversation or Crew for a group discussion. Building animations are simulated.</p>'
+                    : '<p>Room messages go to people here. Crew dialogue is simulated. The host controls model work and construction.</p>'),
           )
         : mapHelp()
     for (const [code, label] of [
@@ -190,6 +194,7 @@ class WalkController {
       x: down('KeyD', 'ArrowRight') - down('KeyA', 'ArrowLeft'),
       z: down('KeyS', 'ArrowDown') - down('KeyW', 'ArrowUp'),
       fast: down('ShiftLeft', 'ShiftRight'),
+      trail: window.isles.evolution?.active('trail'),
     }
     if (you.route.length && !input.x && !input.z) this.view.pos.copy(this.view.city.routePoint(you))
     else {
@@ -216,7 +221,11 @@ class WalkController {
       const point = agent ? this.view.city.routePoint(obj) : toWorld(obj)
       const distance = this.view.pos.distanceTo(point)
       const talking = agent && obj.until > sim
-      const label = agent ? obj.name : obj.job ? obj.job.plan.name : '+ ' + obj.name
+      const label = agent
+        ? obj.name
+        : obj.job
+          ? obj.job.title || obj.job.plan.name
+          : '+ ' + obj.name
       if (distance < (agent ? 4.1 : 10) && distance < closest) {
         closest = distance
         this.action = action
@@ -269,18 +278,12 @@ class WalkController {
         ? '#' + b.active + ' · ' + (b.progress || 'Working')
         : visiting
           ? 'Players'
-          : window.aetherCopy
-            ? 'Districts'
-            : 'Task hall'
+          : 'Task hall'
       if (hall.textContent !== text) hall.textContent = text
     }
     if (near < 4.9) {
       this.action = () => this.board.show()
-      hint = visiting
-        ? 'E  ·  Players'
-        : window.aetherCopy
-          ? 'E  ·  Districts'
-          : 'E  ·  Open task board'
+      hint = visiting ? 'E  ·  Players' : 'E  ·  Open task board'
       $('guide').classList.add('near')
     }
     if ($('guide').textContent !== hint) $('guide').textContent = hint
@@ -303,8 +306,8 @@ window.startWalk = () => {
       '<span>Tasks</span></button>',
   )
   const room = new SocialRoom(window.isles)
-  const board = window.aetherCopy
-    ? { show: districts }
+  const board = preview
+    ? { show: previewTasks }
     : visiting
       ? room
       : new TaskBoard({
@@ -316,12 +319,15 @@ window.startWalk = () => {
   const controller = new WalkController(board, room)
   room.attach(controller)
   window.isles.characters?.attach(controller)
-  if (window.aetherCopy) {
-    const panel = new UsagePanel()
-    if (window.aetherOnline) window.aetherOnline.attach(board, panel)
-    else panel.idle()
+  if (preview) {
+    $('boardButton').onclick = previewTasks
+    new UsagePanel().idle()
   }
-  if (!visiting) modelControls(controller)
+  window.aetherOnline?.attach(board)
+  if (!visiting) {
+    modelControls(controller)
+    window.isles.evolution = new Evolution(controller)
+  }
   window.isles.visit = (j, done) => {
     if (!controller.active) return false
     if (done) trigger(j)

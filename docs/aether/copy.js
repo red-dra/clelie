@@ -9,8 +9,16 @@ export async function playableCopy(asset, layout, online = false) {
     'isles-board': 'board.js',
     'isles-room': 'room.js',
     'isles-world': 'world.js',
+    'isles-circuit': 'circuit.js',
+    'isles-evolution': 'evolution.js',
     'isles-models': 'models.js',
-    ...(online ? { 'isles-online': 'online.js', 'isles-characters': 'characters.js' } : {}),
+    ...(online
+      ? {
+          'isles-online': 'online.js',
+          'isles-tasks': 'tasks.js',
+          'isles-characters': 'characters.js',
+        }
+      : {}),
   }
   const imports = Object.fromEntries(Object.keys(files).map((name) => [name, null]))
   await Promise.all(

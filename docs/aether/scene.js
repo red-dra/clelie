@@ -218,6 +218,9 @@ class City extends Forms {
       p.root.position.copy(p.center)
     }
     this.batch(this.fixed)
+    this.guide = this.group(scene)
+    for (let i = 0; i < 22; i++) this.flare(this.guide, 0, 0, 0, 1.55, i % 2 ? cyan : amber)
+    this.aurora = this.ribbons()
     this.showers = [cyan, '#ffabd7', amber, pink].map((color, id) => {
       const cloud = this.dust(460, 5, 4, 0.29, color)
       cloud.visible = false
@@ -751,9 +754,120 @@ class City extends Forms {
     return v.length() < 17.55 || this.onBridge(v)
   }
 
+  // A circuit lights two translucent curtains over the skyline. Both strips
+  // share their own fixed geometry and move as one slow wave.
+  ribbons() {
+    const group = this.group(this.scene)
+    for (const side of [1, -1]) {
+      const positions = [],
+        colors = [],
+        indices = []
+      for (let i = 0; i <= 144; i++) {
+        const a = (i * TAU) / 144,
+          r = 67 + 8 * Math.sin(a * 6)
+        const y = 21 + Math.sin(a * 4 + side) * 4 + side * 3
+        const x = Math.cos(a) * r,
+          z = Math.sin(a) * r
+        const tint = new T.Color(cyan).lerp(new T.Color(pink), 0.5 + 0.5 * Math.sin(a * 5))
+        positions.push(x, y, z, x * 1.08, y + 8 + 5 * Math.cos(a * 8), z * 1.08)
+        colors.push(tint.r, tint.g, tint.b, 0.06, 0.02, 0.16)
+        const base = 2 * i
+        if (i) indices.push(base - 2, base - 1, base, base - 1, base + 1, base)
+      }
+      const geo = new T.BufferGeometry()
+      geo.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
+      geo.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
+      geo.setIndex(indices)
+      const sheet = new T.Mesh(
+        geo,
+        new T.MeshBasicMaterial({
+          vertexColors: true,
+          transparent: true,
+          opacity: 0.38,
+          depthWrite: false,
+          blending: T.AdditiveBlending,
+          side: T.DoubleSide,
+          fog: false,
+        }),
+      )
+      sheet.rotation.y = side
+      group.add(sheet)
+    }
+    group.visible = false
+    return group
+  }
+  signal(t) {
+    const state = window.isles.evolution?.state
+    this.guide.visible = !!state && (!!state.chain || window.isles.evolution.active('trail'))
+    if (this.guide.visible) {
+      const target = this.pads[state.next].center
+      this.guide.children.forEach((light, i) => {
+        const k = (i / this.guide.children.length + t * 0.105) % 1
+        light.position.copy(target).multiplyScalar(0.12 + 0.73 * k)
+        light.position.y = 0.35 + 0.22 * Math.sin(4 * t + i)
+        light.scale.setScalar(0.75 + 1.2 * Math.sin(k * Math.PI))
+      })
+    }
+    this.aurora.visible = !!state?.cycles
+    this.aurora.rotation.y = 0.025 * t
+  }
+  feature(root, { form, color }) {
+    if (form === 'halo') {
+      const arc = this.group(root, 0, 9.3, 0)
+      arc.rotation.x = 0.36
+      const torus = this.geometry('relay', () => new T.TorusGeometry(3.55, 0.065, 8, 64))
+      this.mesh(arc, torus, color, 0, 0, 0, 1, 1, 1).rotation.x = Math.PI / 2
+      for (let i = 0; i < 8; i++)
+        this.gem(
+          arc,
+          color,
+          3.55 * Math.cos((i * TAU) / 8),
+          0,
+          3.55 * Math.sin((i * TAU) / 8),
+          0.17,
+          0.56,
+        )
+    } else
+      for (const sign of [-1, 1]) {
+        const edge = this.group(root)
+        edge.scale.x = sign
+        if (form === 'wings') {
+          for (let i = 0; i < 4; i++) {
+            const blade = this.group(edge, 3, 0.3, -1 + i * 0.64)
+            blade.scale.set(1 - 0.12 * i, 1 - 0.09 * i, 1)
+            this.curve(blade, 'plume', color, 0.105, [
+              [0, 0, 0],
+              [1.35, 3.5, 0],
+              [1, 6, 0],
+              [2.8, 8, 0],
+            ])
+            this.gem(blade, pearl, 2.8, 8, 0, 0.17, 0.55)
+          }
+        } else {
+          const tower = this.group(edge, 3.65, 0, -1.7)
+          this.loft(tower, 'prismBeacon', pearl, [
+            [0, 0.65, 0.6],
+            [2, 0.36, 0.38],
+            [6, 0.25, 0.23, 0.4],
+            [9.5, 0.06, 0.08, -0.15],
+          ])
+          this.curve(tower, 'beaconLight', color, 0.075, [
+            [0, 0, 0.62],
+            [0, 2, 0.39],
+            [0.4, 6, 0.25],
+            [-0.15, 9.5, 0.08],
+          ])
+          this.gem(tower, color, -0.15, 10.3, 0, 0.38, 1.1)
+          this.flare(tower, 0, 10.3, 0, 3, color)
+        }
+      }
+  }
+
   building(pad, id) {
     const g = pad.root
-    const color = [cyan, '#9affcc', amber, pink][id]
+    const skin = pad.site.job.skin
+    const color = skin?.color || [cyan, '#9affcc', amber, pink][id]
+    if (skin) this.feature(g, skin)
     g.rotation.y = Math.atan2(-pad.center.x, -pad.center.z)
     for (const i of [-1, 1]) {
       const sail = this.group(g, 3 * i, 0, -0.75)
@@ -825,6 +939,7 @@ class City extends Forms {
 
   update(lighting, t, effects) {
     this.dome.material.uniforms.time.value = t
+    this.signal(t)
     this.stars.rotation.y = t * 0.002
     this.sparks.rotation.y = t * 0.024
     this.sparks.position.y = 0.61 * Math.sin(0.8 * t)
@@ -850,7 +965,9 @@ class City extends Forms {
     this.scene.fog.color.set(night ? 0x302c66 : 0xefbdce)
     for (const p of this.pads) {
       const j = p.site.job
-      if (p.job !== j) {
+      const feature = j?.skin && j.skin.form + j.skin.color
+      if (p.job !== j || p.feature !== feature) {
+        p.feature = feature
         p.shuttle = null
         p.root.clear()
         p.job = j
@@ -1050,12 +1167,42 @@ export class View {
     this.first = false
     this.player.body.rotation.y = Math.PI
   }
+  footsteps(actor, enabled, moving, t) {
+    if (!enabled && !actor.trail) return
+    if (!actor.trail) {
+      actor.trail = this.city.group(this.scene)
+      for (let i = 0; i < 12; i++) {
+        const spark = this.city.flare(actor.trail, 0, 0, 0, 0.85, actor.p.color)
+        spark.visible = false
+      }
+      actor.stepIndex = 0
+    }
+    if (enabled && moving && t > (actor.stepTime || 0)) {
+      const spark = actor.trail.children[actor.stepIndex++ % 12]
+      spark.position.copy(actor.root.position)
+      spark.position.x += actor.stepIndex % 2 ? 0.15 : -0.15
+      spark.userData.start = t
+      spark.visible = true
+      actor.stepTime = t + 0.09
+    }
+    for (const spark of actor.trail.children)
+      if (spark.visible) {
+        const age = t - spark.userData.start
+        spark.visible = age >= 0 && age < 1.2 && !!enabled
+        spark.position.y = 0.19 + age * 0.5
+        spark.scale.setScalar(1.4 - age)
+      }
+  }
   resetCrew(crew) {
-    for (const old of this.pilots.splice(1)) old.root.removeFromParent()
+    for (const old of this.pilots.splice(1)) {
+      old.root.removeFromParent()
+      old.trail?.removeFromParent()
+    }
     for (const person of crew) this.pilots.push(new Pilot(this.city, person))
   }
   refreshPilot(person) {
     this.pilots[person.id].root.removeFromParent()
+    this.pilots[person.id].trail?.removeFromParent()
     this.pilots[person.id] = new Pilot(this.city, person)
   }
   visitor(slot, color) {
@@ -1086,7 +1233,7 @@ export class View {
     const v = at(input.x, 0, input.z).applyAxisAngle(at(0, 1, 0), this.yaw)
     const moving = v.lengthSq() > 0.001
     if (moving) {
-      v.normalize().multiplyScalar((input.fast ? 11 : 6.2) * dt)
+      v.normalize().multiplyScalar((input.fast ? 11 : 6.2) * dt * (input.trail ? 2 : 1))
       if (!this.canMove(v.x, v.z)) {
         this.canMove(v.x, 0)
         this.canMove(0, v.z)
@@ -1095,6 +1242,7 @@ export class View {
     }
     this.player.root.visible = !this.first
     this.player.animate(dt, moving, t)
+    this.footsteps(this.player, input.trail, moving, t)
     if (this.messenger.root.visible) this.messenger.animate(dt, false, t)
     for (const actor of this.pilots.slice(1)) {
       const next = this.city.routePoint(actor.p),
@@ -1105,6 +1253,7 @@ export class View {
       if (!traveling) actor.body.rotation.y = 0
       actor.root.position.copy(next)
       actor.animate(dt, !!traveling, t)
+      this.footsteps(actor, actor.p.trail, traveling, t)
     }
     const pivot = this.pos.clone().add(at(0, this.first ? 1.76 : 2.45, 0))
     const offset = at(0, Math.sin(this.pitch), Math.cos(this.pitch)).applyAxisAngle(

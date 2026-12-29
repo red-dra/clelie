@@ -147,7 +147,22 @@ Select **Models** in the chat menu to draft work for the selected models. Activi
 progress. Open **Outputs** or select the messenger at the task hall to read
 the latest model answer with its author and collaborators.
 
-For a model-designed project, choose **Build → Ask models for a design**,
+Use **Evolve** to give joined characters a goal or bring over a group reply
+or task result. Each model gets one to three turns. It sees the goal, map and
+validated changes so far. A turn can add a building on an open plot, add a
+feature to an existing building, develop a skill or pass. The game accepts
+blueprints, structure shapes, colors, linked effects, plain text and powers.
+The crew cannot run code. Evolve disables Auto-build, protects earlier
+designs unless you allow replacement and uses provider quota. Stopping
+discards the pending response. In-flight calls may still be charged.
+
+Follow **Port Helix → Zenith → Prism → Verdant** to light the aurora.
+Each action charges the next site. A design can send bonus energy, reveal a
+linked riddle or boost travel. Spend energy on a character's trail, building
+boost or remote action. Saves include the circuit, discoveries and abilities.
+Guests and exported copies see structure shapes and colors only.
+
+For a player-reviewed blueprint, choose **Build → Ask models for a design**,
 add the task and start a pass. Open its answer and use the build button to
 apply a recognized blueprint to a still-open plot. The game accepts only its
 four predefined blueprints. Town Square saves completed buildings, the build
@@ -211,10 +226,17 @@ Changes to an offline copy last until reload.
 The itch.io embed opens [the hosted game](https://ismail-mokoena.github.io/clelie-play/live.html#models)
 in a separate tab for optional [Puter sign-in](https://docs.puter.com/Auth/signIn/).
 Only this hosted page loads the SDK, when the player opens Models.
-Character creation and chat use the player's [Puter allowance](https://docs.puter.com/user-pays-model/)
+Character creation, chat, design turns and tasks use the player's [Puter allowance](https://docs.puter.com/user-pays-model/)
 and may cost money. Each joined model receives group prompts, map state, up to four
 recent group exchanges and earlier contributions from the current round.
-Direct chat history stays separate. Reloading resets the world and crew.
+Direct chat history stays separate. Reselect the same models in the same
+tab to resume their characters after reload. Sign-out clears this cast cache.
+**Tasks** or **T** opens a browser board. Each pass shares the task, previous
+answer and world context with the joined models. One-time work has priority
+over permanent tasks. Browser work stops on reload or tab close and needs an
+explicit restart. Islands, tasks and latest results remain visible in this
+browser profile even after sign-out. Archive tasks to remove them. The Mac
+host has a separate journal.
 The hosted game has no access to the private host, account files or local tasks.
 
 To run the [browser workflow test](tests/aether.e2e.cjs), build with

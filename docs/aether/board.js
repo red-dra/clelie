@@ -1,3 +1,41 @@
+import { skin } from './circuit.js'
+
+const saveKey = 'clelie.islands.v1'
+
+// Browser saves never contain account credentials, prompts, or chat history.
+function browserSave() {
+  const raw = localStorage.getItem(saveKey)
+  if (!raw) return {}
+  const data = JSON.parse(raw),
+    layout = data.layout
+  if (
+    !Array.isArray(layout?.projects) ||
+    layout.projects.length > sites.length ||
+    typeof layout.auto !== 'boolean' ||
+    !Number.isSafeInteger(data.revision)
+  )
+    throw new Error('Invalid saved islands.')
+  const seen = new Set()
+  for (const p of layout.projects) {
+    if (
+      !Number.isInteger(p.site) ||
+      !sites[p.site] ||
+      seen.has(p.site) ||
+      !Number.isInteger(p.plan) ||
+      !plans[p.plan] ||
+      !Number.isSafeInteger(p.lead) ||
+      p.lead < 1 ||
+      typeof p.done !== 'boolean' ||
+      typeof p.own !== 'boolean' ||
+      (p.builder !== undefined && typeof p.builder !== 'string')
+    )
+      throw new Error('Invalid saved plot.')
+    if (p.skin) p.skin = skin(p.skin)
+    seen.add(p.site)
+  }
+  return data
+}
+
 export async function request(command, endpoint = 'board') {
   const response = await fetch(endpoint, {
     method: 'POST',
@@ -7,7 +45,7 @@ export async function request(command, endpoint = 'board') {
     signal: AbortSignal.timeout(
       command.op === 'chatgpt'
         ? 470000
-        : ['talk', 'character'].includes(command.op)
+        : ['talk', 'character', 'design'].includes(command.op)
           ? 130000
           : command.op === 'share'
             ? 36000
@@ -25,18 +63,27 @@ export async function request(command, endpoint = 'board') {
 export class IslandSession {
   async restore() {
     try {
-      const { layout, revision } = window.aetherCopy || (await request({ op: 'load_isles' }))
+      const { layout, revision } = window.aetherOnline
+        ? browserSave()
+        : window.aetherCopy || (await request({ op: 'load_isles' }))
       this.revision = revision
       if (layout) {
+        this.evolution?.restore(layout.evolution)
         this.place(layout)
         log('Town Square', 'Restored ' + layout.projects.length + ' projects')
         nextJob = sim + 25
         if (queue.length) start(queue.shift())
         else update()
       } else seedPlaza()
-      this.saved = JSON.stringify(this.layout(true))
+      this.saved = layout ? JSON.stringify(this.layout(true)) : null
       this.ready = true
+      if (!layout && window.aetherOnline) this.remember()
     } catch (error) {
+      if (window.aetherOnline) {
+        this.temporary = true
+        this.ready = true
+        log('Saving unavailable', 'This session is temporary. ' + error.message)
+      }
       toast('Local island only · ' + error.message)
       seedPlaza()
     }
@@ -61,6 +108,8 @@ export class IslandSession {
           ? old
           : project(s, plans[saved.plan], lead, saved.own)
       j.builder = saved.builder
+      j.skin = saved.skin
+      j.title = this.evolution?.state.designs[s.id]?.name
       s.job = j
       if (saved.done) {
         Object.assign(j, { phase: 4, progress: 1, completed: 0 })
@@ -75,9 +124,11 @@ export class IslandSession {
     const work = [...outputs, ...(job ? [job] : []), ...queue]
     return {
       auto,
+      evolution: privateIds ? this.evolution?.state.snapshot() : undefined,
       projects: work.map((j) => ({
         site: j.site.id,
         plan: j.plan.id,
+        skin: j.skin,
         lead: j.lead.id,
         builder: privateIds ? j.builder || j.lead.characterId : undefined,
         own: j.own,
@@ -85,23 +136,43 @@ export class IslandSession {
       })),
     }
   }
-  async remember() {
-    if (window.aetherCopy || !this.ready || this.saving) return
-    this.saving = true
+  remember() {
+    if (
+      (window.aetherCopy && !window.aetherOnline) ||
+      !this.ready ||
+      this.temporary ||
+      this.evolution?.applying
+    )
+      return
+    if (this.saving) return this.saving
+    this.saving = this.flush().finally(() => {
+      this.saving = null
+    })
+    return this.saving
+  }
+  async flush() {
     try {
       for (;;) {
         const layout = this.layout(true)
         const data = JSON.stringify(layout)
         if (data === this.saved) break
-        const result = await request({ op: 'save_isles', revision: this.revision, layout })
-        this.revision = result.revision
+        if (window.aetherOnline) {
+          if (browserSave().revision !== this.revision)
+            throw new Error('Another tab changed the islands. Reload before making changes.')
+          const revision = (this.revision || 0) + 1
+          localStorage.setItem(saveKey, JSON.stringify({ revision, layout }))
+          this.revision = revision
+        } else {
+          const result = await request({ op: 'save_isles', revision: this.revision, layout })
+          this.revision = result.revision
+        }
         this.saved = data
+        this.saveError = null
       }
     } catch (error) {
+      this.saveError = error.message
       log('Island save failed', error.message)
       toast(error.message)
-    } finally {
-      this.saving = false
     }
   }
 }
@@ -317,9 +388,16 @@ class ModelActivity {
     $('answer').textContent = item.result
     addProposalControl(item)
     $('returnBoard').onclick = () => this.board.show()
+    if (window.isles.evolution) {
+      $('returnBoard').insertAdjacentHTML(
+        'beforebegin',
+        '<button class="ghost" id="evolveOutput">Use this idea in Evolve</button>',
+      )
+      $('evolveOutput').onclick = () => window.isles.evolution.show(item.result)
+    }
   }
   render(b, previous) {
-    this.usage.render(b)
+    if (b.usage) this.usage.render(b)
     const task = b.items.find((item) => item.id === b.active)
     const button = $('liveActivity')
     button.hidden = !b.running
@@ -353,9 +431,10 @@ class ModelActivity {
   }
 }
 
-// A view on Clelie's shared Rust board. No task state lives in localStorage.
+// The private host and the hosted browser game use the same board and output UI.
 export class TaskBoard {
   constructor(ui) {
+    this.local = window.aetherOnline?.tasks
     this.ui = ui
     this.button = ui.board
     this.button.onclick = () => this.show()
@@ -370,17 +449,21 @@ export class TaskBoard {
     const revision = ++this.sequence
     this.posting = command.op !== 'read'
     try {
-      const board = await request(command)
+      const board = this.local ? await this.local.command(command) : await request(command)
       if (revision !== this.sequence) return
       this.activity.render(board, this.data)
       this.data = board
       this.button.classList.toggle('live', board.running)
-      this.button.querySelector('span').textContent = board.running ? 'Worker on' : 'Tasks'
+      this.button.querySelector('span').textContent = board.running ? 'Tasks · On' : 'Tasks'
       this.ui.footer.textContent = board.running
         ? 'Live board · ' + board.message
-        : window.isles.characters?.live
-          ? 'Live chat uses provider quota · Tasks off'
-          : 'Simulated world · Live worker off'
+        : this.local
+          ? board.models.length
+            ? 'Live crew · Tasks off'
+            : 'Simulated crew · Local browser saves'
+          : window.isles.characters?.live
+            ? 'Live chat uses provider quota · Tasks off'
+            : 'Simulated world · Live worker off'
       if (this.visible()) this.refresh()
       return true
     } catch (error) {
@@ -399,7 +482,9 @@ export class TaskBoard {
     this.ui.show(
       'Task board',
       `
-            <p>One-time work gets the next free turn. Permanent tasks rotate when the queue is empty. Each pass uses the last answer and has a 60-second cooldown.</p>
+            <div id="taskLayout"><div>
+            <p>One-time tasks go first. Permanent tasks take turns when the queue is empty, with 60 seconds between passes.</p>
+            ${this.local ? '<p id="storageNote">' + (this.local.temporary ? 'Saving unavailable. Tasks last until reload.' : 'Tasks and latest answers save here, visible to anyone using this browser profile, even after sign-out. Archive removes them.') + '</p>' : ''}
             <form id="boardForm">
                 <textarea id="taskText" placeholder="What should the crew work on?" aria-label="Task description" maxlength="1000" required></textarea>
                 <div class="between">
@@ -412,14 +497,18 @@ export class TaskBoard {
             <div class="worker">
                 <h3>Live model worker</h3>
                 <p id="roster"></p>
-                <p id="budgetNote">Each pass calls all selected models and uses provider quota. Follow-up calls can use more. The worker runs while this server is open, even if you close the tab. No shell or file access.</p>
+                ${this.local ? '<button id="boardJoin" class="ghost">Models / Sign in</button>' : ''}
+                <p id="budgetNote">${this.local ? 'Each pass sends the task, last answer and island details to all joined models through Puter. Calls may cost money. Closing or reloading stops the worker. A call already started may still use quota.' : 'Each pass calls all selected models and uses provider quota. Follow-up calls can use more. The worker runs while this server is open, even if you close the tab.'} No shell or file access.</p>
                 <div class="between"><select id="limit" aria-label="Worker budget">
                     <option value="1">1 pass</option><option value="5">5 passes</option><option value="0">Until stopped</option>
                 </select><button id="workToggle" disabled></button></div>
                 <div id="runState"></div>
             </div>
-            <div role="status" id="feedback"></div><div id="tasks"></div>`,
+            <div role="status" id="feedback"></div></div><div id="queuePanel"><h3>Queue &amp; results</h3><div id="tasks"></div></div></div>`,
     )
+    if (this.local)
+      $('boardJoin').onclick = () =>
+        $(window.isles.characters?.live ? 'characters' : 'models').click()
     $('boardForm').onsubmit = async (e) => {
       e.preventDefault()
       const text = $('taskText').value.trim()
@@ -432,7 +521,11 @@ export class TaskBoard {
       ) {
         if (field.value.trim() === text) field.value = ''
         if ($('to').value === 'models' && $('msg').value.trim() === text) $('msg').value = ''
-        $('feedback').textContent = 'Task saved to Town Square'
+        $('feedback').textContent = this.local
+          ? this.local.temporary
+            ? 'Task added for this session'
+            : 'Task saved in this browser'
+          : 'Task saved to Town Square'
       }
     }
     $('workToggle').onclick = () =>
@@ -453,13 +546,23 @@ export class TaskBoard {
 
   refresh() {
     const b = this.data
+    if (this.local) {
+      $('boardJoin').hidden = !!b.models.length
+      $('boardJoin').textContent = window.isles.characters?.live
+        ? 'Meet your models'
+        : 'Models / Sign in'
+    }
     $('roster').textContent = b.models.length
       ? b.models.join('  +  ')
-      : 'No models selected. Open Models / Sign in to add your crew.'
+      : this.local
+        ? 'Meet your crew to run tasks.'
+        : 'No models selected. Open Models / Sign in to add your crew.'
     const run = $('workToggle')
     run.disabled =
       !b.running &&
-      (!b.models.length || !b.items.some((t) => ['permanent', 'queued'].includes(t.status)))
+      ((this.local && b.active) ||
+        !b.models.length ||
+        !b.items.some((t) => ['permanent', 'queued'].includes(t.status)))
     run.textContent = b.running ? 'Stop worker' : 'Start live work'
     $('limit').disabled = b.running
     $('runState').textContent =

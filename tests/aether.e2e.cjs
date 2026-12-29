@@ -37,18 +37,20 @@ async function main() {
       rejectFirst = false
       await holdChoice
     }
-    const text = invalid
-      ? 'bad response'
-      : character
-        ? JSON.stringify({
-            name: 'Star ' + model,
-            look: 'fox',
-            color: '#50ecdb',
-            bio: 'Hello <b>isles</b>',
-          })
-        : data.includes('Aether Isles design')
-          ? 'A pavilion for the plaza.\nBlueprint 3'
-          : 'Checkpoint ' + n + ' <b>plain text</b>'
+    const text = input.includes('one design turn')
+      ? require('./evolution.cjs').design(['test', 'test2', 'test3', 'test4'].indexOf(model))
+      : invalid
+        ? 'bad response'
+        : character
+          ? JSON.stringify({
+              name: 'Star ' + model,
+              look: 'fox',
+              color: '#50ecdb',
+              bio: 'Hello <b>isles</b>',
+            })
+          : data.includes('Aether Isles design')
+            ? 'A pavilion for the plaza.\nBlueprint 3'
+            : 'Checkpoint ' + n + ' <b>plain text</b>'
     const delta = askPeer
       ? {
           tool_calls: [
@@ -406,7 +408,7 @@ async function verifyCharacters(browser, host, d, requests, releaseChoice) {
     assert.equal(await page.locator('.usageBar').count(), 6)
     assert.match(await page.textContent('#usageModels'), /33%/)
     assert.match(await page.textContent('#usageModels'), /120 tok/)
-    await page.click('#crewReply button')
+    await page.click('#crewReply [aria-label="Dismiss crew reply"]')
     assert(await page.locator('#crewReply').isHidden())
     await start('test,test2,test3,test4')
     await page.click('#characters')
@@ -479,6 +481,9 @@ async function verifyCharacters(browser, host, d, requests, releaseChoice) {
     await page.waitForFunction(
       () => !window.isles.saving && sites.some((s) => s.job?.lead.id === 4),
     )
+    await require('./evolution.cjs').evolve(page, false)
+    assert(!requests.at(-1).includes('private-tangerine'))
+    assert(requests.at(-1).includes('Glasswing Arcade'))
     await page.click('#share')
     await page.selectOption('#reach', 'device')
     const download = page.waitForEvent('download')
@@ -486,6 +491,7 @@ async function verifyCharacters(browser, host, d, requests, releaseChoice) {
     const exported = fs.readFileSync(await (await download).path(), 'utf8')
     assert(!exported.includes('private-tangerine') && !exported.includes('Star test4'))
     const layout = JSON.parse(exported.match(/window.aetherCopy=(.*?)<\/script>/)[1]).layout
+    assert(!layout.evolution && !exported.includes('Ember Observatory'))
     assert(layout.projects.every((p) => p.lead <= 3 && !('builder' in p)))
     await page.click('#createInvite')
     const link = await page.inputValue('#inviteUrl')
@@ -500,6 +506,7 @@ async function verifyCharacters(browser, host, d, requests, releaseChoice) {
     assert.equal(guest.members.length, 4)
     assert.deepEqual(guest.members[3], { name: 'Star test4', look: 'fox', color: '#50ecdb' })
     assert((await api('talk')).error)
+    assert((await api('design')).error)
     assert((await api('profiles')).error)
     assert((await api('chatgpt')).error)
     const select = await page.request.post(new URL('board', page.url()).href, {

@@ -45,7 +45,7 @@ impl Owner {
     }
 
     pub(super) async fn limit(&self) -> usize {
-        8192 + self.active.read().await.models.len() * 64
+        32_768 + self.active.read().await.models.len() * 64
     }
 
     pub(super) async fn board(&self, op: Operation) -> Result<Value> {

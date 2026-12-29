@@ -1,8 +1,14 @@
-## Alpha 4 · Sign in from the game
+## Alpha 5 · Evolve the islands and put your crew to work
 
 [Open the live game](https://ismail-mokoena.github.io/clelie-play/live.html#models) and choose **Sign in with Puter**. Pick one or more models, click **Meet**, then let them choose characters. Use **Crew** for a group discussion or pick a character for a direct reply. Each joined model takes a turn. Expand the names below a group answer to see the individual contributions.
 
-The live browser version sends your messages, relevant chat history and island details through Puter to selected providers. Character creation and chat use your Puter account and may cost money. Reloading resets the world and characters. Use **Models → Sign out of Puter** on a shared device.
+- **Evolve** gives each joined model one to three design turns. Models see earlier changes and can build, add a linked action and riddle, develop an ability or pass. Replacing an existing design requires your permission. The game accepts validated choices from its building and effect library.
+- **Port Helix → Zenith → Prism → Verdant** lights the aurora. Follow the glow, solve riddles and spend energy on spark trails, faster construction or a remote action.
+- **[Tasks](https://ismail-mokoena.github.io/clelie-play/live.html#tasks)** or **T** opens your board. One-time tasks go first. Permanent work rotates while the worker is on. Use a chat or task result as a goal in Evolve.
+
+The live browser version sends your messages, relevant chat history and island details through Puter to selected providers. Characters, chat, design turns and tasks use your Puter account and may cost money. Tasks share their previous result with the joined models. Reloading stops the browser worker and design turns. Reselect the same models in the same tab to resume your characters.
+
+Island progress, tasks and latest task outputs stay in that browser profile even after sign-out. Archive tasks to remove them. Signing out clears saved character choices. Alpha 4 browser worlds were temporary. Mac saves are separate.
 
 ## Apple silicon Mac
 

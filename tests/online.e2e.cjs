@@ -8,6 +8,7 @@ const url = 'https://ismail-mokoena.github.io/clelie-play/live.html'
 const popup = process.argv.includes('--popup')
 const sdk = `
 let connected=false
+const design=${require('./evolution.cjs').design.toString()}
 window.calls=[]
 window.puter={
   auth:{
@@ -20,7 +21,8 @@ window.puter={
     chat:async(messages,{model})=>{
       const text=messages.at(-1).content
       calls.push({model,messages})
-      const content=text.includes('fictional character')
+      if(window.waitForDesign)await new Promise(resolve=>window.releaseDesign=resolve)
+      const content=text.includes('one design turn')?design(['one','two','three','four'].indexOf(model)):text.includes('fictional character')
         ? JSON.stringify({name:'Star '+model,look:'fox',color:'#5ef0da',bio:'hello <b>sky</b>'})
         : model+' responded <i>plain</i>'
       return {message:{content},usage:{prompt_tokens:30,completion_tokens:10}}
@@ -88,6 +90,8 @@ async function test() {
       assert.match(await page.textContent('#crewReply'), /responded/)
       assert.equal(await page.locator('#crewReply i').count(), 0)
     }
+    assert.equal(await page.textContent('#to option[value=models]'), 'Models')
+    assert.equal(await page.textContent('#to option[value="1"]'), 'Star one')
     await send(1, 'private-turn')
     await send(0, 'Review this world')
     assert.deepEqual(await page.evaluate(() => calls.slice(-4).map((c) => c.model)), [
@@ -103,6 +107,61 @@ async function test() {
     await page.click('[data-scope=request]')
     assert.match(await page.textContent('#tokenTotals'), /120Input40Output/)
     await page.screenshot({ path: dir + 'crew.jpg' })
+    await require('./evolution.cjs').evolve(page, true)
+    await page.click('#view')
+    await page.keyboard.press('t')
+    await page.waitForSelector('#boardForm')
+    assert(await page.locator('#boardButton').isVisible())
+    assert.equal(await page.locator('#to option[value=models]').count(), 1)
+    const addTask = async (kind, text) => {
+      await page.fill('#taskText', text)
+      await page.selectOption('#kind', kind)
+      await page.click('#boardForm button')
+      await page.waitForFunction(() => document.getElementById('taskText').value === '')
+    }
+    await addTask('permanent', 'Keep improving my guide')
+    await addTask('once', 'Priority task')
+    assert.equal(await page.evaluate(() => window.calls.length), 0)
+    await page.click('#workToggle')
+    await page.waitForFunction(
+      () => document.querySelector('#tasks details') && !window.aetherOnline.tasks.running,
+    )
+    assert.deepEqual(
+      await page.evaluate(() => calls.map((c) => c.messages.at(-1).content)),
+      Array(4).fill('Priority task'),
+    )
+    assert.equal(await page.locator('#tasks i').count(), 0)
+    await page.click('#tasks [data-result]')
+    await page.click('#evolveOutput')
+    assert.match(await page.inputValue('#goal'), /responded/)
+    await page.click('#close')
+    await page.click('#boardButton')
+    await page.selectOption('#limit', '5')
+    await page.click('#workToggle')
+    await page.waitForFunction(() => document.querySelectorAll('#tasks details').length === 2)
+    assert.equal(await page.evaluate(() => calls.length), 8)
+    await page.screenshot({ path: dir + 'tasks.jpg' })
+    await page.click('#workToggle')
+    await page.click('#tasks [data-action=pause]')
+    await page.reload()
+    await page.waitForFunction(() => window.isles?.ready)
+    await page.click('#close')
+    await page.click('#boardButton')
+    assert.equal(await page.locator('#tasks details').count(), 2)
+    assert.equal(await page.evaluate(() => window.aetherOnline.tasks.running), false)
+    assert.equal(await page.evaluate(() => calls.length), 0)
+    await page.click('#tasks [data-action=resume]')
+    await page.locator('#tasks [data-action=archive]').first().click()
+    assert.equal(await page.locator('#tasks article').count(), 1)
+    await page.click('#boardJoin')
+    await page.click('#login')
+    for (const name of ['one', 'two', 'three', 'four'])
+      await page.check('#profiles input[value=' + name + ']')
+    await page.click('#applyModels')
+    await page.click('#close')
+    console.log(
+      'PASS live browser Tasks, priority, permanent rotation, all models, stop, offline queue restore and archive',
+    )
     await page.click('#models')
     await page.uncheck('#profiles input[value=one]')
     await page.click('#applyModels')
@@ -121,6 +180,6 @@ async function test() {
   }
 }
 test().catch((e) => {
-  console.error(e.message.slice(0, 620))
+  console.error(e.stack.slice(0, 820))
   process.exitCode = 1
 })

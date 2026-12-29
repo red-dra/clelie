@@ -33,7 +33,7 @@ console.log('Built standalone HTML and single-entry web archive')
 const mac = process.argv.includes('--mac')
 const repo = 'https://github.com/Ismail-Mokoena/clelie-play'
 const home = 'https://ismail-mokoena.github.io/clelie-play/'
-const tag = 'v0.1.0-alpha.4'
+const tag = 'v0.1.0-alpha.5'
 const template = (name) => readFile('distribution/site/' + name, 'utf8')
 const liveReadme = `## Live crew on Apple silicon Mac
 

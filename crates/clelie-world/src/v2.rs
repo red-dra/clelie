@@ -223,7 +223,17 @@ fn open_locked(dir: &Path, create: bool, exclusive: bool) -> Result<Option<File>
         Err(error) => return Err(error).with_context(|| format!("open journal {}", path.display())),
     };
     let flags = if exclusive { libc::LOCK_EX | libc::LOCK_NB } else { libc::LOCK_SH | libc::LOCK_NB };
-    ensure!(unsafe { libc::flock(file.as_raw_fd(), flags) } == 0, "town-square state is already in use");
+    // The live board polls the same journal as the island editor. Tolerate a
+    // brief overlapping read without blocking indefinitely or replaying a write.
+    for delay_ms in [1, 2, 4, 8, 16, 0] {
+        if unsafe { libc::flock(file.as_raw_fd(), flags) } == 0 { break; }
+        let error = std::io::Error::last_os_error();
+        if error.kind() != std::io::ErrorKind::WouldBlock {
+            return Err(error).context("lock Town Square journal");
+        }
+        ensure!(delay_ms != 0, "town-square state is already in use");
+        std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+    }
     let metadata = file.metadata()?;
     ensure!(metadata.is_file() && metadata.nlink() == 1, "journal must be a regular, unlinked file");
     ensure!(metadata.mode() & 0o077 == 0, "journal must be private");

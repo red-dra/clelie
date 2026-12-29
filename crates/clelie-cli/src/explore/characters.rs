@@ -14,7 +14,32 @@ const INTRO: &str = r##"Create your own original character for Clelie's Aether I
 pub(super) struct WorldView {
     camera: String,
     auto_build: bool,
+    circuit: Option<CircuitView>,
     plots: [Plot; 4],
+}
+
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct CircuitView {
+    route: [String; 4],
+    rules: String,
+    next: String,
+    chain: u8,
+    cycles: u32,
+    charge: [u8; 4],
+    designs: [Option<Feature>; 4],
+    abilities: Vec<[String; 3]>,
+}
+
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct Feature {
+    name: String,
+    by: String,
+    action: String,
+    link: String,
+    effect: String,
+    solved: bool,
 }
 
 #[derive(Deserialize, serde::Serialize)]
@@ -173,6 +198,38 @@ impl App {
         )
         .await
         .context("The model took longer than two minutes. Try again.")?
+    }
+
+    // A design turn uses one joined model with the shared game brief only.
+    // Keep direct and group history out of the shared design context.
+    pub(super) async fn design(&self, slot: usize, expected: Uuid, brief: String) -> Result<Value> {
+        let _turn = self
+            .conversation
+            .try_lock()
+            .context("Wait for the current reply.")?;
+        let _guard = self
+            .casting
+            .try_lock()
+            .context("Wait for the current character.")?;
+        ensure!(
+            !brief.trim().is_empty() && brief.len() <= 20_000,
+            "Invalid design brief."
+        );
+        let keys = self.keys()?;
+        let key = keys.get(slot).context("Unknown designer")?;
+        let cast = Cast::load(&self.dir)?;
+        ensure!(
+            cast.get(key).map(|c| c.id) == Some(expected),
+            "Designer changed. Reload the islands."
+        );
+        let (_, _, text) = self
+            .reply(
+                &self.models[slot..=slot],
+                &brief,
+                live_world::Progress::default().track(&self.usage),
+            )
+            .await?;
+        Ok(json!({"text":text}))
     }
 
     pub(super) async fn talk(

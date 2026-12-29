@@ -91,6 +91,15 @@
   max-height: 88dvh;
   scrollbar-width: thin;
 }
+#taskLayout p { font-size: 13px; line-height: 1.5; overflow-wrap: anywhere }
+#taskLayout #storageNote { font-size: 12px; color: var(--soft) }
+#queuePanel { padding-top: 12px }
+#tasks:empty::before { display:block; margin: 12px 0; font-size: 13px; line-height:1.5; color:var(--soft); content:"Add a task to see it here. Start live work when you’re ready." }
+@media (min-width: 820px) {
+  #dlg:has(#boardForm) { width:min(920px,96vw); max-height:93dvh }
+  #taskLayout { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:24px }
+  #queuePanel { border-left:1px solid var(--stroke); padding-left:22px; max-height:71dvh; overflow:auto; scrollbar-width:thin }
+}
 #boardForm {
   display: grid;
   gap: 10px;
@@ -532,3 +541,50 @@ aside:has(#usagePanel) #crew {max-height: min(22dvh,215px)}
 
 @media (max-width:460px) { header:has(#share) #models .signin {display:none} }
 @media (min-width:570px) { header:has(#boardButton[hidden]) .badge {display:inline-flex} }
+
+/* Island circuit and model workshop */
+#evolve {background:linear-gradient(120deg,#343461,#2b234d);color:#e1dbff;border:1px solid #afa1ff60;font-size:13px;gap:6px;padding:9px 12px}
+#evolve:hover,#evolve.working {background:#534489;box-shadow:0 0 15px #b298ff33}
+#evolve.working:after {content:'';width:7px;height:7px;border-radius:50%;background:var(--mint)}
+#signal {position:absolute;left:20px;top:89px;color:var(--mint);font-size:12px;border-radius:14px;z-index:2;padding:9px 15px}
+#dlg:has(#workshop) {width:min(500px,96vw);max-height:93dvh;scrollbar-width:thin}
+#workshop {margin-top:12px;overflow-wrap:anywhere}
+#workshop p,.relay {font-size:13px;line-height:1.5}
+#workshop small {font-size:12px;color:var(--soft)}
+#workshop h3 {margin:12px 0 6px}
+#workshop .between b,.islandCard span,.relay b,#workshop .gift b {color:var(--mint)}
+.islandGrid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:10px}
+.islandCard,.gift,.relay {background:#25304d;border:1px solid #989bde33;border-radius:12px;padding:10px 12px}
+.islandCard {display:grid;text-align:left;justify-content:start;gap:3px;font-size:13px}
+.islandCard span {font-weight:550;font-size:12px}
+.islandCard.lit {border-color:#65f6debb;background:linear-gradient(125deg,#17434c,#242e4c)}
+.islandCard:hover,.gift:enabled:hover {background:#314167}
+.islandCard small,.gift small {font-weight:400;display:block}
+.gift {width:100%;margin-top:5px;justify-content:space-between;text-align:left;font-size:13px}
+.gift span {flex:1}
+.gift:disabled {cursor:default;opacity:.7}
+.workBody {border-top:1px solid var(--stroke);margin:15px 0 8px}
+#goal {resize:vertical;min-height:62px;width:100%;font:inherit;color:#eff2fc;background:#10172b;border:1px solid #53627d;padding:10px 12px;border-radius:10px}
+#rounds {width:68px;padding:6px 10px}
+#workshop .primary {margin:0}
+#workLog {font-size:12px;line-height:1.4;color:#d8d7f7;max-height:140px;overflow:auto}
+#workLog div {border-top:1px solid var(--stroke);padding:6px 0}
+#solve {gap:6px;margin-bottom:6px}
+#solve button {color:var(--mint);background:#15434c}
+.relay {margin-top:10px;color:#d5ddf5}
+#evolveReply {font-size:12px;color:var(--mint);white-space:normal}
+@media(max-width:1270px) {header:has(#share) h1 {display:none}}
+@media(max-width:1100px) {header:has(#share) #clock {display:none} header:has(#share) .speed {margin-left:auto}}
+@media(max-width:890px) {#evolve svg, header:has(#share) .brand {display:none}}
+@media(max-width:660px) {#signal{left:10px;top:65px;padding:6px 10px;font-size:11px} #evolve{font-size:12px;padding:7px 8px}}
+@media(max-width:490px) {header:has(#share) .speed,header:has(#share) #models .signin {display:none}}
+@media(max-width:370px) {header:has(#share) #evolve span{display:none} header:has(#share) #evolve svg{display:block} header:has(#models){gap:1px;padding:0 2px}}
+@media (min-width:820px) {
+  #dlg:has(#workshop) {width:min(880px,94vw)}
+  #workshop {display:grid;grid-template-columns:1.1fr 1fr;gap:22px}
+  .workBody {margin:0;border-top:0;border-left:1px solid var(--stroke);padding-left:20px}
+  .workBody h3:first-child {margin-top:0!important}
+}
+
+@media (max-width: 540px) {header:has(#evolve) .speed, header:has(#evolve) #models .signin {display:none}}
+@media (max-width: 400px) {header:has(#evolve) button {padding:6px 5px!important;white-space:nowrap}}

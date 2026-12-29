@@ -1,5 +1,6 @@
 // Only bundled in the dedicated Pages game. The itch frame, offline copies,
 // host and guests never import the provider SDK or receive sign-in state.
+import { BrowserTasks } from './tasks.js'
 import { Characters } from './characters.js'
 
 function meter() {
@@ -80,9 +81,25 @@ class BrowserUsage {
 }
 
 class BrowserModels {
-  attach(board, panel) {
-    this.usage = new BrowserUsage(panel)
-    board.sync = () => this.usage.render()
+  constructor() {
+    this.tasks = new BrowserTasks(this)
+  }
+
+  attach(board) {
+    this.board = board
+    this.usage = new BrowserUsage(board.activity.usage)
+    window.addEventListener('pagehide', () => this.tasks.stop('Stopped'))
+  }
+
+  task(item, continuing) {
+    const text = item.result
+      ? item.text +
+        '\nContinue this task. Improve the previous answer with new useful work. Previous answer follows.\n' +
+        item.result.slice(0, 5000)
+      : item.text
+    return this.usage.run(() =>
+      this.talk({ text, world: window.isles.characters.worldView(), continuing }),
+    )
   }
 
   async catalog(login) {
@@ -136,6 +153,9 @@ class BrowserModels {
 
   async signOut() {
     await this.sdk.auth.signOut()
+    try {
+      sessionStorage.removeItem('clelie.cast')
+    } catch {}
     location.replace(location.pathname)
   }
 
@@ -143,20 +163,39 @@ class BrowserModels {
     if (!ids.length || !ids.every((id) => this.available.has(id)) || !this.sdk.auth.isSignedIn())
       throw new Error('Sign in again and choose available models.')
     // Reuse the same pilots, project layout format and conversation UI as the host.
-    const snapshot = window.isles.layout()
+    const snapshot = window.isles.layout(true)
     const prior = this.members || []
+    try {
+      for (const saved of JSON.parse(sessionStorage.getItem('clelie.cast') || '[]')) {
+        if (
+          typeof saved.model === 'string' &&
+          typeof saved.id === 'string' &&
+          this.validProfile(saved) &&
+          !prior.some((m) => m.model === saved.model)
+        )
+          prior.push(saved)
+      }
+    } catch {}
     this.members = ids.map((model) => prior.find((m) => m.model === model) || { model })
     this.usage.models = ids
     this.histories = new Map()
     this.round = 0
     const characters = new Characters((cmd) =>
-      this.usage.run(() => (cmd.op === 'character' ? this.character(cmd) : this.talk(cmd))),
+      this.usage.run(async () => {
+        if (cmd.op === 'design') {
+          const m = this.members[cmd.slot]
+          if (!m?.id || m.id !== cmd.expected) throw new Error('Crew changed. Reopen Evolve.')
+          return { text: await this.ask(m.model, [{ role: 'user', content: cmd.brief }], 1000) }
+        }
+        return cmd.op === 'character' ? this.character(cmd) : this.talk(cmd)
+      }),
     )
     for (const person of crew) {
       person.el.remove()
       person.row.remove()
     }
-    $('to').options.length = 1
+    for (const option of [...$('to').options])
+      if (option.value !== '0' && option.value !== 'models') option.remove()
     $('characters')?.remove()
     $('crewReply')?.remove()
     crew.length = 0
@@ -165,9 +204,11 @@ class BrowserModels {
     characters.live = true
     characters.apply(this.roster())
     for (const person of crew) renderPerson(person)
+    $('to').append($('to').querySelector('[value=models]'))
     controller.view?.resetCrew(crew)
     controller.createLabels()
     characters.attach(controller)
+    window.isles.evolution.refresh()
     window.isles.place(snapshot)
     if (queue.length) start(queue.shift())
     else update()
@@ -176,6 +217,7 @@ class BrowserModels {
     $('models').textContent = 'Models · ' + ids.length
     document.querySelector('footer').textContent = 'Puter · Live chat uses your account'
     this.usage.render()
+    this.board.sync()
     characters.show()
   }
 
@@ -218,6 +260,19 @@ class BrowserModels {
     }
   }
 
+  validProfile(profile) {
+    return !(
+      !profile ||
+      typeof profile.name !== 'string' ||
+      !/^[\p{L}\p{N} ]{1,24}$/u.test(profile.name) ||
+      !profile.name.trim() ||
+      !['comet', 'fox', 'crystal'].includes(profile.look) ||
+      typeof profile.color !== 'string' ||
+      !/^#[a-fA-F0-9]{6}$/.test(profile.color) ||
+      typeof profile.bio !== 'string'
+    )
+  }
+
   async character({ slot }) {
     const member = this.members[slot]
     const reply = await this.ask(
@@ -235,16 +290,7 @@ class BrowserModels {
     try {
       profile = JSON.parse(reply.replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi, ''))
     } catch {}
-    if (
-      !profile ||
-      typeof profile.name !== 'string' ||
-      !/^[\p{L}\p{N} ]{1,24}$/u.test(profile.name) ||
-      !profile.name.trim() ||
-      !['comet', 'fox', 'crystal'].includes(profile.look) ||
-      typeof profile.color !== 'string' ||
-      !/^#[a-fA-F0-9]{6}$/.test(profile.color) ||
-      typeof profile.bio !== 'string'
-    )
+    if (!this.validProfile(profile))
       throw new Error('Invalid character. Try choosing again or use a different model.')
     Object.assign(member, {
       name: profile.name.trim(),
@@ -253,21 +299,25 @@ class BrowserModels {
       bio: profile.bio.slice(0, 240),
       id: crypto.randomUUID(),
     })
+    try {
+      sessionStorage.setItem('clelie.cast', JSON.stringify(this.members.filter((m) => m.id)))
+    } catch {}
     this.histories.clear()
     return this.roster()
   }
 
-  async talk({ slot, world, text }) {
+  async talk({ slot, world, text, continuing }) {
     const group = slot == null
     const joined = group ? this.members.filter((m) => m.id) : [this.members[slot]]
     // Rotate the last contributor so every model has a turn presenting the answer.
     const cut = group ? ++this.round % joined.length : 0
     const order = joined.slice(cut).concat(joined.slice(0, cut))
     const key = group ? 'group' : joined[0].id
-    const history = this.histories.get(key) || []
+    const history = continuing ? [] : this.histories.get(key) || []
     const exchanges = []
     let speaker, answer, lastError
     for (const member of order) {
+      if (continuing && !continuing()) throw new Error('Task stopped.')
       const { name, model, bio } = member
       const context = {
         name,
@@ -301,15 +351,16 @@ class BrowserModels {
     const peers = exchanges
       .filter((e) => e.action === 'contribution' && e.from !== speaker.model)
       .map((e) => e.from)
-    this.histories.set(
-      key,
-      history
-        .concat(
-          { role: 'user', content: text },
-          { role: 'assistant', content: answer.slice(0, 4000) },
-        )
-        .slice(-8),
-    )
+    if (!continuing)
+      this.histories.set(
+        key,
+        history
+          .concat(
+            { role: 'user', content: text },
+            { role: 'assistant', content: answer.slice(0, 4000) },
+          )
+          .slice(-8),
+      )
     return {
       text: answer,
       slot: this.members.indexOf(speaker),

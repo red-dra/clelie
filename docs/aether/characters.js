@@ -115,7 +115,12 @@ export class Characters {
   }
 
   get busy() {
-    return this.casting || this.talking
+    return this.casting || this.turnBusy
+  }
+
+  get turnBusy() {
+    // The Mac host can chat with joined characters while another is casting.
+    return this.talking || window.isles.evolution?.running || !!window.aetherOnline?.tasks.active
   }
 
   label() {
@@ -135,7 +140,7 @@ export class Characters {
       'Your characters',
       `
       <p id="draftNotice" hidden></p>
-      <p>${window.aetherOnline ? 'Crew chat sends your message to all joined models through Puter. They answer in turn and see earlier contributions in this round. Chat includes your island and up to four recent exchanges in that conversation. Reloading resets your characters.' : 'Crew chat asks all joined models. They take turns presenting the answer and can consult each other or hand off. Read individual contributions in Trace. Chat includes your current map and up to four recent exchanges in that conversation.'}</p>
+      <p>${window.aetherOnline ? 'Crew chat sends your message to all joined models through Puter. They answer in turn and see earlier contributions in this round. Chat includes your island and up to four recent exchanges in that conversation. Reselect these models in this tab to resume their characters.' : 'Crew chat asks all joined models. They take turns presenting the answer and can consult each other or hand off. Read individual contributions in Trace. Chat includes your current map and up to four recent exchanges in that conversation.'}</p>
       <p>Each model picks its own name, look, color and personality. Choosing and chatting use your configured providers and may incur charges. Auto-build is simulated.</p>
       <button class="primary" id="chooseAll"></button>
       <button class="ghost" id="stopChoosing" hidden>Stop after current model</button>
@@ -227,6 +232,7 @@ export class Characters {
           ? 'Characters ready in this tab.'
           : 'Character choices saved.')
     this.render()
+    this.controller.board.sync()
     if (!dlg.open) toast(this.message)
   }
 
@@ -238,18 +244,22 @@ export class Characters {
           : 'Third person'
         : 'Map',
       auto_build: auto,
+      circuit: window.isles.evolution?.summary(),
       plots: sites.map(({ name, job }) => ({
         site: name,
-        building: job?.plan.name,
+        building: job?.title || job?.plan.name,
         description: job?.plan.desc,
         state: job ? phases[job.phase] || 'Queued' : 'Open',
-        available_action: job?.phase === 4 ? job.plan.action : undefined,
+        available_action:
+          job?.phase === 4
+            ? window.isles.evolution?.state.designs[job.site.id]?.action || job.plan.action
+            : undefined,
       })),
     }
   }
 
   async chat(id, text) {
-    if (this.talking) return
+    if (this.turnBusy || (this.casting && window.aetherOnline)) return toast('Wait for the current turn.')
     const { members } = this.roster
     const member = members[id - 1]
     const joined = members.filter((m) => m.id)
@@ -312,6 +322,14 @@ export class Characters {
         label.textContent = this.actor(from)?.name || from
         note.append(label, message)
         $('crewReply').querySelector('[role=status] div').append(note)
+      }
+      if (!id && window.isles.evolution) {
+        const action = document.createElement('button')
+        action.className = 'ghost'
+        action.id = 'evolveReply'
+        action.textContent = 'Use this idea in Evolve'
+        action.onclick = () => window.isles.evolution.show(result.text)
+        $('crewReply').querySelector('[role=status] div').append(action)
       }
       speak(speaker, result.text, you, 8, true)
       $('trace').click()

@@ -299,7 +299,7 @@ function move(p,zone,dest){
  p.route=route.concat(dest);p.to=zone
 }
 function walk(p,dt){
- let left=dt*(p===you?200:113)
+ let left=dt*(p===you?(window.isles?.evolution?.active('trail')?400:200):113)
  while(left>0&&p.route.length){
  const n=p.route[0],d=length(p,n),step=Math.min(left,d)
  if(d){p.x+=(n.x-p.x)*step/d;p.y+=(n.y-p.y)*step/d}
@@ -424,15 +424,16 @@ function stepJob(){
 }
 function trigger(j,post=true){
  effects.push({id:j.plan.id,site:j.site,start:sim})
+ if(post && window.isles?.evolution){window.isles.evolution.activate(j);return}
  if(post){log('You · '+j.plan.name,j.plan.action,j.plan.color);toast(paused?'Press play to see the effect':j.plan.action)}
 }
 function update(){
  $('lands').textContent=open().length+' open plot'+(open().length===1?'':'s')+' · '+outputs.length+' online'
  for(const s of sites){
- const j=s.job,label=j?j.plan.name:s.name
+ const j=s.job,label=j?(j.title||j.plan.name):s.name
  s.el.className='site'+(j&&j.phase<4?' busy':j?' built':'')
  const hint=j?j.phase===4?'':j.phase===-1?'Queued':'0%':icon('plus')
- s.el.innerHTML=(hint?'<span class="orb">'+hint+'</span>':'')+'<span class="title">'+(j?'<i class="dot" style="--c:'+j.plan.color+'"></i>':'')+label+'</span>'
+ s.el.innerHTML=(hint?'<span class="orb">'+hint+'</span>':'')+'<span class="title">'+(j?'<i class="dot" style="--c:'+j.plan.color+'"></i>':'')+esc(label)+'</span>'
  s.el.title=j?'View '+label:'Build at '+s.name
  s.el.setAttribute('aria-label',s.el.title)
  }
@@ -452,7 +453,7 @@ function meter(){
  $('phase').textContent=job?phases[job.phase]+(queue.length?' · '+queue.length+' queued':''):'Online · View output'
 }
 function row(j){
- return '<button class="out" data-site="'+j.site.id+'"><canvas data-art="'+j.plan.id+'"></canvas><div>'+j.plan.name+'<small>'+j.site.name+' · '+j.lead.name+' · '+(phases[j.phase]||'Queued')+'</small></div></button>'
+ return '<button class="out" data-site="'+j.site.id+'"><canvas data-art="'+j.plan.id+'"></canvas><div>'+esc(j.title||j.plan.name)+'<small>'+j.site.name+' · '+j.lead.name+' · '+(phases[j.phase]||'Queued')+'</small></div></button>'
 }
 function bindRows(el){previews(el);el.querySelectorAll('[data-site]').forEach(b=>b.onclick=()=>{const s=sites[+b.dataset.site];s.job?inspect(s.job):picker(s.id)})}
 function listing(all=false){
@@ -477,11 +478,12 @@ function inspect(j){
  const {site,plan,lead,own,helper}=j,done=j.phase===4
  show(plan.name,'<div id="modelView"><canvas data-art="'+plan.id+'"></canvas></div><div class="between"><span class="badge">'+(phases[j.phase]||'Queued')+'</span><b>'+site.name+'</b></div><p>'+plan.desc+'</p><h3>'+lead.name+(helper?' + '+helper.name:'')+'</h3><p>'+(own?'Chosen by '+lead.name:'Assigned by you')+(done?' · Completed '+clock(j.completed):' · '+Math.floor(j.progress*100)+'%')+'</p><button class="primary" id="visit">'+(done?plan.action:'Follow build')+'</button><button class="ghost" id="release">'+(done?'Clear plot':'Cancel project')+'</button>')
  $('visit').onclick=()=>{dlg.close();if(window.isles?.visit(j,done))return;if(done){changeZoom(1);trigger(j)}else{changeZoom(1.5);center(site)}}
+ window.isles?.evolution?.details(j)
  if(window.isles?.visiting){$('release').remove();return}
  $('release').onclick=()=>{
  $('release').textContent=done?'Confirm clear plot':'Confirm cancellation'
  $('release').onclick=()=>{
-  site.job=null
+  site.job=null;window.isles?.evolution?.clear(site.id)
   if(done)outputs.splice(outputs.indexOf(j),1)
   else if(job===j){job=null;move(lead,-1,lead.home);status(lead,'Returning to plaza');status(helper,'Free to chat');if(queue.length)start(queue.shift())}
   else queue.splice(queue.indexOf(j),1)
@@ -604,6 +606,7 @@ function render(){
  path([[xx,yy],[xx,yy+5]],'#ddffff55',2)}
  }
  }
+ window.isles?.evolution?.drawMap(t)
  sites.forEach(s=>drawSite(s,t))
  if(goal)ellipse(goal.x,goal.y,19+Math.sin(t*4)*3,9,null,'#fff',3)
  const recent=people.filter(p=>p.until>sim).sort((a,b)=>b.said-a.said)[0]
@@ -643,7 +646,13 @@ function frame(ms){
  if(p===you&&goal&&zoom>1&&!drag)center(p)
  if(p.id&&!p.route.length&&p.status.startsWith('Returning '))status(p,'Free to chat')
  }
- if(!window.isles?.visiting)stepJob()
+ if(!window.isles?.visiting){
+   if(job&&window.isles?.evolution?.active('bloom')){
+     job.start-=2*dt
+     if(job.assemble!==undefined)job.assemble-=2*dt
+   }
+   stepJob()
+ }
  }
  render()
 }

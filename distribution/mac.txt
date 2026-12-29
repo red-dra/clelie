@@ -1,4 +1,4 @@
-Clelie · Aether Isles  |  Apple silicon Mac preview · Alpha 4
+Clelie · Aether Isles  |  Apple silicon Mac preview · Alpha 5
 
 Unzip the whole folder. Start Clelie.command opens the local world in your
 default browser and keeps Terminal open as its host. The equivalent command
@@ -22,7 +22,12 @@ Expand a name below the shared answer to read a contribution. Activity
 shows token usage for the session or latest request. In Terminal, F4 opens
 Trace with provider-supplied thinking expanded. Without selected models,
 chat is simulated.
-Use Tasks for model work. Review the selected providers and task text before
+Open Evolve to give joined models a goal and a design turn budget. Valid
+designs can add structures, linked actions, riddles and skills. Each turn
+shares the goal and island context and may cost money. Follow the signal
+from Port Helix through Zenith, Prism and Verdant to light the aurora.
+
+Use Tasks or press T for one-time and permanent model work. Review the selected providers and task text before
 starting a pass. Providers can receive world context and charge for usage.
 The task board has no shell access. Terminal chat is separate. Leave shell
 off unless you trust the project and the selected providers.
