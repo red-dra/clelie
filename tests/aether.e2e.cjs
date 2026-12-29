@@ -27,6 +27,10 @@ async function main() {
   const requests = [],
     errors = []
   let rejectFirst = true
+  let releasePreview
+  const holdPreview = new Promise((resolve) => {
+    releasePreview = resolve
+  })
   let releaseChoice
   const holdChoice = new Promise((resolve) => {
     releaseChoice = resolve
@@ -107,6 +111,21 @@ async function main() {
               : text,
         }
     res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    if (input.endsWith('Player: chat during setup')) {
+      res.write(
+        'data: ' +
+          JSON.stringify({
+            choices: [{ index: 0, delta: { reasoning_content: 'fixture-private' } }],
+          }) +
+          '\n\n',
+      )
+      res.write(
+        'data: ' +
+          JSON.stringify({ choices: [{ index: 0, delta: { content: 'Public preview ' } }] }) +
+          '\n\n',
+      )
+      await holdPreview
+    }
     res.end(
       'data: ' +
         JSON.stringify({
@@ -198,7 +217,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line', (line
         await page.screenshot({ path: path.join(process.env.AETHER_SHOTS, name + '.png') })
     }
     if (process.env.CREW_ONLY)
-      return await verifyCharacters(browser, host, d, requests, releaseChoice)
+      return await verifyCharacters(browser, host, d, requests, releaseChoice, releasePreview)
     await page.goto(url)
     await page.locator('#view').waitFor()
     await page.waitForFunction(() => window.isles.ready)
@@ -329,7 +348,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line', (line
     )
     await page.close()
     await verifyWorkerOwnership(browser, host, d + '/workers', requests)
-    await verifyCharacters(browser, host, d, requests, releaseChoice)
+    await verifyCharacters(browser, host, d, requests, releaseChoice, releasePreview)
   } finally {
     await browser?.close()
     server.kill()
@@ -411,7 +430,7 @@ async function verifyWorkerOwnership(browser, host, dir, requests) {
   }
 }
 
-async function verifyCharacters(browser, host, d, requests, releaseChoice) {
+async function verifyCharacters(browser, host, d, requests, releaseChoice, releasePreview) {
   const errors = []
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
   page.setDefaultTimeout(15000)
@@ -482,10 +501,25 @@ async function verifyCharacters(browser, host, d, requests, releaseChoice) {
     await pendingChoice
     await page.click('#close')
     try {
-      await chat(0, 'chat during setup')
+      await page.locator('#crew .working').filter({ hasText: 'Choosing character' }).waitFor()
+      assert.equal(await page.locator('#crew .person:visible').count(), 1)
+      assert.match(await page.textContent('.usageModel:first-child'), /test2/)
+      const reply = chat(0, 'chat during setup')
+      await page.locator('#crew .crewDraft').filter({ hasText: 'Public preview' }).waitFor()
+      assert.equal(await page.locator('#crew .person:visible').count(), 2)
+      assert(!(await page.textContent('#crew')).includes('fixture-private'))
+      releasePreview()
+      await reply
+      await page.waitForFunction(
+        () => document.querySelectorAll('.usageModel[data-active=true]').length === 1,
+      )
+      assert.match(await page.textContent('.usageModel:first-child'), /test2/)
+      if (process.env.AETHER_SHOTS)
+        await page.screenshot({ path: path.join(process.env.AETHER_SHOTS, 'crew-working.png') })
       assert.equal(JSON.parse(requests.at(-1)).model, 'test')
       assert(!requests.at(-1).includes('test2'))
     } finally {
+      releasePreview()
       releaseChoice()
     }
     await page.waitForFunction(() => !window.isles.characters.busy)
@@ -530,6 +564,15 @@ async function verifyCharacters(browser, host, d, requests, releaseChoice) {
     assert.equal(await page.locator('.usageBar').count(), 6)
     assert.match(await page.textContent('#usageModels'), /33%/)
     assert.match(await page.textContent('#usageModels'), /120 tok/)
+    await page.locator('#crewLatest').filter({ hasText: 'Answer' }).waitFor()
+    assert.equal(await page.locator('#crew .person:visible').count(), 0)
+    await page.click('#crewMode')
+    assert.equal(await page.locator('#crew .person:visible').count(), 4)
+    await page.click('#crewMode')
+    await page.click('#crewLog')
+    assert.equal(await page.locator('#crewNotes details').count(), 3)
+    assert.match(await page.innerText('#crewNotes'), /Star test4 → Star test3/)
+    await page.click('#close')
     await page.click('#crewReply [aria-label="Dismiss crew reply"]')
     assert(await page.locator('#crewReply').isHidden())
     await start('test,test2,test3,test4')
@@ -594,6 +637,21 @@ async function verifyCharacters(browser, host, d, requests, releaseChoice) {
     if (process.env.AETHER_SHOTS)
       await page.screenshot({ path: path.join(process.env.AETHER_SHOTS, 'group.png') })
     assert(!prompt().includes('private again'))
+    await page
+      .locator('#crewLatest')
+      .filter({ hasText: 'Checkpoint ' + requests.length })
+      .waitFor()
+    await page.click('#crewLatest')
+    assert.match(await page.innerText('#crewNotes'), /Star test3 → Star test2 · Question/)
+    assert.match(await page.innerText('#crewNotes'), /Star test2 → Star test3 · Reply/)
+    await page.locator('#crewNotes summary').filter({ hasText: 'Question' }).click()
+    await page.locator('#crewNotes .markdown').filter({ hasText: 'Check plot occupancy' }).waitFor()
+    if (process.env.AETHER_SHOTS)
+      await page.screenshot({ path: path.join(process.env.AETHER_SHOTS, 'crew-log.png') })
+    await page.click('#close')
+    console.log(
+      'PASS active crew, overlapping requests, current model first and live communication',
+    )
     console.log(
       'PASS grounded game context, separate group history, code formatting and real peer exchange routing',
     )
@@ -630,6 +688,7 @@ async function verifyCharacters(browser, host, d, requests, releaseChoice) {
     assert((await api('talk')).error)
     assert((await api('design')).error)
     assert((await api('profiles')).error)
+    assert((await api('crew_activity')).error)
     assert((await api('chatgpt')).error)
     const select = await page.request.post(new URL('board', page.url()).href, {
       headers: { Origin: new URL(page.url()).origin },
@@ -744,6 +803,12 @@ async function verifyCharacters(browser, host, d, requests, releaseChoice) {
       const failoverStart = requests.length
       await desk.click('#start')
       await desk.locator('#activity').filter({ hasText: 'Star test2 · drafting' }).waitFor()
+      assert.match(await desk.textContent('#working'), /Star test2 · drafting.*test2/)
+      await page.locator('#crew .working').filter({ hasText: 'drafting' }).waitFor()
+      assert.match(await page.textContent('.usageModel:first-child'), /test2/)
+      await page.locator('#liveActivity').filter({ hasText: 'drafting' }).waitFor()
+      if (process.env.AETHER_SHOTS)
+        await page.screenshot({ path: path.join(process.env.AETHER_SHOTS, 'crew-studio.png') })
       await desk.click('#skip')
       await desk.locator('#start:visible').waitFor({ timeout: 15000 })
       assert.equal(await desk.textContent('#failure'), '', await desk.textContent('#activity'))

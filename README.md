@@ -30,6 +30,10 @@ Click a row or use **↑ ↓** and **Space**. Select one model for solo work or 
 a shared conversation. **Enter** starts chat. **F2 Models** reopens the picker without
 discarding your draft. **F5** refreshes discovery in the picker.
 
+In chat, **Crew** shows the models currently working and a preview of the
+latest public output or exchange. Click the heading or press **F5** to toggle
+the full roster. **F4** expands Trace. Activity puts working models first.
+
 ### Observatory and session quests
 
 ![Clelie's Observatory with two example models and a star counter](docs/observatory-preview.png)
@@ -128,6 +132,13 @@ model. Stop sharing before changing characters.
 the answer rotates. Expand a name below the answer to read that character’s
 contribution. **Trace** also shows questions, handoffs and unavailable peers.
 You can chat while others finish joining.
+
+The live **Crew** sidebar shows only models working now. Select **All** to
+see everyone. **Live log** keeps the last 40 public updates, including questions,
+handoffs, answers, plans and review findings. The local host shows public draft
+text when a provider streams it. Thinking is a status. Private replies and
+internal reasoning stay out of this feed. Guests cannot access it. The log
+resets when the local host exits or the browser-only crew is replaced.
 
 In Walk 3D, **Activity** shows usage for the host. **Session** covers character
 setup, chat and task passes since this world server started. **Request** shows

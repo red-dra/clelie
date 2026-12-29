@@ -305,6 +305,7 @@ export class Evolution {
   record(person, text) {
     this.entries.push(person.name + ' · ' + text)
     log(person.name + ' · Evolve', text, person.color)
+    window.aetherOnline?.report(person, 'Evolve', 'design', text)
     this.status(this.message)
   }
 

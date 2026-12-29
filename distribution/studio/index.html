@@ -124,6 +124,12 @@
       border-color: #607790;
       color: #d8eafc;
     }
+    #working:not(:empty) {
+      display: block;
+      margin: 10px 0;
+      color: #83ffe3;
+      overflow-wrap: anywhere;
+    }
     #activity {
       max-height: 26vh;
       margin: 10px 0 0;
@@ -180,6 +186,7 @@
       finish.</small
     >
     <div><output id="count" role="status"></output></div>
+    <strong id="working" role="status"></strong>
     <div id="links"></div>
     <pre id="activity" hidden></pre>
     <output id="failure" role="alert"></output>

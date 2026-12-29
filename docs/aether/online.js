@@ -23,7 +23,7 @@ class BrowserModels {
         item.result.slice(0, 5000)
       : item.text
     return this.usage.run(() =>
-      this.talk({ text, world: window.isles.characters.worldView(), continuing }),
+      this.talk({ text, world: window.isles.characters.worldView(), continuing, task: item.id }),
     )
   }
 
@@ -117,8 +117,11 @@ class BrowserModels {
       this.usage.run(async () => {
         if (cmd.op === 'design') {
           const m = this.members[cmd.slot]
-          if (!m?.id || m.id !== cmd.expected) throw new Error('Crew changed. Reopen the design panel.')
-          return { text: await this.ask(m.model, [{ role: 'user', content: cmd.brief }], 1000) }
+          if (!m?.id || m.id !== cmd.expected)
+            throw new Error('Crew changed. Reopen the design panel.')
+          return {
+            text: await this.ask(m.model, 'Design', [{ role: 'user', content: cmd.brief }], 1000),
+          }
         }
         return cmd.op === 'character' ? this.character(cmd) : this.talk(cmd)
       }),
@@ -157,9 +160,13 @@ class BrowserModels {
     return { members: this.members, resting: [] }
   }
 
-  async ask(model, messages, limit = 1500) {
-    this.usage.request.waiting = [model]
-    this.usage.render()
+  report(person, work, action, message) {
+    const from = this.members[person.id - 1].model
+    this.usage.panel.crew.publish({ from, work, action, message })
+  }
+
+  async ask(model, work, messages, limit = 1500) {
+    const finish = this.usage.panel.crew.begin(model, work)
     let response,
       failed = true
     try {
@@ -189,6 +196,7 @@ class BrowserModels {
       throw new Error('Puter returned no answer. Check model availability, connection and quota.')
     } finally {
       this.usage.record(model, response, messages, failed)
+      finish()
     }
   }
 
@@ -209,6 +217,7 @@ class BrowserModels {
     const member = this.members[slot]
     const reply = await this.ask(
       member.model,
+      'Choosing character',
       [
         {
           role: 'user',
@@ -238,8 +247,12 @@ class BrowserModels {
     return this.roster()
   }
 
-  async talk({ slot, world, text, continuing }) {
+  async talk({ slot, world, text, continuing, task }) {
     const group = slot == null
+    const work = task ? 'Task #' + task : group ? 'Crew chat' : 'Private chat'
+    const publish = (from, action, message) => {
+      if (group) this.usage.panel.crew.publish({ from, work, action, message })
+    }
     const joined = group ? this.members.filter((m) => m.id) : [this.members[slot]]
     // Rotate the last contributor so every model has a turn presenting the answer.
     const cut = group ? ++this.round % joined.length : 0
@@ -271,12 +284,14 @@ class BrowserModels {
           ...history,
           { role: 'user', content: text },
         ]
-        answer = await this.ask(model, messages)
+        answer = await this.ask(model, work, messages)
+        publish(model, index === order.length - 1 ? 'answer' : 'contribution', answer)
         speaker = member
         if (group && joined.length > 1)
           exchanges.push({ from: model, action: 'contribution', message: answer })
       } catch (e) {
         lastError = e
+        publish(model, 'unavailable', e.message)
         exchanges.push({ from: model, action: 'unavailable', message: e.message })
       }
     }

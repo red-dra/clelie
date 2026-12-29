@@ -128,7 +128,10 @@ use std::{
 /// Chat, character creation and task passes can overlap. Keep the newest
 /// request separate while continuing to count every turn in the host session.
 #[derive(Default)]
-pub(crate) struct WorldUsage(Mutex<WorldTotals>);
+pub(crate) struct WorldUsage {
+    totals: Mutex<WorldTotals>,
+    pub crew: crate::crew_feed::CrewFeed,
+}
 
 #[derive(Default)]
 struct WorldTotals {
@@ -147,11 +150,12 @@ struct WorldTotals {
 pub(crate) struct Ticket {
     usage: Arc<WorldUsage>,
     serial: usize,
+    work: crate::crew_feed::Work,
 }
 
 impl WorldUsage {
-    pub fn begin(self: &Arc<Self>) -> Ticket {
-        let mut s = self.0.lock().unwrap();
+    pub fn begin(self: &Arc<Self>, work: crate::crew_feed::Work) -> Ticket {
+        let mut s = self.totals.lock().unwrap();
         let now = Instant::now();
         s.busy_since.get_or_insert(now);
         s.running += 1;
@@ -163,11 +167,12 @@ impl WorldUsage {
         Ticket {
             usage: self.clone(),
             serial: s.serial,
+            work,
         }
     }
 
     pub fn snapshot(&self) -> serde_json::Value {
-        let s = self.0.lock().unwrap();
+        let s = self.totals.lock().unwrap();
         serde_json::json!({
             "session": s.session, "request": s.request,
             "elapsed": (s.elapsed + s.busy_since.map(|t| t.elapsed()).unwrap_or_default()).as_secs(),
@@ -178,9 +183,28 @@ impl WorldUsage {
 }
 
 impl Ticket {
+    pub fn streaming(&self, card_id: &str, thinking: bool, public: &str) {
+        self.usage
+            .crew
+            .streaming(self.serial, card_id, thinking, public);
+    }
+
     pub fn observe(&self, event: &TraceEvent) {
-        let mut s = self.usage.0.lock().unwrap();
+        let mut s = self.usage.totals.lock().unwrap();
+        let crew = &self.usage.crew;
+        match event {
+            TraceEvent::ThinkingStarted { card_id, .. } => {
+                crew.start(self.serial, card_id, &self.work)
+            }
+            TraceEvent::ModelTurn { card_id, .. } => crew.finish(self.serial, Some(card_id)),
+            TraceEvent::Collaboration {
+                from_card, action, ..
+            } if action == "unavailable" => crew.finish(self.serial, Some(from_card)),
+            TraceEvent::RunFinished { .. } => crew.finish(self.serial, None),
+            _ => {}
+        }
         s.session.observe(event);
+        s.session.waiting = crew.waiting();
         if self.serial != s.serial {
             return;
         }
@@ -204,7 +228,9 @@ impl Ticket {
 
 impl Drop for Ticket {
     fn drop(&mut self) {
-        let mut s = self.usage.0.lock().unwrap();
+        let mut s = self.usage.totals.lock().unwrap();
+        self.usage.crew.finish(self.serial, None);
+        s.session.waiting = self.usage.crew.waiting();
         s.running -= 1;
         if s.running == 0 {
             if let Some(started) = s.busy_since.take() {
@@ -244,8 +270,8 @@ mod tests {
     #[test]
     fn overlapping_world_work_is_counted_once_and_never_leaks_text() {
         let usage = Arc::new(WorldUsage::default());
-        let task = usage.begin();
-        let chat = usage.begin();
+        let task = usage.begin(Default::default());
+        let chat = usage.begin(Default::default());
         let tokens = TokenUsage {
             input_tokens: 80,
             cached_input_tokens: 25,
@@ -261,7 +287,7 @@ mod tests {
         assert!(data["request"]["agents"].get("task").is_none());
         assert!(!data.to_string().contains("not usage"));
         drop(task);
-        let state = usage.0.lock().unwrap();
+        let state = usage.totals.lock().unwrap();
         assert_eq!(state.running, 0);
         assert_eq!(
             state

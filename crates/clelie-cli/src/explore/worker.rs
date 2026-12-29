@@ -168,7 +168,8 @@ async fn run(
                 );
             }
             let (cancel, cancelled) = oneshot::channel();
-            let progress = live_world::Progress::next(&mut runner.round).track(&app.usage);
+            let progress = live_world::Progress::next(&mut runner.round)
+                .track(&app.usage, live_world::Work::Task(pass.id));
             runner.progress = progress.clone();
             runner.cancel = Some(cancel);
             runner.active = Some(pass.id);

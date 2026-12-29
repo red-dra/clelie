@@ -171,7 +171,10 @@ class Studio {
         code: this.original,
         goal: this.goal,
         task: this.task,
-        status: (note) => this.status(note),
+        status: (note, person, action) => {
+          this.status(note)
+          if (person) window.aetherOnline?.report(person, 'Studio', action, note)
+        },
         send: (data) => window.isles.characters.send(data, this.controller.signal),
         limit: joined.length + (this.task ? 2 : 0),
         cancelled: () => this.stop,

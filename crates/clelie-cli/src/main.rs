@@ -1,4 +1,5 @@
 mod chat;
+mod crew_feed;
 mod live_world;
 mod usage;
 mod explore;

@@ -663,3 +663,38 @@ aside:has(#usagePanel) #crew {max-height: min(22dvh,215px)}
 #studioBody summary {cursor:pointer;color:var(--mint)}
 #draftProgress {white-space:pre-wrap;line-height:1.6;color:#b5dedf;font-size:13px;margin-top:10px}
 @media(max-width:850px) {header:has(#studio) .brand,header:has(#studio) .speed,header:has(#studio) #models .signin{display:none}}
+
+/* Live models share the same portraits, selection and chat as the full roster. */
+#crewTools {display:flex; align-items:center; gap:6px; margin:0 0 4px; color:var(--soft);font-size:12px}
+#crewState {flex:1}
+#crewTools button {background:#ffffff09; font-size:12px; color:#cbd6f9; border-radius:8px; padding:6px 8px}
+#crewTools button:hover, #crewLatest:hover {background:#ffffff15}
+#crewTools #crewLog, #crew .working .crewPhase, #crewCurrent {color:var(--mint)}
+#crew[data-view=working] .person:not(.working), #crew[data-view] .status {display:none}
+#crew[data-view] .person {width:100%; padding:5px; gap:9px}
+#crew[data-view] .person.working {background:linear-gradient(90deg,#5df8dd10,transparent)}
+#crew[data-view] .face {width:39px; height:39px; border-radius:11px}
+#crew[data-view] .person b, #crew[data-view] .person small, #crew .crewPhase, #crewLatest b {
+  display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+}
+#crew[data-view] .person b {font-size:14px}
+#crew[data-view] .person small {background:none; border:0; padding:0; margin:2px 0; font-weight:400}
+#crew .crewPhase {font-size:12px; font-weight:500; color:var(--soft)}
+#crewLatest {
+  display:block; width:100%; margin-top:7px; padding:8px 10px; text-align:left;
+  border-left:2px solid #9e93ed; border-radius:4px 10px 10px 4px; color:#d4d9ed;
+  background:#958af012; font-size:12px; line-height:1.4; font-weight:450
+}
+#crewLatest b {font-weight:600; color:#d0c6ff}
+#crew .crewDraft:empty, #crewNotes details[open] summary span {display:none}
+#crew .crewDraft, #crewNotes summary span {font-size:12px; font-weight:450; line-height:1.4; margin-top:4px; color:#cbd6f9}
+#crewLatest span, #crew .crewDraft, #crewNotes summary span {display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere}
+#crewCurrent {font-size:14px; line-height:1.6; white-space:pre-line; overflow-wrap:anywhere}
+dialog:has(#crewNotes) {width:min(650px,94vw)}
+#crewNotes {margin-top:12px; max-height:56dvh; overflow:auto; scrollbar-width:thin; scrollbar-gutter:stable}
+#crewCurrent {max-height:14dvh; overflow:auto; scrollbar-width:thin}
+#crewNotes:empty::after {content:"Crew replies, plans and handoffs will appear here."; color:var(--soft); font-size:14px}
+#crewNotes details {border-top:1px solid var(--stroke); padding:10px 0; overflow-wrap:anywhere}
+#crewNotes summary {cursor:pointer; font-size:14px; color:#d6e1ff}
+#crewNotes small {display:block; margin-top:4px; color:var(--soft)}
+#crewNotes .markdown {font-size:14px; margin:12px 0}

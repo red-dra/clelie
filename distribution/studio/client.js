@@ -171,6 +171,10 @@ if (automation) {
       const state = await api(path, data)
       busy(state.running)
       el('failure').textContent = state.error || ''
+      el('working').textContent =
+        state.currentCall && !state.stopping
+          ? [state.log.at(-1), state.working].filter(Boolean).join(' · ')
+          : ''
       el('skip').hidden = !state.currentCall || state.stopping
       el('skip').onclick = () => sync('skip', { call: state.currentCall })
       el('stop').disabled = state.stopping
@@ -196,13 +200,15 @@ if (automation) {
         const log = el('activity')
         log.hidden = false
         if (log.textContent !== state.log.join('\n')) {
+          const follow = log.scrollHeight - log.scrollTop - log.clientHeight < 12
           log.textContent = state.log.join('\n')
-          log.scrollTop = log.scrollHeight
+          if (follow) log.scrollTop = log.scrollHeight
         }
       }
       if (state.running) timer = setTimeout(sync, 1000)
       else await refresh()
     } catch (e) {
+      el('working').textContent = ''
       el('failure').textContent = e.message + ' Checking the run again…'
       timer = setTimeout(sync, 2500)
     }

@@ -59,6 +59,7 @@ export class Characters {
     if (this.controller) {
       layout()
       this.label()
+      this.controller.board.activity.usage.crew.render()
       window.isles.remember()
     }
   }
@@ -73,6 +74,7 @@ export class Characters {
       return
     }
     this.controller = controller
+    controller.board.activity.usage.startCrew(() => controller.board.sync())
     $('characters').onclick = () => this.show()
     $('msg').maxLength = 500
     $('dock').insertAdjacentHTML(

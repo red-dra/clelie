@@ -7,7 +7,7 @@ mod share;
 mod worker;
 
 use crate::{live_world, CardRegistry};
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use clelie_world::v2::{
     board::{self, Control, Mode},
     isles,
@@ -130,16 +130,26 @@ impl App {
                 brief,
                 studio,
             } => {
-                let design = self.design(slot, expected, brief);
                 let result = if let Some(token) = studio {
-                    let cancelled = self.runner.lock().await.studio_call(token)?;
+                    let (cancelled, stage) = {
+                        let mut runner = self.runner.lock().await;
+                        let cancelled = runner.studio_call(token)?;
+                        let role = runner
+                            .message
+                            .split_once(" · ")
+                            .map_or("Studio", |(_, role)| role);
+                        (
+                            cancelled,
+                            format!("Task #{} · {role}", runner.active.context("Task paused.")?),
+                        )
+                    };
                     tokio::select! {
                         biased;
                         _ = cancelled => anyhow::bail!("Studio run stopped."),
-                        result = design => result,
+                        result = self.design(slot, expected, brief, stage) => result,
                     }
                 } else {
-                    design.await
+                    self.design(slot, expected, brief, "Design".into()).await
                 };
                 return match result {
                     Err(e) if e.is::<live_world::Unavailable>() => Ok(json!({
@@ -318,6 +328,7 @@ impl Endpoint {
                 "circuit.js" => js(include_bytes!("../../../../docs/aether/circuit.js")),
                 "evolution.js" => js(include_bytes!("../../../../docs/aether/evolution.js")),
                 "world.js" => js(include_bytes!("../../../../docs/aether/world.js")),
+                "crew.js" => js(include_bytes!("../../../../docs/aether/crew.js")),
                 "board.js" => js(include_bytes!("../../../../docs/aether/board.js")),
                 "markdown.js" => js(include_bytes!("../../../../docs/aether/markdown.js")),
                 "vendor/marked.esm.js" => js(include_bytes!(

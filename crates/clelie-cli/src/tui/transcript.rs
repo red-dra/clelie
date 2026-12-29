@@ -204,6 +204,27 @@ pub(super) struct TracePane {
 }
 
 impl TracePane {
+    // Reuse the public conversation entries. Never copy thoughts, prompts or
+    // raw tool output into the compact Crew preview.
+    pub fn crew_preview(&self, width: usize) -> Vec<Row> {
+        let preview = if !self.draft.trim().is_empty() {
+            Some(("Draft", self.draft.as_str()))
+        } else {
+            self.log.entries.iter().rev().find_map(|entry| match entry {
+                Entry::Reply { model, text } => Some((model.as_ref(), text.as_ref())),
+                Entry::Text { sigil: "↳" | "↝", text, .. } => Some(("Crew", text.as_str())),
+                _ => None,
+            })
+        };
+        let mut lines = Vec::new();
+        if let Some((label, text)) = preview {
+            let message: String = text.chars().take(240)
+                .map(|c| if c.is_control() { ' ' } else { c }).collect();
+            render_text(&mut lines, "↳", LAVENDER, &format!("{label} · {message}"), width);
+        }
+        lines
+    }
+
     pub fn publish(&mut self, output: &mut Transcript, model: String, response: &str) {
         self.draft.clear();
         let text: Arc<str> = trim_outer_blank_lines(response).into();
@@ -302,8 +323,10 @@ mod tests {
             let lines = trace.log.view(area, View::Trace { expanded }, &[]);
             assert!(lines.iter().any(|l| l.to_string().contains("Provider summary")));
         }
+        assert!(trace.crew_preview(48).is_empty());
         let mut output = Transcript::default();
         trace.publish(&mut output, "model".into(), "Public answer");
+        assert!(trace.crew_preview(48)[0].to_string().contains("Public answer"));
         assert_eq!(output.public_entries(), vec![(Some("model".into()), "Public answer".into())]);
     }
 }

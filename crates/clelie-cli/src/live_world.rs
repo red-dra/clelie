@@ -1,4 +1,5 @@
 //! Use the regular discussion router without CLI history, file tools or shell grants.
+pub(crate) use crate::crew_feed::Work;
 use anyhow::{ensure, Result};
 use clelie_core::{capability::CapabilitySet, card::CardRegistry};
 use clelie_providers::traits::ProviderError;
@@ -26,6 +27,7 @@ pub struct Exchange {
 #[derive(Default)]
 pub struct Progress {
     active: Mutex<String>,
+    work: Work,
     round: usize,
     usage: Option<Arc<crate::usage::WorldUsage>>,
     contributors: Mutex<Vec<String>>,
@@ -33,8 +35,9 @@ pub struct Progress {
 }
 
 impl Progress {
-    pub fn track(mut self, usage: &Arc<crate::usage::WorldUsage>) -> Arc<Self> {
+    pub fn track(mut self, usage: &Arc<crate::usage::WorldUsage>, work: Work) -> Arc<Self> {
         self.usage = Some(usage.clone());
+        self.work = work;
         Arc::new(self)
     }
 
@@ -73,6 +76,17 @@ struct RunProgress {
     ticket: Option<crate::usage::Ticket>,
 }
 impl EventSink for RunProgress {
+    fn on_stream_delta(&self, card_id: &str, delta: &str, is_thinking: bool) {
+        if let Some(ticket) = &self.ticket {
+            let public = if !is_thinking && self.progress.work.shared() {
+                delta
+            } else {
+                ""
+            };
+            ticket.streaming(card_id, is_thinking, public);
+        }
+    }
+
     fn on_event(&self, event: &TraceEvent) {
         if let Some(ticket) = &self.ticket {
             ticket.observe(event);
@@ -109,6 +123,11 @@ impl Progress {
                         .lock()
                         .unwrap()
                         .retain(|id| id != from_card);
+                }
+                if let Some(usage) = self.usage.as_ref().filter(|_| self.work.shared()) {
+                    usage
+                        .crew
+                        .note(&self.work, from_card, to_card, action, message);
                 }
                 if let Some(log) = &self.exchanges {
                     log.lock().unwrap().push(Exchange {
@@ -184,7 +203,10 @@ pub async fn discuss(
 ) -> Result<(String, Vec<String>, String)> {
     ensure!(!models.is_empty(), "Select a model first.");
     let engine = engine.with_event_sink(Arc::new(RunProgress {
-        ticket: progress.usage.as_ref().map(|u| u.begin()),
+        ticket: progress
+            .usage
+            .as_ref()
+            .map(|u| u.begin(progress.work.clone())),
         progress: progress.clone(),
     }));
     let result = run_crew(
@@ -219,7 +241,85 @@ pub async fn discuss(
     if !out.success || out.final_response.trim().is_empty() {
         return Err(unavailable("No complete answer received.".into()));
     }
+    if let Some(usage) = &progress.usage {
+        usage
+            .crew
+            .output(&progress.work, &out.final_card_id, &out.final_response);
+    }
     let mut peers = progress.contributors.lock().unwrap().clone();
     peers.retain(|id| id != &out.final_card_id);
     Ok((out.final_card_id, peers, out.final_response))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::usage::WorldUsage;
+    use clelie_core::card::EditGrammar;
+    use serde_json::json;
+
+    fn start(usage: &Arc<WorldUsage>, work: Work) -> RunProgress {
+        let sink = RunProgress {
+            ticket: Some(usage.begin(work.clone())),
+            progress: Progress::default().track(usage, work),
+        };
+        sink.on_event(&TraceEvent::ThinkingStarted {
+            card_id: "pilot".into(),
+            model: "test".into(),
+            turn: 1,
+            edit_grammar: EditGrammar::Hashline,
+            estimated_context_tokens: 90,
+            compaction_threshold_tokens: 800,
+            offered_peers: vec![],
+        });
+        sink
+    }
+
+    #[tokio::test]
+    async fn crew_tracks_overlapping_calls_and_only_streams_public_output() {
+        let usage = Arc::new(WorldUsage::default());
+        let task = start(&usage, Work::Task(5));
+        task.on_stream_delta("pilot", "hidden", true);
+        task.on_stream_delta("pilot", "Draft answer", false);
+        let dm = start(&usage, Work::Direct);
+        dm.on_stream_delta("pilot", "private", false);
+        let state = usage.crew.changes(None).await;
+        assert_eq!(state["active"].as_array().unwrap().len(), 2);
+        assert_eq!(state["active"][1]["draft"], "Draft answer");
+        assert!(!state.to_string().contains("private"));
+        assert!(!state.to_string().contains("hidden"));
+        drop(dm);
+        assert_eq!(usage.snapshot()["session"]["waiting"], json!(["pilot"]));
+        assert!(!usage.snapshot().to_string().contains("Draft answer"));
+        let state = usage.crew.changes(state["revision"].as_u64()).await;
+        assert_eq!(state["active"][0]["work"], "Task #5");
+        assert_eq!(state["active"][0]["phase"], "Writing");
+        drop(task);
+        let state = usage.crew.changes(state["revision"].as_u64()).await;
+        assert_eq!(state["active"], json!([]));
+        assert_eq!(usage.snapshot()["session"]["waiting"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn live_log_replays_only_new_public_messages_and_omits_source() {
+        let usage = Arc::new(WorldUsage::default());
+        let crew = &usage.crew;
+        for i in 0..46 {
+            crew.output(&Work::Group, "pilot", &format!("Reply {i}"));
+        }
+        let initial = crew.changes(None).await;
+        assert_eq!(initial["notes"].as_array().unwrap().len(), 40);
+        crew.output(&Work::Direct, "pilot", "private");
+        let design = Work::Design("Review".into());
+        crew.output(&design, "pilot", r#"{"edits":[{"replace":"private"}]}"#);
+        crew.output(
+            &design,
+            "peer",
+            r#"{"approve":false,"finding":"Check fog","notes":"private"}"#,
+        );
+        let update = crew.changes(initial["revision"].as_u64()).await;
+        assert_eq!(update["notes"].as_array().unwrap().len(), 2);
+        assert_eq!(update["notes"][1]["message"], "Check fog");
+        assert!(!update.to_string().contains("private"));
+    }
 }

@@ -135,6 +135,8 @@ export class ProposalRound {
         ' · ' +
         edits.length +
         (edits.length === 1 ? ' proposed edit' : ' proposed edits'),
+      person,
+      'proposal',
     )
     return updated
   }
@@ -155,6 +157,8 @@ export class ProposalRound {
     const finding = review.finding.trim().slice(0, 650)
     this.status(
       reviewer.name + (review.approve ? ' · accepted · ' : ' · changes requested · ') + finding,
+      reviewer,
+      review.approve ? 'approved' : 'changes',
     )
     return { approve: review.approve, finding }
   }

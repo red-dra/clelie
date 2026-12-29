@@ -13,8 +13,15 @@ use tokio::sync::RwLock;
 #[derive(Deserialize)]
 #[serde(untagged)]
 pub(super) enum Operation {
+    Activity(Activity),
     Setup(Setup),
     Board(Command),
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum Activity {
+    CrewActivity { after: Option<u64> },
 }
 
 #[derive(Deserialize)]
@@ -50,6 +57,11 @@ impl Owner {
 
     pub(super) async fn board(&self, op: Operation) -> Result<Value> {
         let setup = match op {
+            Operation::Activity(Activity::CrewActivity { after }) => {
+                // Never hold the roster lock during a long poll.
+                let usage = self.active.read().await.usage.clone();
+                return Ok(usage.crew.changes(after).await);
+            }
             Operation::Board(cmd) => return self.active.read().await.board(cmd).await,
             Operation::Setup(s) => s,
         };

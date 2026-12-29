@@ -1,3 +1,4 @@
+import { CrewPanel } from './crew.js'
 import { renderMarkdown } from './markdown.js'
 import { skin } from './circuit.js'
 
@@ -233,6 +234,12 @@ export class UsagePanel {
     }
   }
 
+  startCrew(refresh) {
+    if (this.crew) return this.crew.reset()
+    this.crew = new CrewPanel(this)
+    if (!window.aetherOnline) this.crew.follow(request, refresh)
+  }
+
   idle() {
     const display = {
       total: { tokens: {}, turns: 0, missing: 0, calls: 0 },
@@ -309,16 +316,23 @@ export class UsagePanel {
       button.setAttribute('aria-pressed', String(this.scope === button.dataset.scope))
     const seconds = this.scope === 'request' ? usage.duration : usage.elapsed
     const phase = $('usagePanel').querySelector('.usagePhase')
-    phase.classList.toggle('working', !!usage.running || !!board.other_worker?.active)
-    const waiting = usage.request.waiting
+    const waiting = this.crew?.ids ?? usage.session.waiting
+    const current = this.crew?.active[0]
+    phase.classList.toggle('working', !!waiting.length || !!board.other_worker?.active)
     phase.querySelector('b').textContent = waiting.length
-      ? 'Thinking · ' + (waiting.length > 1 ? waiting.length + ' models' : waiting[0])
-      : (usage.phase || 'Idle') +
-        (usage.owner ? ' · ' + usage.owner : '') +
-        (usage.running && !usage.owner ? ' · ' + usage.running + ' running' : '')
+      ? waiting.length > 1
+        ? waiting.length + ' models working'
+        : (current?.phase || 'Thinking') + ' · ' + waiting[0]
+      : this.crew?.offline
+        ? 'Reconnecting…'
+        : this.crew && usage.running
+          ? 'Updating usage…'
+          : (usage.phase || 'Idle') +
+            (usage.owner ? ' · ' + usage.owner : '') +
+            (usage.running && !usage.owner ? ' · ' + usage.running + ' running' : '')
     phase.querySelector('time').textContent =
       Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
-    if (board.other_worker && !usage.running) {
+    if (board.other_worker && !usage.running && !waiting.length) {
       const { port, active } = board.other_worker
       phase.querySelector('b').textContent =
         (active ? 'Task #' + active : 'Worker') + (port ? ' · Port ' + port : ' · Other window')
@@ -346,12 +360,16 @@ export class UsagePanel {
     if (total.estimated) stats.push('≈ estimated')
     $('toolTotals').textContent = stats.join(' · ')
     const ids = Object.keys(agents)
-    const rows =
+    const listed =
       usage.contexts && this.scope === 'session'
         ? [...new Set([...models, ...ids])]
         : ids.length
           ? ids
           : models
+    const visible = new Set([...waiting, ...listed])
+    const rows = [...new Set([...waiting, ...(this.crew?.recent || []), ...listed])].filter((id) =>
+      visible.has(id),
+    )
     const sum = tokens.input_tokens + tokens.output_tokens
     const container = $('usageModels')
     if (usage.contexts) {

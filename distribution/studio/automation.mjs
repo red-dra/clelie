@@ -197,6 +197,7 @@ export class Automation {
         state.calls++
         this.current = new AbortController()
         state.currentCall = randomUUID()
+        state.working = joined.find((p) => p.id === cmd.slot + 1)?.model
         return await this.game({ ...cmd, studio: token }, this.current.signal)
       } catch (e) {
         if (cancelled()) throw Error('Stopped.')
@@ -206,6 +207,7 @@ export class Automation {
       } finally {
         this.current = null
         delete state.currentCall
+        delete state.working
       }
     }
     try {

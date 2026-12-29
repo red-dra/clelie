@@ -22,6 +22,7 @@ window.puter={
     chat:async(messages,{model})=>{
       const text=messages.at(-1).content
       calls.push({model,messages})
+      if(window.waitForModel === model)await new Promise(resolve=>window.releaseModel=resolve)
       if(window.waitForDesign)await new Promise(resolve=>window.releaseDesign=resolve)
       const content=text.includes('one design turn')?design(['one','two','three','four'].indexOf(model)):text.includes('fictional character')
         ? JSON.stringify({name:'Star '+model,look:'fox',color:'#5ef0da',bio:'hello <b>sky</b>'})
@@ -32,6 +33,14 @@ window.puter={
   }
 }`
 async function test() {
+  const { playableCopy } = await import('../docs/aether/copy.js')
+  const html = process.argv.includes('--source')
+    ? await playableCopy(
+        async (file) => fs.readFileSync('docs/aether/' + (file || 'index.html'), 'utf8'),
+        undefined,
+        true,
+      )
+    : fs.readFileSync(dir + 'public/live.html', 'utf8')
   const browser = await chromium.launch({
     channel: 'chrome',
     args: ['--enable-unsafe-swiftshader'],
@@ -47,7 +56,7 @@ async function test() {
     await page.route('**/*', (route) => {
       const link = new URL(route.request().url())
       if (link.href.split('#')[0] === url)
-        return route.fulfill({ path: dir + 'public/live.html', contentType: 'text/html' })
+        return route.fulfill({ body: html, contentType: 'text/html' })
       if (popup) return route.continue()
       if (link.href === 'https://js.puter.com/v2/')
         return route.fulfill({ body: sdk, contentType: 'text/javascript' })
@@ -96,7 +105,24 @@ async function test() {
     assert.equal(await page.textContent('#to option[value=models]'), 'Models')
     assert.equal(await page.textContent('#to option[value="1"]'), 'Star one')
     await send(1, 'private-turn')
-    await send(0, 'Review this world')
+    assert(await page.locator('#crewLatest').isHidden())
+    await page.evaluate(() => (window.waitForModel = 'three'))
+    const pending = send(0, 'Review this world')
+    await page.waitForFunction(() => !!window.releaseModel)
+    assert.equal(await page.locator('#crew .person:visible').count(), 1)
+    assert.equal(await page.innerText('#crew .working b'), 'Star three')
+    assert.match(await page.textContent('#crewLatest'), /two responded/)
+    assert.match(await page.textContent('.usageModel:first-child'), /Star three/)
+    await page.evaluate(() => {
+      window.waitForModel = null
+      window.releaseModel()
+    })
+    await pending
+    assert.equal(await page.locator('#crew .person:visible').count(), 0)
+    await page.click('#crewLatest')
+    assert.equal(await page.locator('#crewNotes details').count(), 4)
+    assert.equal(await page.locator('#crewNotes i').count(), 0)
+    await page.click('#close')
     assert.deepEqual(await page.evaluate(() => calls.slice(-4).map((c) => c.model)), [
       'two',
       'three',
