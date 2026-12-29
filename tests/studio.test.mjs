@@ -3,11 +3,12 @@ import assert from 'node:assert/strict'
 import { areas, revise, sectionLimit, ProposalRound } from '../docs/aether/proposal.js'
 import { selectArea, review, submit, availableAreas } from '../distribution/studio/review.mjs'
 import { launch } from '../distribution/studio/server.mjs'
+import { manualSource } from './manual-source.mjs'
 import { WorldLibrary } from '../distribution/studio/library.mjs'
 import { hostCall } from '../docs/aether/calls.js'
 
 import { Automation } from '../distribution/studio/automation.mjs'
-import { validate } from '../distribution/studio/validate.mjs'
+import { checkScope, validate } from '../distribution/studio/validate.mjs'
 
 const edits = [
   [{ find: '0xf0bdca', replace: '0xffaabb' }],
@@ -17,6 +18,7 @@ test('manual review limits edits to one section and checks syntax without execut
   for (const area of Object.keys(areas)) {
     const selected = selectArea(area)
     assert(selected.code.length > 1000 && selected.code.length <= sectionLimit)
+    checkScope({ snapshot: selected, content: selected.source }, selected.code)
   }
   assert.throws(() => selectArea('../../.env'))
   assert.throws(() => selectArea('constructor'))
@@ -34,6 +36,46 @@ test('manual review limits edits to one section and checks syntax without execut
   const patch = review(sky, edits)
   assert(patch.diff.includes('0xffbb88'))
   assert.equal(patch.content, sky.source.replace('0xf0bdca', '0xffbb88'))
+})
+
+test('game scope distinguishes local scene objects from browser globals', () => {
+  const sky = selectArea('sky')
+  const edit = (code) => review(sky, [[{ find: '  sky() {', replace: '  sky() {\n    ' + code }]])
+  for (const code of [
+    'const top = this.forms.box(); top.position.y = 2',
+    'const mesh = this.sun; const group = mesh.parent',
+    'const palette = { dawn: 42 }; const tint = palette["dawn"]',
+    "const obj = {key: 5}; const x = obj['key']",
+  ])
+    assert.doesNotThrow(() => edit(code))
+  for (const code of [
+    'parent.frames',
+    'top.name',
+    'top["name"]',
+    'parent?.name',
+    'const browser = top',
+    'const obj = {}; obj["constructor"]',
+    'const obj = {}; obj["a" + "b"]',
+    '{ const top = {}; } top.name',
+    'const msg = "const top = {}"; top.name',
+  ])
+    assert.throws(() => edit(code), /capability/)
+})
+
+test('a reviewed local palette and mesh parent lookup pass the scene smoke test', () => {
+  const sky = selectArea('sky')
+  const change = [
+    {
+      find: 'scene.add(this.dome)',
+      replace: [
+        'scene.add(this.dome)',
+        '    const top = this.dome',
+        '    const palette = { dawn: 0.05 }',
+        "    if (top.parent === scene) top.position.y = palette['dawn']",
+      ].join('\n'),
+    },
+  ]
+  assert.match(validate(review(sky, [change]), revise(sky.code, change)), /Scene construction/)
 })
 
 test('briefs size optional context by bytes and never charge a model for oversized source', async () => {
@@ -193,6 +235,34 @@ test('failed preflight keeps a pending diff, but an ambiguous write cannot be re
   assert.equal(await post('pending'), null)
   assert((await post('submit', latest)).error)
   assert.equal(attempts, 3)
+})
+
+test('manual selection refreshes the same area after submit or discard but pins a pending review', async (t) => {
+  const source = manualSource()
+  const { server, url } = await launch(
+    () => 'https://github.com/red-dra/clelie/pull/19',
+    null,
+    undefined,
+    source,
+  )
+  t.after(() => server.close())
+  const post = async (path, data) =>
+    (
+      await fetch(url + path, {
+        method: 'POST',
+        headers: { origin: new URL(url).origin, 'content-type': 'application/json' },
+        body: JSON.stringify(data),
+      })
+    ).json()
+  const read = async () => (await post('select', { area: 'sky' })).code
+  for (const action of ['submit', 'discard']) {
+    const pinned = await read()
+    const { id } = await post('review', { changes: edits })
+    source.revision = action
+    assert.equal(await read(), pinned)
+    await post(action, { id })
+    assert((await read()).includes('// ' + action))
+  }
 })
 
 test('skip waits for the original call to finish and fails closed if the connection drops', async () => {

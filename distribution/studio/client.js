@@ -91,6 +91,14 @@ if (pending) {
   status('Recovered the pending review. Check the diff before submitting.')
 }
 manualLock(false)
+async function syncSection() {
+  const target = game
+  if (!target || target.closed) return
+  const selected = await api('select', { area: selectedArea })
+  if (target === game)
+    target.postMessage({ type: 'clelie-section', automation, ...selected }, origin)
+}
+
 window.addEventListener('message', async ({ source, origin: sender, data }) => {
   if (!game || source !== game || sender !== origin) return
   if (automation && data?.type === 'clelie-focus') {
@@ -100,9 +108,8 @@ window.addEventListener('message', async ({ source, origin: sender, data }) => {
   if (data?.type === 'clelie-ready') {
     clearTimeout(notice)
     try {
-      const selected = await api('select', { area: selectedArea })
+      await syncSection()
       if (source !== game) return
-      source.postMessage({ type: 'clelie-section', automation, ...selected }, sender)
       status('Connected. Choose Studio in your game.')
     } catch (e) {
       status(e.message)
@@ -136,9 +143,11 @@ async function resolveDiff(path) {
   const submit = path === 'submit'
   status(submit ? 'Opening a ready PR on GitHub…' : 'Discarding diff…')
   let retry = false
+  let refresh = false
   try {
     const result = await api(path, { id: draft })
     draft = null
+    refresh = true
     el('review').hidden = true
     if (submit) el('status').replaceChildren(prLink(result.url, 'Review PR on GitHub ↗'))
     else status('Diff discarded. You can send another proposal from the paired game.')
@@ -149,12 +158,16 @@ async function resolveDiff(path) {
       const saved = await api('pending', {}).catch(() => null)
       if (saved) {
         displayDiff(saved)
+        refresh = true
         retry = true
         status('Recovered a pending diff. Inspect it before submitting.')
         return
       }
     }
-    if (e.updated) displayDiff(e.updated)
+    if (e.updated) {
+      displayDiff(e.updated)
+      refresh = true
+    }
     retry = !submit || e.retryable === true
     status(
       e.message +
@@ -164,6 +177,13 @@ async function resolveDiff(path) {
     )
     if (!retry) draft = null
   } finally {
+    if (refresh) {
+      try {
+        await syncSection()
+      } catch (error) {
+        el('status').append(' Could not refresh game source. ' + error.message)
+      }
+    }
     manualLock(false)
     el('submit').disabled = !retry
     el('discard').disabled = !draft

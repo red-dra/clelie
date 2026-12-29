@@ -3,6 +3,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 async function test() {
   const { launch } = await import('../distribution/studio/server.mjs')
+  const { manualSource } = await import('./manual-source.mjs')
   const { playableCopy } = await import('../docs/aether/copy.js')
   const html = await playableCopy(
     async (file) => fs.readFileSync('docs/aether/' + (file || 'index.html'), 'utf8'),
@@ -15,15 +16,26 @@ async function test() {
   })
   const uploads = []
   let offline = true
-  const { server, url } = await launch((proposal, _, beforeWrite) => {
-    if (offline) {
-      offline = false
-      throw Error('Preflight offline')
-    }
-    beforeWrite()
-    uploads.push(proposal)
-    return 'https://github.com/red-dra/clelie/pull/31'
-  })
+  let stale = true
+  const source = manualSource()
+  const { server, url } = await launch(
+    (proposal, _, beforeWrite) => {
+      if (offline) {
+        offline = false
+        throw Error('Preflight offline')
+      }
+      if (stale) {
+        stale = false
+        throw Object.assign(Error('Stale main'), { stale: true })
+      }
+      beforeWrite()
+      uploads.push(proposal)
+      return 'https://github.com/red-dra/clelie/pull/31'
+    },
+    null,
+    undefined,
+    source,
+  )
   try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
     const errors = []
@@ -127,8 +139,16 @@ async function test() {
     assert.match(await review.textContent('#diff'), /0xaa00ee/)
     assert.equal(uploads.length, 0)
     await review.click('#submit')
+    await review.locator('#status').filter({ hasText: 'Inspect the refreshed diff' }).waitFor()
+    await game.waitForFunction(() => window.isles.studio.original.includes('// rebased'))
+    assert.match(await game.textContent('#studioSource'), /\/\/ rebased/)
+    assert.equal(await game.locator('#studio').count(), 1)
+    assert.equal(await game.inputValue('#goal'), 'Adjust the dawn fog')
+    assert.equal(uploads.length, 0)
+    await review.click('#submit')
     await review.waitForSelector('#status a')
     assert.equal(uploads.length, 1)
+    assert.equal(uploads[0].snapshot.base, 'rebased')
     assert(uploads[0].content.includes('0xaa00ee'))
     const sendDraft = async () => {
       await game.click('#writeCode')
@@ -136,16 +156,22 @@ async function test() {
     }
     await sendDraft()
     await game.locator('#draftProgress').filter({ hasText: 'Received on your Mac' }).waitFor()
+    assert(await game.evaluate(() => calls.at(-1).includes('// rebased')))
+    assert.match(await review.textContent('#diff'), /\/\/ rebased/)
     await sendDraft()
     await game.locator('#draftProgress').filter({ hasText: 'Your edits are still here' }).waitFor()
     assert(await game.isVisible('#reviewCode'))
+    source.revision = 'after-discard'
     await review.click('#discard')
     await review.waitForSelector('#review', { state: 'hidden' })
+    await game.waitForFunction(() => window.isles.studio.original.includes('// after-discard'))
+    assert(await game.isVisible('#reviewCode'))
     await game.click('#reviewCode')
     await game.locator('#draftProgress').filter({ hasText: 'Received on your Mac' }).waitFor()
     await review.reload()
     await review.waitForSelector('#review:visible')
     assert.match(await review.textContent('#diff'), /0xaa00ee/)
+    assert.match(await review.textContent('#diff'), /\/\/ after-discard/)
     assert.equal(uploads.length, 1)
     await game.evaluate(() => {
       window.holdDesign = true
@@ -177,7 +203,7 @@ async function test() {
     )
     assert.deepEqual(errors, [])
     console.log(
-      'PASS repeated proposal receipts, preflight retry, pending recovery, Puter stop and fatal errors, independent review and mock ready PR',
+      'PASS repeated proposal receipts, preflight retry, same-tab rebase, pending recovery, Puter stop and fatal errors, independent review and mock ready PR',
     )
   } finally {
     server.close()

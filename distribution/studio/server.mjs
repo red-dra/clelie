@@ -6,15 +6,24 @@ import { createInterface } from 'node:readline'
 import { pathToFileURL } from 'node:url'
 import { liveGame } from '../../docs/aether/release.js'
 import { areas } from '../../docs/aether/proposal.js'
-import { selectArea, review, submit, repository } from './review.mjs'
+import { mainRevision, selectArea, review, submit, repository } from './review.mjs'
 import { Automation, gameClient } from './automation.mjs'
 import { WorldLibrary } from './library.mjs'
 
-export async function launch(publish = submit, localHost = null, available) {
+const checkout = {
+  local: mainRevision,
+  latest: () => new WorldLibrary().main(repository),
+  select: selectArea,
+}
+
+export async function launch(publish = submit, localHost = null, available, source = checkout) {
   const auto = localHost ? new Automation(gameClient(localHost), publish, available) : null
   let submitting = false
   const root = '/' + randomUUID() + '/'
-  let snapshot, proposal, edits, origin
+  let snapshot, proposal, edits, origin, local, base
+  const clear = () => {
+    proposal = edits = snapshot = null
+  }
   const preview = () => ({ id: proposal.id, diff: proposal.diff, file: snapshot.path })
   const server = createServer(async (req, res) => {
     const reply = (status, body, mime = 'application/json') => {
@@ -70,7 +79,13 @@ export async function launch(publish = submit, localHost = null, available) {
       if (path === 'select') {
         if (proposal && snapshot.area !== data.area)
           throw Error('Submit or discard the current review before switching areas.')
-        if (!proposal && snapshot?.area !== data.area) snapshot = selectArea(data.area)
+        if (!proposal) {
+          // A remote rebase fetches an object without moving origin/main.
+          // Keep that revision until the local tracking ref actually moves.
+          const current = source.local()
+          if (current !== local) base = local = current
+          snapshot = source.select(data.area, base)
+        }
         return reply(200, { area: snapshot.area, code: snapshot.code })
       }
       if (path === 'review' && snapshot) {
@@ -82,7 +97,7 @@ export async function launch(publish = submit, localHost = null, available) {
       if (path === 'pending')
         return reply(200, proposal ? { ...preview(), area: snapshot.area } : null)
       if (path === 'discard' && proposal && proposal.id === data.id) {
-        proposal = edits = null
+        clear()
         return reply(200, {})
       }
       if (path === 'submit' && proposal && proposal.id === data.id) {
@@ -93,17 +108,16 @@ export async function launch(publish = submit, localHost = null, available) {
         try {
           // Consume the id immediately before the first remote write. An
           // ambiguous response after that boundary must never enable replay.
-          const consume = () => {
-            proposal = edits = null
-          }
-          const url = await publish(accepted, undefined, consume)
-          consume()
+          const url = await publish(accepted, undefined, clear)
+          clear()
           return reply(200, { url })
         } catch (error) {
           if (proposal && error.stale) {
             try {
-              const latest = selectArea(snapshot.area, await new WorldLibrary().main(repository))
+              const latest = source.select(snapshot.area, await source.latest())
               const updated = review(latest, edits)
+              local = source.local()
+              base = latest.base
               snapshot = latest
               proposal = updated
               return reply(409, {

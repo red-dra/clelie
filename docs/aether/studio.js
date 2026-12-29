@@ -49,7 +49,7 @@ export function pairStudio() {
       data.code.length > sectionLimit
     )
       return
-    removeEventListener('message', ready)
+    if (window.isles.studio) return window.isles.studio.refresh(data)
     window.isles.studio = new Studio(
       data,
       (changes) => deliver(owner, origin, changes),
@@ -77,6 +77,19 @@ class Studio {
     this.goal = ''
     this.changes = []
     this.entries = []
+  }
+
+  refresh({ area, code }) {
+    if (area !== this.area || code === this.original) return
+    // The current round owns its source. Future drafts start from the new
+    // section. Never discard a pending set of literal edits on a refresh.
+    this.original = code
+    if ($('studioSource')) $('studioSource').textContent = code
+    this.status(
+      this.running || this.changes.length
+        ? 'Source updated. Check your pending edits against the refreshed diff.'
+        : 'Source updated for the next draft.',
+    )
   }
 
   fromTask(item) {

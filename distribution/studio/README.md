@@ -4,6 +4,8 @@ Open Walk 3D and choose **Tasks** or press **T**. The old **Crew Studio.command*
 shortcut now opens the same game. No second window or worker is needed.
 Opening the board makes no model calls. One-time tasks have priority over
 recurring work. Both task types use the same research, editing and review process.
+When a permanent task yields during research, its remaining pass goes to
+the queued one-time work. Calls already made can still use provider quota.
 
 For player approval before delivery and inspectable stage outputs, see
 the [task workspace guide](../../docs/aether/workflow/CONTEXT.md). The optional
@@ -57,7 +59,10 @@ reuse that pair for another proposal. Submit or discard the pending diff
 before sending its replacement. Reloading the review tab recovers the pending
 diff while the local review server is running. A failed GitHub preflight
 leaves it available for retry. If main changes, inspect the reapplied diff
-before resubmitting. Once a write starts, the submission ID is spent even
+before resubmitting. The paired game receives the refreshed section for
+future drafts and keeps unsent edits. Submit and discard also refresh the
+selection from the local tracking ref when it advances.
+Once a write starts, the submission ID is spent even
 if the response is lost. Check GitHub before proposing the change again.
 
 Legacy Auto-improve reserves the crew across all its turns, including checks
@@ -90,7 +95,10 @@ Embedded image data is excluded from excerpts.
 
 Editors build on each other's work. A non-author checks the exact revision,
 with one revision round if requested. A failed model can hand off to another
-selected model. Each library pass has up to three more planning, editing
+selected model. If only the designated reviewer can plan, the crew can
+still research or answer. Editing requires a separate author. The host
+normalizes the plan's focus before editing and saving the PR receipt.
+Each library pass has up to three more planning, editing
 and review calls than the selected model count. An ordinary answer or
 research summary can also invoke the full discussion crew. The host checks
 the board reservation before calls and publication. Stale tasks, unresolved
@@ -103,6 +111,10 @@ when necessary to fit the 20,000-byte brief without cutting reviewed code.
 The local process reapplies literal edits to the fetched base, rejects
 ambiguous matches, checks syntax and section boundaries, compares signatures
 and screens for restricted browser access. These checks are heuristic.
+The local validator uses [Acorn](./vendor/acorn.mjs) to distinguish local
+scene variables and property names from browser globals. The vendored
+module and [MIT license](./vendor/acorn.LICENSE) are the unmodified
+`dist/acorn.mjs` and `LICENSE` from `acorn@8.15.0`. No runtime install is needed.
 Manual proposals stay unexecuted. The Tasks worker also runs a smoke
 test in a fresh, time-limited JavaScriptCore process with no file, network
 or process APIs exposed to JavaScript. The scene test uses Three.js core,
