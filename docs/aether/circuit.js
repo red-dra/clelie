@@ -85,6 +85,16 @@ export function proposal(text) {
   return { gift, plan: plot(data.plan), addition: design(data) }
 }
 
+const spendSource = (charge) => {
+  let source = -1
+  for (let i = 0; i < charge.length; i++) {
+    const value = charge[i]
+    if (Number.isFinite(value) && value >= 1 && (source === -1 || value > charge[source]))
+      source = i
+  }
+  return source
+}
+
 export class Circuit {
   constructor(state) {
     this.charge = [0, 0, 0, 0]
@@ -98,7 +108,7 @@ export class Circuit {
     this.next = plot(state.next)
     this.chain = count(state.chain, 3)
     this.cycles = count(state.cycles, 1000000)
-    this.charge = state.charge.map((n) => count(n, 9))
+    this.charge = Array.from(state.charge, (n) => count(n, 9))
     this.designs = state.designs.map((d, i) => {
       if (d === null) return null
       if (d.site !== i) fail('Design belongs to another plot.')
@@ -118,10 +128,20 @@ export class Circuit {
 
   snapshot() {
     const { charge, next, chain, cycles, designs, gifts } = this
-    return { version: 1, charge, next, chain, cycles, designs, gifts }
+    return { version: 1, charge: [...charge], next, chain, cycles, designs, gifts }
+  }
+
+  get energy() {
+    return this.charge.reduce((total, charge) => total + charge, 0)
+  }
+
+  canSpend() {
+    return spendSource(this.charge) !== -1
   }
 
   addEnergy(site, n = 1) {
+    plot(site)
+    count(n, Number.MAX_SAFE_INTEGER)
     this.charge[site] = Math.min(9, this.charge[site] + n)
   }
 
@@ -156,8 +176,8 @@ export class Circuit {
   }
 
   spend() {
-    const source = this.charge.indexOf(Math.max(...this.charge))
-    if (!this.charge[source]) return false
+    const source = spendSource(this.charge)
+    if (source === -1) return false
     this.charge[source]--
     return true
   }
