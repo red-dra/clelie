@@ -144,9 +144,9 @@ impl Progress {
 }
 
 pub struct Answer {
-    question: v2::Question,
+    pub(crate) question: v2::Question,
     pub author: String,
-    peers: Vec<String>,
+    pub(crate) peers: Vec<String>,
     pub text: String,
 }
 

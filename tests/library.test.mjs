@@ -1,0 +1,146 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { pathToFileURL } from 'node:url'
+import { WorldLibrary, runTask } from '../distribution/studio/library.mjs'
+import { mainRevision, repository, selectArea, review } from '../distribution/studio/review.mjs'
+import { validate } from '../distribution/studio/validate.mjs'
+import { revise } from '../docs/aether/proposal.js'
+
+const main = mainRevision()
+const prior = execFileSync('git', ['rev-parse', main + '~1'], { encoding: 'utf8' }).trim()
+const repo = { private: true, id: 1503745311, full_name: repository }
+const head = (sha) => ({ object: { sha } })
+const target = {
+  action: 'improve',
+  area: 'sky',
+  focus: 'Increase fog contrast',
+  reads: [{ key: 'controls', find: 'const input' }],
+}
+
+function fixture({ sha = main, pulls = [] } = {}) {
+  const log = []
+  const call = (endpoint, method = 'GET') => {
+    assert.equal(method, 'GET')
+    log.push(endpoint)
+    if (!endpoint) return repo
+    if (endpoint.startsWith('pulls?')) return pulls
+    assert.equal(endpoint, 'git/ref/heads/main')
+    return head(sha)
+  }
+  return { library: new WorldLibrary(call), log, merge: (next) => (sha = next) }
+}
+
+test('missing merged objects are fetched without changing the checked-out file or branch', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'clelie-merge-'))
+  const cwd = process.cwd()
+  const previous = process.env.GIT_ALLOW_PROTOCOL
+  t.after(() => {
+    process.chdir(cwd)
+    if (previous === undefined) delete process.env.GIT_ALLOW_PROTOCOL
+    else process.env.GIT_ALLOW_PROTOCOL = previous
+    rmSync(dir, { recursive: true, force: true })
+  })
+  // Force this test to read only a local upstream. No account or network.
+  process.env.GIT_ALLOW_PROTOCOL = 'file'
+  process.chdir(dir)
+  const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim()
+  git('init', '-q', '-b', 'work')
+  git(
+    'config',
+    'url.' + pathToFileURL(cwd).href + '.insteadOf',
+    'https://github.com/' + repository + '.git',
+  )
+  writeFileSync('README.md', 'Uncommitted local changes')
+  assert.throws(() => git('rev-parse', '--verify', '--quiet', main + '^{commit}'))
+  const result = await fixture().library.read({ key: 'guide' })
+  assert(!result.text.includes('Uncommitted local changes'))
+  assert.equal(git('cat-file', '-t', main), 'commit')
+  assert.equal(git('symbolic-ref', '--short', 'HEAD'), 'work')
+  assert.equal(readFileSync('README.md', 'utf8'), 'Uncommitted local changes')
+})
+
+test('each pass reads a consistent main, then sees the next merge without a checkout', async () => {
+  const ctx = fixture({ sha: prior })
+  const first = await ctx.library.read({ key: 'guide' })
+  assert(first.text.length <= 1500)
+  ctx.merge(main)
+  await ctx.library.read({ key: 'circuit' })
+  assert(ctx.library.notes.every((note) => note.includes('/blob/' + prior + '/')))
+  const next = new WorldLibrary(ctx.library.call)
+  await next.read({ key: 'circuit', find: 'activate(site)' })
+  assert(next.notes[0].includes('/blob/' + main + '/'))
+  assert.equal(ctx.log.filter((s) => s.includes('git/ref')).length, 2)
+  for (const key of ['constructor', '__proto__', '../.env', 'https://example.com']) {
+    await assert.rejects(next.read({ key }), /Invalid library/)
+  }
+  assert.equal(ctx.log.length, 4)
+})
+
+test('questions, solo work, research, duplicates and malformed plans never issue writes', async () => {
+  for (const mode of ['question', 'solo', 'research', 'duplicate', 'invalid', 'reject']) {
+    const { library } = fixture({
+      pulls: mode === 'duplicate' ? [{ head: { repo, ref: 'crew/sky-existing' } }] : [],
+    })
+    let edits = 0
+    let writes = 0
+    const result = await runTask(
+      {
+        models: mode === 'solo' ? ['one'] : ['one', 'two'],
+        access: mode === 'research' ? 'research' : 'auto',
+        text: 'What does the sky look like?',
+        passes: 0,
+      },
+      {
+        library,
+        status: () => {},
+        guard: () => {},
+        publish: async () => {
+          writes++
+        },
+        send: async ({ brief }) => {
+          if (brief.startsWith('Choose'))
+            return {
+              text: JSON.stringify(
+                mode === 'question'
+                  ? { action: 'answer' }
+                  : mode === 'invalid'
+                    ? { ...target, reads: [{ key: '../ignored' }] }
+                    : target,
+              ),
+            }
+          if (brief.startsWith('Propose')) {
+            edits++
+            return {
+              text: JSON.stringify({
+                edits: [
+                  {
+                    find: edits === 1 ? '0xf0bdca' : '0xffaabb',
+                    replace: edits === 1 ? '0xffaabb' : '0x112233',
+                  },
+                ],
+              }),
+            }
+          }
+          return { text: JSON.stringify({ approve: false, finding: 'Still fails review' }) }
+        },
+      },
+    )
+    assert.equal(result.action, 'answer', mode)
+    assert.equal(writes, 0, mode)
+    assert.equal(edits, mode === 'reject' ? 2 : 0, mode)
+    if (mode === 'reject') assert.match(result.warning, /unresolved/)
+  }
+})
+
+test('new island prompt section preserves state and missing jump control blocks the old proposal', () => {
+  const prompts = selectArea('guidance')
+  const words = [{ find: 'energy →', replace: 'energy flows to' }]
+  assert.match(validate(review(prompts, [words]), revise(prompts.code, words)), /Island prompts/)
+  const movement = selectArea('movement')
+  const jump = [{ find: 'input.fast', replace: 'input.jump' }]
+  assert.throws(() => validate(review(movement, [jump]), revise(movement.code, jump)), /jump input/)
+})

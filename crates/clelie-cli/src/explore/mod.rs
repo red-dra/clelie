@@ -1,5 +1,6 @@
 //! Local owner endpoint and explicitly enabled, revocable guest rooms.
 mod characters;
+mod library;
 mod models;
 use models::Owner;
 mod room;
@@ -99,10 +100,15 @@ enum Command {
         action: Control,
     },
     Start {
+        #[serde(default)]
+        access: library::Access,
         limit: Option<u32>,
         world: Option<Box<characters::WorldView>>,
     },
     Stop,
+    SkipModel {
+        call: uuid::Uuid,
+    },
     StudioBegin {
         task: u64,
     },
@@ -226,10 +232,11 @@ impl App {
                 board::control(&self.dir, task, action)?;
                 self.runner.lock().await.cancel_pass(task);
             }
-            Command::Start { limit, world } => {
-                self.runner.lock().await.start(self.clone(), limit, world)?
+            Command::Start { limit, world, access } => {
+                self.runner.lock().await.start(self.clone(), limit, world, access)?
             }
             Command::Stop => self.runner.lock().await.stop(),
+            Command::SkipModel { call } => self.runner.lock().await.skip(call),
             Command::StudioBegin { task } => {
                 let token = self.runner.lock().await.begin_studio(self, task)?;
                 return Ok(json!({ "token": token }));
@@ -253,12 +260,18 @@ impl App {
         } else {
             board::other_worker(&self.dir)?
         };
+        let progress = runner.active.map(|_| {
+            let current = runner.progress.status();
+            if runner.in_studio() || current.is_empty() { runner.message.clone() } else { current }
+        });
         Ok(json!({
             "usage": self.usage.snapshot(),
             "items": board::list(&self.dir)?, "models": self.models,
             "other_worker": other.filter(|owner| owner.port != self.port),
             "studio":runner.in_studio(),
-            "progress":runner.active.map(|_| if runner.in_studio() { runner.message.clone() } else { runner.progress.status() }),
+            "progress":progress, "library":library::checkout().is_some(),
+            "current_call":runner.current_call(),
+            "access":runner.access, "log":runner.log,
             "running": runner.enabled, "active": runner.active,
             "remaining": runner.remaining, "message": runner.message,
         }))

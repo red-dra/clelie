@@ -259,7 +259,7 @@ test('a stop, changed task, stale roster, invalid plan or unresolved review neve
 
 test('automation fails closed for invalid limits, changed approved code and added capabilities', () => {
   const { auto, data } = fixtureRun()
-  for (const limit of [-1, 0, 1.5, 8, null, '2'])
+  for (const limit of [-1, 0, 1.5, Object.keys(areas).length + 1, null, '2'])
     assert.throws(() => auto.start({ ...data, limit }), /limit/)
   const sky = selectArea('sky')
   assert.throws(() => validate(review(sky, edits), sky.code), /differs/)

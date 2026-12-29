@@ -443,7 +443,7 @@ function workerStatus(b) {
     hint = 'View usage or stop work in that window. Finished passes appear here.'
   } else if (b.running) {
     label = b.progress || b.message
-    hint = b.studio ? 'Auto-improve · See Crew Studio for limits and PRs' : budgetLabel(b.remaining)
+    hint = b.studio ? 'Reviewing game changes' : budgetLabel(b.remaining)
   } else if (b.active) {
     label = 'Stopping after the current call'
   } else if (waiting) {
@@ -507,19 +507,12 @@ class ModelActivity {
     renderMarkdown($('answer'), item.result)
     addProposalControl(item)
     $('returnBoard').onclick = () => this.board.show()
-    if (!window.aetherCopy || window.isles.studio) {
+    if (window.isles.studio) {
       $('returnBoard').insertAdjacentHTML(
         'beforebegin',
         '<button class="ghost" id="studioOutput">Prepare a PR from this task</button>',
       )
-      $('studioOutput').onclick = () => {
-        if (window.isles.studio) return window.isles.studio.fromTask(item)
-        show(
-          'Pair Crew Studio',
-          '<p>Discussion passes save answers. To turn one into a code change, open <b>Crew Studio.command</b> in the private Clelie checkout on your Mac.</p><p>Use <b>Auto-improve</b> for permanent tasks, or open the local game and return to this output to inspect the diff before submitting a ready PR.</p><button id="backToOutput" class="ghost">Back to output</button>',
-        )
-        $('backToOutput').onclick = () => this.open(item.id)
-      }
+      $('studioOutput').onclick = () => window.isles.studio.fromTask(item)
     }
     if (window.isles.evolution) {
       $('returnBoard').insertAdjacentHTML(
@@ -576,6 +569,7 @@ export class TaskBoard {
     this.button = ui.board
     this.button.onclick = () => this.show()
     this.activity = new ModelActivity(this)
+    this.access = 'auto'
     this.sequence = 0
     this.sync()
     setInterval(() => this.sync(), 1800)
@@ -625,46 +619,76 @@ export class TaskBoard {
       'Task board',
       `
             <div id="taskLayout"><div>
-            <p>One-time tasks go first. Permanent tasks repeat while the worker is on, with a 60-second wait between passes.</p>
+            <p>One-time tasks go first. Permanent tasks repeat while the crew is running, with a minute between passes.</p>
             <form id="boardForm">
                 <textarea id="taskText" placeholder="What should the crew work on?" aria-label="Task description" maxlength="1000" required></textarea>
                 <div class="between">
                     <select id="kind" aria-label="Task type">
                         <option value="once">One-time</option><option value="permanent">Permanent</option>
                     </select>
-                    <button class="primary">Save task</button>
+                    <button id="saveTask" class="primary">Save task</button>
                 </div>
             </form>
             <div class="worker">
-                <h3>Live model worker</h3>
+                <h3>Work settings</h3>
+                <div id="libraryPanel" hidden>
+                  <label for="taskAccess">Crew access for this run</label>
+                  <select id="taskAccess">
+                    <option value="auto">Auto · Research &amp; open PRs</option>
+                    <option value="research">Research · Read only</option>
+                    <option value="answers">Answers · No GitHub</option>
+                  </select>
+                  <p id="accessNote"></p>
+                  <details id="librarySources">
+                    <summary>World library · 2 repositories</summary>
+                    <p><a href="https://github.com/red-dra/clelie" target="_blank" rel="noopener noreferrer">clelie ↗</a> · Game source, tests and reviewed PRs</p>
+                    <p><a href="https://github.com/red-dra/clelie-play" target="_blank" rel="noopener noreferrer">clelie-play ↗</a> · Release guide and site, read only</p>
+                    <p>Passes read merged main. Source excerpts go to your selected models. Only you approve, merge and release changes.</p>
+                  </details>
+                </div>
                 <div id="runState" role="status"></div>
                 <details id="roster"><summary></summary><p></p></details>
                 <button id="boardJoin" class="ghost">Models / Sign in</button>
-                <p id="budgetNote">${this.local ? 'Each pass sends the task, last answer and island details to every joined model through Puter and may cost money. Closing or reloading stops future calls.' : 'Each pass shares the task, prior answer and starting island snapshot with all selected models and may cost money. Closing this tab leaves the worker running.'} This worker writes answers. Use Auto-improve on the local Crew Studio page to open reviewed PRs.</p>
+                <p id="budgetNote">${this.local ? 'Each pass sends the task, last answer and island details to your joined Puter models and may cost money. Closing or reloading stops future calls.' : 'Selected models receive the task, prior work and island snapshot. Calls may cost money. Work continues if you close this tab.'}</p>
+                <button type="submit" form="boardForm" class="primary" id="assignRun" hidden></button>
                 <div class="between" id="runOptions" hidden>
                   <button data-limit="1">Run 1 pass</button>
                   <button data-limit="5">Run 5 passes</button>
                   <button data-limit="0" class="primary">Run until stopped</button>
                 </div>
                 <button id="workToggle" hidden>Stop worker</button>
+                <button id="skipTaskModel" class="ghost" hidden>Skip current model</button>
             </div>
             <div role="status" id="feedback"></div>
             ${this.local ? '<p id="storageNote">' + (this.local.temporary ? 'Saving unavailable. Tasks last until reload.' : 'Tasks and latest answers stay in this browser profile, even after sign-out. Archive removes them.') + '</p>' : ''}
-            </div><div id="queuePanel"><h3>Queue &amp; results</h3><div id="tasks"></div></div></div>`,
+            </div><div id="queuePanel"><h3>Queue &amp; results</h3>
+              <details id="taskLog" hidden><summary>Pass activity</summary><ol></ol></details>
+              <div id="tasks"></div></div></div>`,
     )
     $('boardJoin').onclick = () =>
       $(this.local && window.isles.characters?.live ? 'characters' : 'models').click()
+    $('taskAccess').onchange = () => {
+      this.access = $('taskAccess').value
+      this.refresh()
+    }
+    $('kind').onchange = $('taskText').oninput = () => this.refresh()
     $('boardForm').onsubmit = async (e) => {
       e.preventDefault()
       const text = $('taskText').value.trim()
       if (!text) return
       const field = $('taskText')
+      const assign = e.submitter === $('assignRun')
+      const mode = $('kind').value
       if (
-        (await this.sync({ op: 'add', text, mode: $('kind').value })) &&
+        (await this.sync({ op: 'add', text, mode })) &&
         this.visible() &&
         field === $('taskText')
       ) {
         if (field.value.trim() === text) field.value = ''
+        if (assign && !this.status.on) {
+          this.refresh()
+          return this.run(mode === 'once' ? 1 : null)
+        }
         if ($('to').value === 'models' && $('msg').value.trim() === text) $('msg').value = ''
         $('feedback').textContent = this.status.on
           ? 'Added to the live queue'
@@ -676,14 +700,7 @@ export class TaskBoard {
       }
     }
     for (const btn of $('runOptions').querySelectorAll('button')) {
-      btn.onclick = () => {
-        $('feedback').textContent = ''
-        this.sync({
-          op: 'start',
-          limit: btn.dataset.limit === '0' ? null : Number(btn.dataset.limit),
-          world: this.local ? undefined : window.isles.characters?.worldView(),
-        })
-      }
+      btn.onclick = () => this.run(Number(btn.dataset.limit) || null)
     }
     $('workToggle').onclick = () => this.sync({ op: 'stop' })
     $('tasks').onclick = (e) => {
@@ -696,11 +713,62 @@ export class TaskBoard {
     this.sync()
   }
 
+  run(limit) {
+    $('feedback').textContent = ''
+    return this.sync({
+      op: 'start',
+      limit,
+      access: this.data.library && !window.isles.studio ? this.access : undefined,
+      world: this.local ? undefined : window.isles.characters?.worldView(),
+    })
+  }
+
+  renderLibrary(b, on, waiting) {
+    const enabled = b.library && !window.isles.studio
+    $('libraryPanel').hidden = !enabled
+    const ahead =
+      $('kind').value === 'once' ? b.items.some((item) => item.status === 'queued') : waiting
+    $('assignRun').hidden =
+      !enabled || on || ahead || !b.models.length || !$('taskText').value.trim()
+    $('assignRun').textContent =
+      $('kind').value === 'once' ? 'Assign & run once' : 'Assign & repeat until stopped'
+    if (!enabled) return
+    const access = b.running ? b.access : this.access
+    $('taskAccess').value = access
+    $('taskAccess').disabled = on
+    $('accessNote').textContent =
+      access === 'answers'
+        ? 'Answer tasks without reading or changing repositories.'
+        : access === 'research' || b.models.length < 2
+          ? 'Read merged code and release notes. ' +
+            (access === 'auto' ? 'Select at least two models to open PRs.' : 'No changes or PRs.')
+          : 'Questions get answers. For game changes, the crew can open one ready PR per pass after independent review and tests.'
+    const log = b.log || []
+    $('taskLog').hidden = !log.length
+    const list = $('taskLog').querySelector('ol')
+    const signature = JSON.stringify(log)
+    if (list.dataset.signature !== signature) {
+      list.dataset.signature = signature
+      list.replaceChildren(
+        ...log
+          .slice()
+          .reverse()
+          .map((text) => {
+            const row = document.createElement('li')
+            row.textContent = text
+            return row
+          }),
+      )
+    }
+  }
+
   refresh() {
     const b = this.data
+    if (!b) return
     const { waiting, continuous, label, hint, on } = this.status
     const count = b.models.length
-    $('boardForm').querySelector('button').textContent = on ? 'Queue task' : 'Save task'
+    this.renderLibrary(b, on, waiting)
+    $('saveTask').textContent = on ? 'Queue task' : 'Save task'
     $('boardJoin').hidden = !!count || on
     $('boardJoin').textContent =
       this.local && window.isles.characters?.live ? 'Meet your models' : 'Models / Sign in'
@@ -712,6 +780,8 @@ export class TaskBoard {
     $('runOptions').hidden = on || !!b.active || !count || !waiting
     $('runOptions').querySelector('[data-limit="0"]').hidden = !!this.local && !continuous
     $('workToggle').hidden = !b.running
+    $('skipTaskModel').hidden = !b.current_call
+    $('skipTaskModel').onclick = () => this.sync({ op: 'skip_model', call: b.current_call })
     $('runState').textContent = [label, hint].filter(Boolean).join(' · ')
     const signature = JSON.stringify([b.items, b.active, b.running, b.other_worker, count])
     if (signature === this.rendered) return
@@ -736,6 +806,15 @@ export class TaskBoard {
       const title = document.createElement('h3')
       title.textContent = item.text
       row.append(summary, title)
+      for (const number of (item.pulls || []).slice().reverse()) {
+        const link = document.createElement('a')
+        link.className = 'taskPR'
+        link.href = 'https://github.com/red-dra/clelie/pull/' + number
+        link.target = '_blank'
+        link.rel = 'noopener noreferrer'
+        link.textContent = 'PR #' + number + ' ↗'
+        row.append(link)
+      }
       if (item.result) {
         const detail = document.createElement('details')
         detail.dataset.id = item.id

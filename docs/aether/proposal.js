@@ -18,6 +18,7 @@ export const areas = {
   movement: ['Movement and camera', 'scene.js', '  canMove(x, z) {', '  project(pt) {'],
   materials: ['Textures and shaders', 'materials.js', 'export function seeded('],
   rules: ['Gameplay, energy and abilities', 'circuit.js', 'export const route'],
+  guidance: ['Island prompts and circuit hints', 'evolution.js', '  details(j) {', '  changed() {'],
 }
 
 export function section(source, area) {
@@ -89,15 +90,18 @@ export class ProposalRound {
 
   async request(person, instruction, payload) {
     if (this.cancelled()) throw Error('Stopped.')
-    const brief =
+    const message = (research) =>
       instruction +
       '\n' +
       JSON.stringify({
         goal: this.goal,
         area: areas[this.area]?.[0],
         taskNotes: this.task?.notes,
+        research,
         ...payload,
       })
+    let brief = message(this.research)
+    if (this.research && new TextEncoder().encode(brief).length > 20000) brief = message(undefined)
     if (new TextEncoder().encode(brief).length > 20000)
       throw Error('Shorten the goal or task notes to fit the source section.')
     if (this.remaining <= 0)
@@ -182,7 +186,9 @@ export class ProposalRound {
       code = revision.value
       reviewers = [reviewer, ...reviewers.filter((p) => p !== reviewer)]
     }
-    throw Error('Review remains unresolved. Revise the goal and retry.')
+    throw Object.assign(Error('Review remains unresolved. Revise the goal and retry.'), {
+      withheld: true,
+    })
   }
 
   async draft(joined) {

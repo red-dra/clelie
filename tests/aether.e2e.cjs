@@ -43,6 +43,9 @@ async function main() {
     if (data.includes('delayed-job')) await new Promise((resolve) => setTimeout(resolve, 7000))
     const { model, messages } = JSON.parse(data)
     const input = messages.findLast((m) => m.role === 'user')?.content || ''
+    const taskPlan = input.includes('Choose how to complete the assigned task')
+    const libraryGoal = taskPlan ? JSON.parse(input.split('\n').at(-1)).goal : ''
+    if (libraryGoal === 'Skip the silent planner' && model === 'test2') return
     if (input.includes('Focus: Improve visibility')) {
       if (model === 'test2' && input.includes('Propose a JavaScript')) {
         // A silent editor must be interruptible without stopping the run.
@@ -65,26 +68,30 @@ async function main() {
       rejectFirst = false
       await holdChoice
     }
-    const text = input.includes('Choose one Aether Isles improvement')
-      ? JSON.stringify({ area: 'sky', focus: 'Improve visibility by adjusting dawn fog.' })
-      : input.includes('Adversarially review the complete')
-        ? JSON.stringify({ approve: input.includes('0x00aabb'), finding: 'Checked fog color' })
-        : input.includes('Propose a JavaScript source change')
-          ? JSON.stringify({ edits: [{ find: '0xf0bdca', replace: '0x00aabb' }] })
-          : input.includes('one design turn')
-            ? require('./evolution.cjs').design(['test', 'test2', 'test3', 'test4'].indexOf(model))
-            : invalid
-              ? 'bad response'
-              : character
-                ? JSON.stringify({
-                    name: 'Star ' + model,
-                    look: 'fox',
-                    color: '#50ecdb',
-                    bio: 'Hello <b>isles</b>',
-                  })
-                : data.includes('Aether Isles design')
-                  ? 'A pavilion for the plaza.\nBlueprint 3'
-                  : 'Checkpoint ' + n + ' <b>plain text</b>'
+    const text = taskPlan
+      ? JSON.stringify(require('./library.cjs').plan(libraryGoal))
+      : input.includes('Choose one Aether Isles improvement')
+        ? JSON.stringify({ area: 'sky', focus: 'Improve visibility by adjusting dawn fog.' })
+        : input.includes('Adversarially review the complete')
+          ? JSON.stringify({ approve: input.includes('0x00aabb'), finding: 'Checked fog color' })
+          : input.includes('Propose a JavaScript source change')
+            ? JSON.stringify({ edits: [{ find: '0xf0bdca', replace: '0x00aabb' }] })
+            : input.includes('one design turn')
+              ? require('./evolution.cjs').design(
+                  ['test', 'test2', 'test3', 'test4'].indexOf(model),
+                )
+              : invalid
+                ? 'bad response'
+                : character
+                  ? JSON.stringify({
+                      name: 'Star ' + model,
+                      look: 'fox',
+                      color: '#50ecdb',
+                      bio: 'Hello <b>isles</b>',
+                    })
+                  : data.includes('Aether Isles design')
+                    ? 'A pavilion for the plaza.\nBlueprint 3'
+                    : 'Checkpoint ' + n + ' <b>plain text</b>'
     const delta = askPeer
       ? {
           tool_calls: [
@@ -169,7 +176,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line', (line
 `,
     { mode: 0o700 },
   )
-  const host = (models, dir) =>
+  const host = (models, dir, library = false) =>
     spawn(
       process.env.CLELIE_BIN || 'target/debug/clelie',
       [
@@ -186,6 +193,8 @@ require('node:readline').createInterface({input:process.stdin}).on('line', (line
       {
         env: {
           HOME: d,
+          // Ordinary game fixtures have no trusted checkout or GitHub access.
+          ...(library ? {} : { CLELIE_LIBRARY_ROOT: '' }),
           PATH: d + ':' + process.env.PATH,
           OPENAI_API_KEY: 'dummy',
           OLLAMA_HOST: 'http://127.0.0.1:1',
@@ -218,9 +227,14 @@ require('node:readline').createInterface({input:process.stdin}).on('line', (line
     }
     if (process.env.CREW_ONLY)
       return await verifyCharacters(browser, host, d, requests, releaseChoice, releasePreview)
+    if (process.env.LIBRARY_ONLY)
+      return await require('./library.cjs').verify(browser, host, d, requests)
     await page.goto(url)
     await page.locator('#view').waitFor()
     await page.waitForFunction(() => window.isles.ready)
+    await page.click('#boardButton')
+    assert.equal(await page.isVisible('#libraryPanel'), false)
+    await page.click('#close')
     await snap('start')
     await require('./room.e2e.cjs')(browser, page, snap, d)
     await page.click('#build')

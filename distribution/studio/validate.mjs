@@ -1,5 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { existsSync, mkdirSync, renameSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { section } from '../../docs/aether/proposal.js'
 
 const binary = fileURLToPath(new URL('../../target/debug/clelie-studio-check', import.meta.url))
@@ -16,11 +18,28 @@ function check(source) {
     cwd: '/',
   })
   if (run.error?.code === 'ENOENT')
-    throw Error('Reopen Crew Studio.command to build the game checker.')
+    throw Error('Build the local game checker in the Clelie checkout.')
   if (run.status !== 0) throw Error('Game smoke test failed or timed out.')
 }
 
 export function checkRuntime() {
+  if (!existsSync(binary) && process.platform === 'darwin') {
+    mkdirSync(dirname(binary), { recursive: true })
+    const output = binary + '.' + process.pid
+    const source = fileURLToPath(new URL('./check.c', import.meta.url))
+    const build = spawnSync('cc', [
+      '-Wall',
+      '-Werror',
+      '-framework',
+      'JavaScriptCore',
+      source,
+      '-o',
+      output,
+    ])
+    if (build.status !== 0)
+      throw Error('Install Xcode command line tools to build the game checker.')
+    renameSync(output, binary)
+  }
   check(
     'typeof process === "undefined" && typeof fetch === "undefined" && typeof readFile === "undefined"',
   )
@@ -87,8 +106,37 @@ function rulesTest(read) {
   `
 }
 
+function guidanceTest(read) {
+  return `
+    ${moduleBody(read('circuit.js'))}
+    ${moduleBody(read('evolution.js'))}
+    const sites = ['Zenith', 'Verdant', 'Port Helix', 'Prism'].map((name, id) =>
+      ({id, name, job: {phase:4, plan:{name:'Station', action:'Light the beacon'}}}))
+    const esc = String
+    let output = ''
+    const $ = id => {
+      if (id !== 'visit') throw Error('Unexpected control')
+      return {insertAdjacentHTML: (position, text) => { output += text }}
+    }
+    const state = new Circuit()
+    const start = JSON.stringify(state.snapshot())
+    for (const site of sites) {
+      output = ''
+      Evolution.prototype.details.call({state}, {...site.job, site})
+      if (!output.includes(site.name) || output.includes('undefined')) return false
+    }
+    return start === JSON.stringify(state.snapshot())
+  `
+}
+
 export function checkScope({ snapshot, content }, approved) {
   const candidate = section(content, snapshot.area)
+  if (
+    snapshot.area === 'movement' &&
+    /\binput\.jump\b/.test(candidate) &&
+    !/\binput\.jump\b/.test(snapshot.code)
+  )
+    throw Error('The movement controller supplies no jump input. Use an existing control.')
   if (candidate !== approved || content !== snapshot.source.replace(snapshot.code, () => approved))
     throw Error('The change differs from the reviewed section.')
   const signatures = (code) =>
@@ -109,9 +157,13 @@ export function validate({ snapshot, content }, approved) {
     snapshot.path === 'docs/aether/' + file
       ? content
       : execFileSync('git', ['show', snapshot.base + ':docs/aether/' + file], { encoding: 'utf8' })
-  const rules = snapshot.area === 'rules'
-  check('"use strict"; (() => {\n' + (rules ? rulesTest(read) : sceneTest(read)) + '\n})()')
-  return rules
-    ? 'Circuit completion and save round trip'
-    : 'Scene construction, day/night updates, movement and camera transforms (mock renderer)'
+  const [test, label] = {
+    rules: [rulesTest, 'Circuit completion and save round trip'],
+    guidance: [guidanceTest, 'Island prompts and unchanged circuit state'],
+  }[snapshot.area] || [
+    sceneTest,
+    'Scene construction, day/night updates, movement and camera transforms (mock renderer)',
+  ]
+  check('"use strict"; (() => {\n' + test(read) + '\n})()')
+  return label
 }

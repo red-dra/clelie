@@ -22,6 +22,7 @@ pub enum Control {
 
 #[derive(Debug, Serialize)]
 pub struct Item {
+    pub pulls: Vec<u64>,
     pub id: u64,
     pub mode: Mode,
     pub text: String,
@@ -102,6 +103,7 @@ pub fn list(dir: &Path) -> Result<Vec<Item>> {
                 id,
                 mode: t.mode,
                 status: t.status(),
+                pulls: t.pulls,
                 text: t.text,
                 passes: t.passes,
                 result: t.result,
@@ -238,6 +240,9 @@ impl Worker {
         self.set_active(Some(id))?;
         Ok(Some(Pass {
             id,
+            text: task.text.clone(),
+            previous: task.result.clone(),
+            passes: task.passes,
             permanent: task.mode == Mode::Permanent,
             question,
             _lease: self.lock.try_clone()?,
@@ -247,9 +252,24 @@ impl Worker {
 
 pub struct Pass {
     pub id: u64,
+    pub text: String,
+    pub previous: Option<String>,
+    pub passes: u64,
     pub permanent: bool,
     pub question: Question,
     _lease: File,
+}
+
+impl Pass {
+    /// Check the exact task again before a model call or external write. A
+    /// permanent task yields if priority work arrived during research.
+    pub fn current(&self, dir: &Path) -> Result<bool> {
+        let state = read_only(dir)?;
+        Ok(state.tasks.get(&self.id).is_some_and(|t| {
+            self.question.reservation == Some((self.id, t.revision))
+                && (!self.permanent || state.next(false).is_none())
+        }))
+    }
 }
 
 pub fn claim(dir: &Path, allow_permanent: bool) -> Result<Option<Pass>> {
@@ -340,6 +360,35 @@ mod tests {
         assert_eq!(items[2].status, "done");
         assert_eq!(items[0].author.as_deref(), Some("a"));
         assert_eq!(items[0].peers, ["b"]);
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn library_reservations_and_receipts_survive_later_discussion() -> Result<()> {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        add(&dir, "keep improving".into(), Mode::Permanent)?;
+        let worker = Worker::acquire(&dir, 44001)?;
+        let standing = worker.claim(true)?.unwrap();
+        assert!(standing.current(&dir)?);
+        add(&dir, "urgent change".into(), Mode::Once)?;
+        assert!(!standing.current(&dir)?);
+        let once = worker.claim(true)?.unwrap();
+        assert!(once.current(&dir)?);
+        control(&dir, once.id, Control::Pause)?;
+        control(&dir, once.id, Control::Resume)?;
+        assert!(!once.current(&dir)?);
+        let write = |pass: Pass, number| {
+            pass.question.with_pull(number).publish(&dir, "a".into(), vec!["b".into()], "PR ready")
+        };
+        write(worker.claim(true)?.unwrap(), 44)?;
+        write(worker.claim(true)?.unwrap(), 45)?;
+        worker.claim(true)?.unwrap().question.publish(&dir, "a".into(), vec![],
+            "Untrusted claim https://github.com/red-dra/clelie/pull/99")?;
+        let items = list(&dir)?;
+        assert_eq!(items[0].pulls, [45]);
+        assert_eq!(items[1].pulls, [44]);
+        assert_eq!(items[1].status, "done");
         fs::remove_dir_all(dir)?;
         Ok(())
     }

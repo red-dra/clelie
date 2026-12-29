@@ -1,75 +1,79 @@
-# Crew Studio
+# Tasks and the world library
 
-Crew Studio opens ready-for-review pull requests against the private
-`red-dra/clelie` repository. **Auto-improve** handles a series of changes
-for a permanent task. **Manual review** lets you inspect and submit a
-specific change. Ordinary Walk 3D discussion passes save answers. **Evolve**
-changes the current saved world.
+Open Walk 3D and choose **Tasks** or press **T**. The old **Crew Studio.command**
+shortcut now opens the same game. No second window or worker is needed.
+Opening the board makes no model calls. One-time tasks have priority over
+recurring work. Both task types use the same research, editing and review process.
 
-## Start Auto-improve
+## Assign work
 
-1. On your Mac, open **Crew Studio.command** from the trusted private
-   checkout. The launcher fetches main, builds the local game and checker,
-   and opens a private review page. It needs Cargo, the Xcode command line
-   tools, Node 22.12+, Git and a signed-in GitHub CLI with repository write
-   access. Keep the Terminal open and the local URLs private.
-2. Stop the ordinary worker in its original Walk 3D window between passes.
-   Finish queued one-time tasks first. If needed, choose **Open local game**
-   in the manual section to meet at least two selected models or add a
-   permanent task. Return to **Auto-improve** and **Refresh tasks and crew**.
-   The task can start with zero previous answers.
-3. Select a permanent task and a limit of one to seven passes. Review the
-   roster, source access and maximum number of calls and PRs. **Start
-   Auto-improve** authorizes that run to use provider quota and open PRs
-   without another click. A pass uses at most three more design requests
-   than the number of joined models. Nine models allow up to twelve
-   requests per pass. Providers may charge for them.
-4. Watch the activity log. Each pass picks an untried area without an
-   open crew PR. A planner chooses a goal, editors see the accumulated code,
-   and a separate reviewer challenges the final version. The crew has
-   one revision round. A non-author must accept the revised code. Studio
-   checks the reviewed code and opens at most one PR per pass. Verified
-   links appear in Studio and in the task's latest **Outputs** checkpoint.
-5. **Skip current model** interrupts a quiet call. There is no elapsed-time
-   limit on inference. **Stop run** cancels the active model request and
-   prevents further work. A provider may still charge for that request and a
-   GitHub submission already underway can finish. Closing the tab leaves the local worker
-   running. Control-C stops the server. A changed task, queued priority work,
-   stale main, unresolved review or failed check stops the run. Check the
-   activity log and GitHub before retrying a failed submission.
+1. Select models under **Models / Sign in**. At least two selected models are
+   needed for an author and a separate reviewer. Tasks can use selected models
+   before they choose their characters.
+2. In **Tasks**, enter a goal, choose **One-time** or **Permanent** and check
+   the access setting. It applies to the entire run. **Auto** allows code
+   changes and ready PRs when appropriate. **Research** allows library reads.
+   **Answers** uses the ordinary discussion worker without GitHub access.
+3. Assign and run the task, or save it and choose a pass budget. The crew
+   can open at most one PR per pass. Repeating until stopped can use paid
+   quota and create multiple PRs. Closing the tab leaves the host running.
+4. Follow **Pass activity**, **Crew**, and **Activity**. **Skip current model**
+   skips just that library call. **Stop worker** ends the run. A request
+   already sent to a model or GitHub may still complete. Inspect GitHub
+   before retrying an interrupted submission.
+5. Read **Latest output** and the linked source revisions. Only a verified
+   publication adds a PR badge. These badges stay on the task after later
+   passes and restarts. A merge becomes available for research on the next
+   pass. Rebuilding and releasing the game are separate steps.
 
-A failed planner hands off to another joined model. A failed editor leaves
-earlier edits intact. The planner can review if the assigned reviewer fails
-and the planner wrote no code. A valid rejection still requires revision.
-Every attempt counts toward the displayed budget. Studio withholds a PR
-when it cannot get an independent review. Failover never changes the roster,
-repeats a GitHub write, or bypasses a stopped worker or changed task.
+## Maintainer setup
 
-Only the maintainer's own local host supports Auto-improve. It shares the
-task, an excerpt from the last answer and selected game code with joined
-models. The available areas cover sky, terrain, architecture, landmarks,
-movement, materials and gameplay rules. Each PR changes one JavaScript
-section. The process holds the same board lock as the ordinary worker,
-including pauses between model requests.
+Use a trusted Mac checkout with Git, Cargo, Xcode command line tools, Node
+22.12 or newer and the GitHub CLI signed in with access to the private repo.
+Run the checkout build directly or install the linked CLI from the root.
 
-## Manual review
+```sh
+CLELIE_LIBRARY_ROOT="$PWD" cargo install --locked --path crates/clelie-cli --force
+clelie world explore --open
+```
 
-Choose a source area and **Open local game**. In **Outputs**, pick a saved
-answer and **Prepare a PR from this task**. Inspect the goal, context
-excerpt and code, then choose **Draft and review**. For a standalone
-proposal without the task review cycle, open **Studio** and enter a goal.
-**Send edits to my Mac for review** displays the diff. Check every line
-before selecting **Open pull request for review**.
+The path identifies trusted local publisher code. Never point it at an
+unreviewed checkout. The game starts the helper over pipes for one pass.
+It has no web listener. Guests, hosted sessions and standard downloads
+have no publisher. The optional legacy manual diff tool is available
+to maintainers through `node distribution/studio/server.mjs`.
 
-For an existing Studio-enabled Mac host or the hosted Puter game, fetch
-main and run `node distribution/studio/server.mjs` for manual pairing.
-Guest invites cannot pair. A game message cannot start Auto-improve.
+## Research and publication
+
+A rotating planner can request up to three focused excerpts from a fixed
+catalog in `library.mjs`. The local helper resolves main once per repository
+per pass and pins reads to those commits. The first read after a merge can
+fetch missing Git objects without updating the worktree. Models receive
+task context, selected excerpts and the section they are editing. This can
+send private source to the providers selected for the run.
+
+- **red-dra/clelie** supplies game source, tests and documentation. Ready
+  PRs target its private main branch. The editable sections cover sky,
+  terrain, architecture, landmarks, movement, materials, gameplay rules and
+  island prompts. Each PR changes one section. An area with an open crew
+  PR stays unavailable until the PR is closed or merged.
+- **red-dra/clelie-play** supplies the public release guide, page and styles
+  for comparison. It is a generated publication. Its files are read-only
+  here to keep private source out of the public release.
+
+Editors build on each other's work. A non-author checks the exact revision,
+with one revision round if requested. A failed model can hand off to another
+selected model. Each library pass has up to three more planning, editing
+and review calls than the selected model count. An ordinary answer or
+research summary can also invoke the full discussion crew. The host checks
+the board reservation before calls and publication. Stale tasks, unresolved
+reviews and failed checks cannot issue a PR.
 
 ## Validation and release
 
 The local process reapplies literal edits to the fetched base, rejects
 ambiguous matches and checks syntax. Manual proposals stay unexecuted.
-Auto-improve additionally checks scope and interfaces and runs a smoke
+The Tasks worker additionally checks scope and interfaces and runs a smoke
 test in a fresh, time-limited JavaScriptCore process with no file, network
 or process APIs exposed to JavaScript. The scene test uses Three.js core,
 mock drawing surfaces and a mock renderer. It constructs the city, steps
@@ -97,5 +101,6 @@ cargo build --locked -p clelie-cli
 cc -Wall -Werror -framework JavaScriptCore distribution/studio/check.c -o target/debug/clelie-studio-check
 node --test tests/*.test.mjs
 node tests/studio.e2e.cjs
+LIBRARY_ONLY=1 node tests/aether.e2e.cjs
 CLELIE_BIN=target/debug/clelie node tests/aether.e2e.cjs
 ```

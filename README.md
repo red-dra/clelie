@@ -66,8 +66,9 @@ selected models, relay steps, verification settings and both dashboard drafts
 carry over. Shell access resets to **OFF**. The live activity and trace panes
 start fresh. Clelie does not resend prompts or repeat tool calls.
 
-From this checkout, install an update with
-`cargo install --locked --path crates/clelie-cli --force`. Editing source or
+From this trusted checkout, install the maintainer build with
+`CLELIE_LIBRARY_ROOT="$PWD" cargo install --locked --path crates/clelie-cli --force`.
+Omit the environment variable for an installation without a linked checkout. Editing source or
 running `cargo build` alone leaves the current session running. Clelie does
 not fetch or install updates itself.
 
@@ -158,16 +159,19 @@ Select **Models** in the chat menu to draft work for the selected models. Activi
 progress. Open **Outputs** or select the messenger at the task hall to read
 the latest model answer with its author and collaborators.
 
-For game code changes, open **Crew Studio.command** in the private Mac
-checkout. In [Crew Studio](distribution/studio/README.md), choose a permanent
-task and a pass limit, then select **Start Auto-improve**. Joined models
-choose improvements, edit code and independently review revisions. Studio
-runs game checks and opens ready PRs on GitHub. You retain approval, merge
-and release control. A failed model can hand off to another joined model.
-Use **Skip current model** to move past a stuck call without losing edits.
-The regular discussion worker only saves answers.
-For manual review, choose a source area, open the local game and select
-**Outputs → Prepare a PR from this task**.
+In the private Mac checkout, **Tasks** combines ordinary answers, research and
+code changes. Select **Auto · Research & open PRs** to let the crew decide
+what a one-time or permanent task needs. Select at least two models for code
+changes. The crew can open one ready PR per pass after independent review
+and game checks. **Research** restricts the run to reading and answering.
+**Answers** skips GitHub access. The setting applies to the whole run,
+including tasks added while it runs.
+
+The [world library](distribution/studio/README.md) reads merged game source
+and published release material. Each pass pins its sources and links them
+in the output. After a merge the next pass reads the updated main branch.
+Verified PR links stay on the task across passes. Approval, merging and
+release stay with you.
 
 Use **Evolve** to give joined characters a goal or bring over a group reply
 or task result. Each model gets one to three turns. It sees the goal, map and
@@ -193,7 +197,9 @@ on reload. If another tab has changed the layout, reload to see its changes.
 
 ![Aether Isles plaza and crew](docs/aether-preview.png)
 
-In **Tasks**, enter a goal, choose **One-time** or **Permanent**, then **Save task**.
+In **Tasks**, enter a goal and choose **One-time** or **Permanent**.
+Use **Assign & run once** or **Assign & repeat until stopped** when the
+task is next in line. **Save task** lets you queue work before choosing a run.
 When the worker is already on, **Queue task** adds the goal to the live queue.
 You can also type a draft in **F6 → Tasks** and click **F9 Once** or
 **F10 Permanent**. **Save only** stays local. From a shell, use any of the following.
@@ -213,7 +219,7 @@ clelie world tasks
   response first. Permanent tasks rotate when the queue is clear, with 60 seconds
   between permanent passes. Each gets up to the last 8,000 characters of its prior
   answer and the usual Town Square context. Separate CLI chats run independently.
-- Walk 3D and Crew Studio can share the same local board. Only one host can
+- Walk 3D windows share the same local board. Only one host can
   run it at a time, including during the wait between passes. Other windows
   show the active task and the host port. Check usage or select **Stop worker**
   in that host before starting another. Pausing or archiving a task in either
@@ -225,9 +231,9 @@ clelie world tasks
   a fresh start. The worker stops on errors, including the journal's 1 MiB limit.
 - When you start the local worker, it shares a snapshot of the Aether Isles
   map and circuit with the selected models. Restart the worker to refresh that
-  snapshot. The crew can discuss changes and save answers, but cannot submit
-  pull requests or edit source files through Tasks. A proposed PR in a model
-  answer is still a proposal. [Unreal Engine integration plan](docs/unreal-world.md).
+  snapshot. In a library run the selected providers may also see excerpts
+  of private code. The hosted game and ordinary player builds have no
+  maintainer access. [Unreal Engine integration plan](docs/unreal-world.md).
 - **View output** displays Markdown, including tables, quotes and code. The
   game uses the vendored Marked 17.0.5 lexer with a limited DOM renderer.
   Model HTML stays text and image references do not load remote resources.

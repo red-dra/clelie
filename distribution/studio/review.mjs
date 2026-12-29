@@ -10,12 +10,12 @@ import { areas, section, revise } from '../../docs/aether/proposal.js'
 export const repository = 'red-dra/clelie'
 const repositoryId = 1503745311
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' })
-function api(endpoint, method = 'GET', data) {
+export function api(endpoint, method = 'GET', data, repo = repository) {
   const args = [
     'api',
     '--hostname',
     'github.com',
-    'repos/' + repository + (endpoint ? '/' + endpoint : ''),
+    'repos/' + repo + (endpoint ? '/' + endpoint : ''),
     '--method',
     method,
   ]
@@ -43,11 +43,10 @@ export function mainRevision() {
   return git('rev-parse', 'origin/main').trim()
 }
 
-export function selectArea(area) {
+export function selectArea(area, base = mainRevision()) {
   if (typeof area !== 'string' || !Object.hasOwn(areas, area)) throw Error('Unknown area.')
   const [name, file] = areas[area]
   const path = 'docs/aether/' + file
-  const base = mainRevision()
   const blob = git('rev-parse', base + ':' + path).trim()
   const source = git('show', base + ':' + path)
   const code = section(source, area)
@@ -99,12 +98,22 @@ export function review(snapshot, changes) {
 }
 
 // Check before spending model quota, and again just before writing a branch.
-export async function availableAreas(base, call = api) {
+export async function sourceHead(call = api, write = false) {
   const repo = await call('')
   if (repo.id !== repositoryId || repo.full_name !== repository || repo.private !== true)
     throw Error('Unexpected repository or visibility. No branch created.')
-  if ((await call('git/ref/heads/main')).object.sha !== base)
+  if (write && (repo.archived || repo.permissions?.push === false))
+    throw Error('The signed-in account cannot push to this repository.')
+  return (await call('git/ref/heads/main')).object.sha
+}
+
+export async function availableAreas(base, call = api) {
+  if ((await sourceHead(call, true)) !== base)
     throw Error('Main has changed. Fetch origin and start again.')
+  return openAreas(call)
+}
+
+export async function openAreas(call = api) {
   const available = new Set(Object.keys(areas))
   for (let page = 1; page <= 10; page++) {
     const pulls = await call('pulls?state=open&base=main&per_page=100&page=' + page)

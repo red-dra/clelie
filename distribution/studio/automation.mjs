@@ -32,10 +32,14 @@ export function gameClient(host) {
   }
 }
 
-class Improvement extends ProposalRound {
-  async plan(joined, remaining, base) {
+export class Improvement extends ProposalRound {
+  candidates(joined) {
     const first = this.task.pass % joined.length
-    const candidates = joined.slice(first + 1).concat(joined.slice(0, first))
+    return joined.slice(first + 1).concat(joined.slice(0, first))
+  }
+
+  async plan(joined, remaining, base) {
+    const candidates = this.candidates(joined)
     const { person, value: plan } = await this.firstAvailable(candidates, async (planner) => {
       this.status(planner.name + ' · choosing a focused improvement…')
       const plan = await this.request(
@@ -61,15 +65,33 @@ class Improvement extends ProposalRound {
     remaining.delete(plan.area)
     const snapshot = selectArea(plan.area)
     if (snapshot.base !== base) throw Error('Main changed. Restart Crew Studio.')
-    this.status(snapshot.name + ' · ' + plan.focus)
+    return this.prepare(snapshot, plan.focus)
+  }
+
+  prepare(snapshot, focus) {
+    this.status(snapshot.name + ' · ' + focus)
     this.area = snapshot.area
     this.original = snapshot.code
     // Reject a broken edit before it can poison a later teammate's input.
     this.checkEdit = (code) =>
       checkScope({ snapshot, content: checkedSource(snapshot, code) }, code)
-    this.goal += '\nFocus: ' + plan.focus
+    this.goal += '\nFocus: ' + focus
     return snapshot
   }
+}
+
+export async function publishReviewed(snapshot, result, status, step, publish = submit) {
+  status('Reapplying edits, checking scope and running game tests…')
+  await step()
+  const proposal = review(snapshot, result.changes)
+  const test = validate(proposal, result.code)
+  status('Passed · ' + test)
+  status('Checking GitHub and submitting for human review…')
+  await step()
+  const url = await publish({ ...proposal, test }, undefined, step)
+  if (!/^https:\/\/github\.com\/red-dra\/clelie\/pull\/[1-9]\d*$/.test(url))
+    throw Error('Unverified PR link.')
+  return { url, label: snapshot.name, test }
 }
 
 function checkpoint(links) {
@@ -247,17 +269,7 @@ export class Automation {
           status('No edits proposed for this area.')
           continue
         }
-        status('Reapplying edits, checking scope and running game tests…')
-        await step()
-        const proposal = review(snapshot, result.changes)
-        const test = validate(proposal, result.code)
-        status('Passed · ' + test)
-        status('Checking GitHub and submitting for human review…')
-        await step()
-        const url = await this.publish({ ...proposal, test }, undefined, step)
-        if (!/^https:\/\/github\.com\/red-dra\/clelie\/pull\/[1-9]\d*$/.test(url))
-          throw Error('Unverified PR link.')
-        state.links.push({ url, label: snapshot.name, test })
+        state.links.push(await publishReviewed(snapshot, result, status, step, this.publish))
         status('Ready for review · ' + snapshot.name)
         // Save verified links even if Stop arrived while GitHub was writing.
         const report = checkpoint(state.links)
