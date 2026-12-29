@@ -55,11 +55,7 @@ export function selectArea(area) {
   return Object.freeze({ path, name, base, blob, area, source, code })
 }
 
-export function review(snapshot, changes) {
-  if (!Array.isArray(changes) || changes.length === 0 || changes.length > 100)
-    throw Error('Expected a crew proposal.')
-  const text = changes.reduce(revise, snapshot.code)
-  if (text === snapshot.code) throw Error('No change.')
+export function checkedSource(snapshot, text) {
   const content = snapshot.source.replace(snapshot.code, () => text)
   // Parse without evaluating, importing, installing or running the submission.
   const check = spawnSync(process.execPath, ['--input-type=module', '--check'], {
@@ -68,6 +64,15 @@ export function review(snapshot, changes) {
     timeout: 4000,
   })
   if (check.status !== 0) throw Error('JavaScript syntax check failed. Ask the crew to revise.')
+  return content
+}
+
+export function review(snapshot, changes) {
+  if (!Array.isArray(changes) || changes.length === 0 || changes.length > 100)
+    throw Error('Expected a crew proposal.')
+  const text = changes.reduce(revise, snapshot.code)
+  if (text === snapshot.code) throw Error('No change.')
+  const content = checkedSource(snapshot, text)
   const dir = mkdtempSync(join(tmpdir(), 'clelie-review-'))
   try {
     writeFileSync(join(dir, 'original.js'), snapshot.source)

@@ -18,6 +18,7 @@ clelie-router = { path = "../clelie-router" }
 clelie-sensors = { path = "../clelie-sensors" }
 clelie-trace = { path = "../clelie-trace" }
 clelie-world = { path = "../clelie-world" }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 http-body-util = "0.1"
 hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }

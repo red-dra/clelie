@@ -39,6 +39,16 @@ async function main() {
     if (data.includes('delayed-job')) await new Promise((resolve) => setTimeout(resolve, 7000))
     const { model, messages } = JSON.parse(data)
     const input = messages.findLast((m) => m.role === 'user')?.content || ''
+    if (input.includes('Focus: Improve visibility')) {
+      if (model === 'test2' && input.includes('Propose a JavaScript')) {
+        // A silent editor must be interruptible without stopping the run.
+        return
+      }
+      if (model === 'test3' && input.includes('Adversarially review')) {
+        res.writeHead(503).end('Unavailable')
+        return
+      }
+    }
     const askPeer =
       model === 'test3' &&
       input.includes('Player: fixture peer check') &&
@@ -723,6 +733,29 @@ async function verifyCharacters(browser, host, d, requests, releaseChoice) {
         })
       console.log(
         'PASS private Mac Studio, independent review, autonomous tests, ready PR and saved task checkpoint',
+      )
+      const selection = await page.request.post(new URL('board', page.url()).href, {
+        headers: { Origin: new URL(page.url()).origin },
+        data: { op: 'select_models', ids: ['test5', 'test2', 'test3', 'test'] },
+      })
+      assert.deepEqual(await selection.json(), {})
+      await desk.click('#refresh')
+      await desk.locator('#budget').filter({ hasText: '7 model calls' }).waitFor()
+      const failoverStart = requests.length
+      await desk.click('#start')
+      await desk.locator('#activity').filter({ hasText: 'Star test2 · drafting' }).waitFor()
+      await desk.click('#skip')
+      await desk.locator('#start:visible').waitFor({ timeout: 15000 })
+      assert.equal(await desk.textContent('#failure'), '', await desk.textContent('#activity'))
+      assert.equal(proposals.length, 2)
+      assert.deepEqual(
+        requests.slice(failoverStart).map((r) => JSON.parse(r).model),
+        ['test', 'test5', 'test2', 'test3', 'test'],
+      )
+      assert.match(await desk.textContent('#activity'), /HTTP 503/)
+      assert.match(proposals[1].content, /0x00aabb/)
+      console.log(
+        'PASS skipped a silent editor and replaced an offline reviewer without losing the patch',
       )
     } finally {
       studio.server.close()

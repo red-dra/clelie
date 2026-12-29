@@ -206,8 +206,7 @@ impl ModelProvider for AgyProvider {
         if !signed_in().await? {
             return Err(AgySignInRequired);
         }
-        timeout(Duration::from_secs(300), infer(request)).await
-            .map_err(|_| Error("Antigravity timed out. Try again."))?
+        infer(request).await
     }
 }
 

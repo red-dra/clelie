@@ -87,7 +87,7 @@ function rulesTest(read) {
   `
 }
 
-export function validate({ snapshot, content }, approved) {
+export function checkScope({ snapshot, content }, approved) {
   const candidate = section(content, snapshot.area)
   if (candidate !== approved || content !== snapshot.source.replace(snapshot.code, () => approved))
     throw Error('The change differs from the reviewed section.')
@@ -101,6 +101,10 @@ export function validate({ snapshot, content }, approved) {
     )
   )
     throw Error('Game interface or capability check failed.')
+}
+
+export function validate({ snapshot, content }, approved) {
+  checkScope({ snapshot, content }, approved)
   const read = (file) =>
     snapshot.path === 'docs/aether/' + file
       ? content

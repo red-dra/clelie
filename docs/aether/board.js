@@ -37,25 +37,21 @@ function browserSave() {
   return data
 }
 
-export async function request(command, endpoint = 'board') {
+export async function request(command, endpoint = 'board', signal) {
   const response = await fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(command),
     keepalive: ['save_isles', 'leave'].includes(command.op),
-    signal: AbortSignal.timeout(
-      command.op === 'chatgpt'
-        ? 470000
-        : ['talk', 'character', 'design'].includes(command.op)
-          ? 130000
-          : command.op === 'share'
-            ? 36000
-            : 8000,
-    ),
+    signal: ['talk', 'character', 'design'].includes(command.op)
+      ? signal
+      : AbortSignal.timeout(
+          command.op === 'chatgpt' ? 470000 : command.op === 'share' ? 36000 : 8000,
+        ),
   })
   if (!response.ok) throw new Error('World server disconnected')
   const result = await response.json()
-  if (result.error) throw new Error(result.error)
+  if (result.error) throw Object.assign(new Error(result.error), { fatal: !result.unavailable })
   return result
 }
 

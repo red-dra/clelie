@@ -14,7 +14,6 @@ use tokio::{
 const RPC_TIMEOUT: Duration = Duration::from_secs(40);
 const ACCOUNT_RETRY_DELAY: Duration = Duration::from_millis(750);
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(300);
-const TURN_IDLE_TIMEOUT: Duration = Duration::from_secs(180);
 
 type Result<T> = std::result::Result<T, ProviderError>;
 
@@ -288,8 +287,7 @@ impl Server {
         let mut failure = None;
         let mut usage = TokenUsage::default();
         loop {
-            let msg = timeout(TURN_IDLE_TIMEOUT, self.next()).await
-                .map_err(|_| error("Codex stopped responding."))??;
+            let msg = self.next().await?;
             let params = &msg["params"];
             if params["threadId"] != id { continue; }
             match msg["method"].as_str() {

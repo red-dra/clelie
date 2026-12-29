@@ -126,15 +126,17 @@ test('reject cross-origin writes, bypass, substitution and replay', async (t) =>
   assert.equal(sent, 1)
 })
 
-function fixtureRun({ respond, failCheck, available = ['sky', 'rules'] } = {}) {
+function fixtureRun({ respond, failCheck, available = ['sky', 'rules'], count = 3 } = {}) {
   const prompts = [],
     reports = [],
     uploads = [],
     ops = []
-  const members = ['one', 'two', 'three'].map((id) => ({ id, model: id, name: id }))
+  const members = ['one', 'two', 'three', 'four', 'five']
+    .slice(0, count)
+    .map((id) => ({ id, model: id, name: id }))
   const data = { task: 5, limit: 2, roster: members.map((p) => p.id) }
   const item = { id: 5, text: 'Improve this world', passes: 0, status: 'permanent' }
-  const game = async (cmd) => {
+  const game = async (cmd, signal) => {
     ops.push(cmd.op)
     if (cmd.op === 'read') return { items: [item] }
     if (cmd.op === 'crew') return { members }
@@ -157,7 +159,7 @@ function fixtureRun({ respond, failCheck, available = ['sky', 'rules'] } = {}) {
         : 'review'
     const request = { kind, slot: cmd.slot, ...input }
     prompts.push(request)
-    const custom = await respond?.(request)
+    const custom = await respond?.(request, signal)
     let result
     if (custom) result = custom
     else if (kind === 'plan')
@@ -198,7 +200,7 @@ test('two autonomous improvements rotate review, recheck the revision, run game 
   assert.equal(auto.state.running, false)
   assert.equal(ops.at(-1), 'released')
   assert.equal(uploads.length, 2)
-  assert.equal(auto.state.calls, 10)
+  assert.equal(auto.state.calls, 9)
   assert.equal(auto.state.maxCalls, 12)
   const reviews = prompts.filter((p) => p.kind === 'review')
   assert.deepEqual(
@@ -207,7 +209,7 @@ test('two autonomous improvements rotate review, recheck the revision, run game 
   )
   assert.deepEqual(
     prompts.filter((p) => p.kind === 'edit').map((p) => p.slot),
-    [1, 2, 1, 0, 2],
+    [2, 1, 1, 0],
   )
   assert(reviews[0].code.includes('0xffaabb'))
   assert(reviews[1].code.includes('0x112233'))
@@ -275,4 +277,110 @@ test('a running discussion worker identifies the owning window without triggerin
   await auto.done
   assert.match(auto.state.error, /port 44123/)
   assert.equal(auto.state.calls, 0)
+})
+
+test('a failed planner hands off, a failed editor preserves prior edits and another model reviews', async () => {
+  const { auto, data, uploads, prompts } = fixtureRun({
+    count: 5,
+    respond: ({ kind, slot, code }) => {
+      if ((kind === 'plan' && slot === 1) || (kind === 'edit' && slot === 4))
+        throw Object.assign(Error('Provider offline.'), { unavailable: true })
+      if (kind === 'review') return { approve: true, finding: 'Color matches the plan' }
+    },
+  })
+  auto.start({ ...data, limit: 1 })
+  await auto.done
+  assert.equal(auto.state.error, undefined)
+  assert.deepEqual(
+    prompts.map((p) => [p.kind, p.slot]),
+    [
+      ['plan', 1],
+      ['plan', 2],
+      ['edit', 3],
+      ['edit', 4],
+      ['review', 0],
+    ],
+  )
+  assert(uploads[0].content.includes('0xffaabb'))
+  assert(auto.state.log.some((s) => s.includes('Provider offline')))
+})
+
+test('lost reviewer hands the exact revision to a non-author, with no self-approval', async () => {
+  for (const count of [2, 4]) {
+    const { auto, data, uploads, prompts } = fixtureRun({
+      count,
+      respond: ({ kind, slot }) => {
+        if (kind === 'review' && slot === 0)
+          throw Object.assign(Error('No response.'), { unavailable: true })
+      },
+    })
+    auto.start({ ...data, limit: 1 })
+    await auto.done
+    const reviews = prompts.filter((p) => p.kind === 'review')
+    if (count === 2) {
+      assert.equal(uploads.length, 0)
+      assert.match(auto.state.error, /No available model/)
+    } else {
+      assert.equal(auto.state.error, undefined)
+      assert.deepEqual(
+        reviews.map((p) => p.slot),
+        [0, 1, 1],
+      )
+      assert.equal(reviews[0].code, reviews[1].code)
+      assert(uploads[0].content.includes(reviews[2].code))
+      assert(prompts.filter((p) => p.kind === 'edit').every((p) => ![0, 1].includes(p.slot)))
+    }
+  }
+})
+
+test('skip only interrupts the intended model, while stop cancels the full run', async () => {
+  for (const action of ['skip', 'stop']) {
+    const { auto, data, uploads, ops } = fixtureRun({
+      count: 4,
+      respond: ({ kind, slot }, signal) => {
+        if (kind === 'edit' && slot === 2)
+          return new Promise((resolve, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+            auto.skip('obsolete-call')
+            assert(!signal.aborted)
+            if (action === 'stop') auto.stop()
+            else auto.skip(auto.state.currentCall)
+          })
+      },
+    })
+    auto.start({ ...data, limit: 1 })
+    await auto.done
+    assert.equal(ops.at(-1), 'released')
+    assert.equal(uploads.length, action === 'stop' ? 0 : 1)
+    assert.equal(auto.state.error, action === 'stop' ? 'Stopped.' : undefined)
+  }
+})
+
+test('a transport failure stops the run without giving the next model the task', async () => {
+  const { auto, data, uploads, prompts } = fixtureRun({
+    respond: () => {
+      throw Error('Disconnected.')
+    },
+  })
+  auto.start(data)
+  await auto.done
+  assert.equal(uploads.length, 0)
+  assert.equal(prompts.length, 1)
+  assert.match(auto.state.error, /Disconnected/)
+})
+
+test('an invalid edit cannot undo or corrupt the earlier proposal', async () => {
+  const { auto, data, uploads, prompts } = fixtureRun({
+    count: 5,
+    respond: ({ kind, slot }) => {
+      if (kind === 'edit' && slot === 4) return { edits: [{ find: '0xffaabb', replace: ')(' }] }
+      if (kind === 'review') return { approve: true, finding: 'Valid syntax retained' }
+    },
+  })
+  auto.start({ ...data, limit: 1 })
+  await auto.done
+  assert.equal(auto.state.error, undefined)
+  assert(auto.state.log.some((s) => s.includes('syntax check failed')))
+  assert(prompts.at(-1).code.includes('0xffaabb'))
+  assert(uploads[0].content.includes('0xffaabb'))
 })

@@ -152,7 +152,9 @@ checkout. In [Crew Studio](distribution/studio/README.md), choose a permanent
 task and a pass limit, then select **Start Auto-improve**. Joined models
 choose improvements, edit code and independently review revisions. Studio
 runs game checks and opens ready PRs on GitHub. You retain approval, merge
-and release control. The regular discussion worker only saves answers.
+and release control. A failed model can hand off to another joined model.
+Use **Skip current model** to move past a stuck call without losing edits.
+The regular discussion worker only saves answers.
 For manual review, choose a source area, open the local game and select
 **Outputs → Prepare a PR from this task**.
 
@@ -361,9 +363,10 @@ providers are available. Choose a single model for a private turn.
 One model presents the group answer. That role rotates among models with the
 original owner's privilege level. The others contribute in parallel without tools.
 Their public replies appear in Trace and reach the presenter as unverified notes.
-A missing contribution is marked unavailable after a provider failure or a
-60-second timeout. If the presenter fails before acting, an eligible contributor
-can take over. The crew can continue the discussion and use tools as needed.
+Clelie waits for replies without a fixed generation deadline. A provider
+failure marks that contribution unavailable. If a presenter fails before
+acting, Clelie tries the other eligible contributors in turn, preserving
+the group's findings. Direct messages stay with the chosen model.
 
 Each model can adopt, change or drop a persona as it works. A change of perspective
 requires no new agent, saved profile or extra model call.

@@ -2,7 +2,6 @@
 //! receives their public observations, then ordinary discussion rules apply.
 use super::*;
 use clelie_providers::traits::CompletionResponse;
-use std::time::Duration;
 use tokio::task::JoinSet;
 
 impl PolymorphicInnerLoop {
@@ -95,12 +94,8 @@ impl PolymorphicInnerLoop {
             };
             let engine = self.clone();
             jobs.spawn(async move {
-                let result = tokio::time::timeout(
-                    Duration::from_secs(60),
-                    engine.request_turn(&speaker.card, &request, false),
-                )
-                .await;
-                (turn, result.ok().and_then(Result::ok))
+                let result = engine.request_turn(&speaker.card, &request, false).await;
+                (turn, result.ok())
             });
         }
         while let Some(job) = jobs.join_next().await {

@@ -147,7 +147,8 @@
     <h2 tabindex="-1" id="autoTitle">Auto-improve</h2>
     <p>
       Your models choose improvements, edit code, challenge each other and revise it. Studio runs
-      game checks and opens a PR for each passing change.
+      game checks and opens a PR for each passing change. If a model fails, the crew keeps its work
+      and tries another joined model.
     </p>
     <label for="task">Permanent task</label>
     <select id="task" disabled></select>
@@ -169,11 +170,14 @@
     <div class="controls">
       <button id="start" disabled>Start Auto-improve</button>
       <button id="refresh" class="secondary">Refresh tasks and crew</button>
+      <button id="skip" class="secondary" hidden>Skip current model</button>
       <button id="stop" class="secondary" hidden>Stop run</button>
     </div>
     <small
-      >Model calls may cost money. Closing this tab leaves Studio running. Stop prevents new work.
-      An in-flight call or GitHub submission may finish.</small
+      >Model calls may cost money. Studio waits without a timer. Use <b>Skip current model</b> for a
+      stuck call or <b>Stop run</b> to end the run. Closing this tab leaves Studio running.
+      Providers may still bill a cancelled call. A GitHub submission already in progress can
+      finish.</small
     >
     <div><output id="count" role="status"></output></div>
     <div id="links"></div>

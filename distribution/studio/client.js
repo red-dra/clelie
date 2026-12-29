@@ -16,10 +16,10 @@ async function api(path, data) {
   if (!response.ok) throw Error(result.error)
   return result
 }
-const { areas, localHost, automation } = await api('setup')
-if (automation === undefined) {
+const { areas, localHost, automation, failover } = await api('setup')
+if (!failover) {
   status(
-    'This session predates ready PRs. Reopen Crew Studio.command to use the updated publisher.',
+    'This session uses the old model timeout. Open Crew Studio.command again to use model failover.',
   )
   throw Error('Old Studio session.')
 }
@@ -171,6 +171,8 @@ if (automation) {
       const state = await api(path, data)
       busy(state.running)
       el('failure').textContent = state.error || ''
+      el('skip').hidden = !state.currentCall || state.stopping
+      el('skip').onclick = () => sync('skip', { call: state.currentCall })
       el('stop').disabled = state.stopping
       el('stop').textContent = state.stopping ? 'Stopping…' : 'Stop run'
       if (state.task) {

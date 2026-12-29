@@ -850,3 +850,20 @@ async fn group_rotates_across_requests_and_keeps_direct_messages_solo() {
     assert_eq!(out.final_card_id, "gamma");
     fs::remove_dir_all(root).unwrap();
 }
+
+#[tokio::test]
+async fn a_second_presenter_can_fail_without_losing_the_group_answer() {
+    let (mut engine, root) = engine(models().registry);
+    engine.register_provider("alpha", Arc::new(MockProvider::from_responses(vec![])));
+    engine.register_provider("beta", Arc::new(MockProvider::from_responses(vec![reply("First finding")])));
+    engine.register_provider("gamma", Arc::new(MockProvider::from_responses(vec![
+        reply("Second finding"), reply("Combined answer"),
+    ])));
+    let ids = ["alpha".into(), "beta".into(), "gamma".into()];
+    let result = run_discussion(&engine, &mut SessionMemory::new(), "Review", &ids,
+        &SensorSuite::new(), &|_, _| {}).await.unwrap();
+    assert_eq!(result.total_turns, 5);
+    assert_eq!(result.final_card_id, "gamma");
+    assert_eq!(result.final_response, "Combined answer");
+    fs::remove_dir_all(root).unwrap();
+}

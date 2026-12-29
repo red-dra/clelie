@@ -26,15 +26,24 @@ changes the current saved world.
    requests per pass. Providers may charge for them.
 4. Watch the activity log. Each pass picks an untried area without an
    open crew PR. A planner chooses a goal, editors see the accumulated code,
-   and a separate reviewer challenges the final version. The last editor
-   can revise once. The same reviewer must accept the revision. Studio
+   and a separate reviewer challenges the final version. The crew has
+   one revision round. A non-author must accept the revised code. Studio
    checks the reviewed code and opens at most one PR per pass. Verified
    links appear in Studio and in the task's latest **Outputs** checkpoint.
-5. **Stop run** prevents further work. A model request or GitHub submission
-   already underway can finish. Closing the tab leaves the local worker
+5. **Skip current model** interrupts a quiet call. There is no elapsed-time
+   limit on inference. **Stop run** cancels the active model request and
+   prevents further work. A provider may still charge for that request and a
+   GitHub submission already underway can finish. Closing the tab leaves the local worker
    running. Control-C stops the server. A changed task, queued priority work,
    stale main, unresolved review or failed check stops the run. Check the
    activity log and GitHub before retrying a failed submission.
+
+A failed planner hands off to another joined model. A failed editor leaves
+earlier edits intact. The planner can review if the assigned reviewer fails
+and the planner wrote no code. A valid rejection still requires revision.
+Every attempt counts toward the displayed budget. Studio withholds a PR
+when it cannot get an independent review. Failover never changes the roster,
+repeats a GitHub write, or bypasses a stopped worker or changed task.
 
 Only the maintainer's own local host supports Auto-improve. It shares the
 task, an excerpt from the last answer and selected game code with joined

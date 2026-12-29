@@ -436,6 +436,7 @@ impl PolymorphicInnerLoop {
             .collect();
         let opening_turns = discussion.invited.len();
         let mut turns_executed = opening_turns;
+        let mut awaiting_first_reply = true;
         let observations;
         let notes = if turns_executed == 0 {
             peer_notes
@@ -566,6 +567,7 @@ impl PolymorphicInnerLoop {
                 match stream_res {
                     Ok(r) => {
                         pending_rollback = None;
+                        awaiting_first_reply = false;
                         discussion.accepted();
                         break (r, offer);
                     }
@@ -585,7 +587,7 @@ impl PolymorphicInnerLoop {
                             PeerResult::Unavailable("Peer unavailable. Disclose the missing contribution."))? {
                             continue 'turns;
                         }
-                        if turn == opening_turns + 1 && remaining != Some(0) {
+                        if awaiting_first_reply && remaining != Some(0) {
                             if let Some(peer) = discussion.alternate(&active.card) {
                                 discussion.contribute(&mut tracer, turn, &active.card.id, &peer.id, None)?;
                                 active = Speaker::new(peer, &prior_history, task, notes);

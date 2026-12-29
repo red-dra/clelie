@@ -164,6 +164,18 @@ pub async fn ask(
     })
 }
 
+/// Only a failed model response can be delegated. Configuration, journal,
+/// policy and transport errors must still stop a Studio submission.
+#[derive(Debug)]
+pub struct Unavailable;
+
+impl std::fmt::Display for Unavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Model unavailable")
+    }
+}
+impl std::error::Error for Unavailable {}
+
 pub async fn discuss(
     engine: PolymorphicInnerLoop,
     models: &[String],
@@ -186,20 +198,27 @@ pub async fn discuss(
     )
     .await;
     // Never expose raw provider bodies or request URLs in a shared feed.
+    let unavailable = |message: String| anyhow::Error::new(Unavailable).context(message);
     let out = match result {
         Ok(out) => out,
         Err(RouterError::Provider(ProviderError::ApiError { status, .. })) => {
-            anyhow::bail!("Model service returned HTTP {status}. Check the selected account.")
+            return Err(unavailable(format!(
+                "Model service returned HTTP {status}. Check the selected account."
+            )))
         }
         Err(RouterError::Provider(ProviderError::Http(_) | ProviderError::Parse(_))) => {
-            anyhow::bail!("Model connection or response failed. Check the provider and retry.")
+            return Err(unavailable(
+                "Model connection or response failed. Check the provider and retry.".into(),
+            ))
+        }
+        Err(e @ (RouterError::Provider(_) | RouterError::MissingProvider(_))) => {
+            return Err(unavailable(e.to_string()))
         }
         Err(e) => return Err(e.into()),
     };
-    ensure!(
-        out.success && !out.final_response.trim().is_empty(),
-        "No complete answer received."
-    );
+    if !out.success || out.final_response.trim().is_empty() {
+        return Err(unavailable("No complete answer received.".into()));
+    }
     let mut peers = progress.contributors.lock().unwrap().clone();
     peers.retain(|id| id != &out.final_card_id);
     Ok((out.final_card_id, peers, out.final_response))

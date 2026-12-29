@@ -118,7 +118,7 @@ class Studio {
       }
     }
     $('writeCode').textContent = this.running
-      ? 'Stop after this call'
+      ? 'Stop proposal'
       : live
         ? task
           ? joined.length < 2
@@ -129,6 +129,7 @@ class Studio {
     $('writeCode').onclick = () => {
       if (this.running) {
         this.stop = true
+        this.controller.abort()
         this.status('Stopping. The current provider call may still use quota.')
         return
       }
@@ -160,6 +161,7 @@ class Studio {
       return this.status('Wait for the current model request to finish.')
     this.running = true
     this.stop = false
+    this.controller = new AbortController()
     this.entries = []
     this.changes = []
     this.show()
@@ -170,7 +172,8 @@ class Studio {
         goal: this.goal,
         task: this.task,
         status: (note) => this.status(note),
-        send: (data) => window.isles.characters.send(data),
+        send: (data) => window.isles.characters.send(data, this.controller.signal),
+        limit: joined.length + (this.task ? 2 : 0),
         cancelled: () => this.stop,
       })
       const result = await round.draft(joined)

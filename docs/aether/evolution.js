@@ -268,6 +268,7 @@ export class Evolution {
     if ($('stopEvolve'))
       $('stopEvolve').onclick = () => {
         this.stopped = true
+        this.designController?.abort()
         this.status('Stopping. The current call may still use quota. Its result will be discarded.')
         $('stopEvolve').disabled = true
       }
@@ -367,6 +368,7 @@ export class Evolution {
       return toast('Wait for the current request or load to finish.')
     this.running = true
     this.stopped = false
+    this.designController = new AbortController()
     this.entries = []
     this.contributions = []
     const touched = new Set()
@@ -396,12 +398,15 @@ export class Evolution {
         toast(this.message)
         let reply
         try {
-          reply = await characters.send({
-            op: 'design',
-            slot: person.id - 1,
-            expected: person.characterId,
-            brief: this.prompt(person, allowed),
-          })
+          reply = await characters.send(
+            {
+              op: 'design',
+              slot: person.id - 1,
+              expected: person.characterId,
+              brief: this.prompt(person, allowed),
+            },
+            this.designController.signal,
+          )
           if (this.stopped) break
           const turn = proposal(reply.text)
           if (turn) {

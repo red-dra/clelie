@@ -12,22 +12,22 @@ use clelie_world::v2::{
     board::{self, Control, Mode},
     isles,
 };
-use http_body_util::{BodyExt, Full, Limited};
+use http_body_util::{combinators::UnsyncBoxBody, BodyExt, Full, Limited, StreamBody};
 use hyper::{
-    body::{Bytes, Incoming},
+    body::{Bytes, Frame, Incoming},
     header,
     server::conn::http1,
     service::service_fn,
     Method, Request, Response, StatusCode,
 };
-use hyper_util::rt::TokioIo;
+use hyper_util::rt::{TokioIo, TokioTimer};
 use serde::Deserialize;
 use serde_json::json;
-use std::{convert::Infallible, path::PathBuf, sync::Arc};
+use std::{convert::Infallible, path::PathBuf, sync::Arc, time::Duration};
 use tokio::{net::TcpListener, sync::Mutex};
 use worker::Runner;
 
-type Reply = Response<Full<Bytes>>;
+type Reply = Response<UnsyncBoxBody<Bytes, Infallible>>;
 struct App {
     port: u16,
     dir: PathBuf,
@@ -64,6 +64,7 @@ enum Command {
         slot: usize,
         expected: uuid::Uuid,
         brief: String,
+        studio: Option<uuid::Uuid>,
     },
     Talk {
         slot: Option<usize>,
@@ -127,7 +128,26 @@ impl App {
                 slot,
                 expected,
                 brief,
-            } => return self.design(slot, expected, brief).await,
+                studio,
+            } => {
+                let design = self.design(slot, expected, brief);
+                let result = if let Some(token) = studio {
+                    let cancelled = self.runner.lock().await.studio_call(token)?;
+                    tokio::select! {
+                        biased;
+                        _ = cancelled => anyhow::bail!("Studio run stopped."),
+                        result = design => result,
+                    }
+                } else {
+                    design.await
+                };
+                return match result {
+                    Err(e) if e.is::<live_world::Unavailable>() => Ok(json!({
+                        "error":e.to_string(), "unavailable":true
+                    })),
+                    other => other,
+                };
+            }
             Command::Talk {
                 slot,
                 text,
@@ -339,12 +359,25 @@ impl Endpoint {
             Access::Owner(app) => app.limit().await,
             Access::Guest(_) => 8192,
         };
-        let Ok(body) = Limited::new(req.into_body(), limit).collect().await else {
+        let Ok(Ok(body)) = tokio::time::timeout(
+            Duration::from_secs(30),
+            Limited::new(req.into_body(), limit).collect(),
+        )
+        .await
+        else {
             return missing();
         };
         let bytes = body.to_bytes();
         let command = match &self.access {
             Access::Owner(app) => match serde_json::from_slice(&bytes) {
+                Ok(
+                    cmd @ models::Operation::Board(
+                        Command::Character { .. } | Command::Design { .. } | Command::Talk { .. },
+                    ),
+                ) => {
+                    let owner = app.clone();
+                    return model_reply(async move { owner.board(cmd).await });
+                }
                 Ok(cmd) => app.board(cmd).await,
                 Err(_) => Err(anyhow::anyhow!("Invalid world command")),
             },
@@ -353,16 +386,43 @@ impl Endpoint {
                 Err(_) => Err(anyhow::anyhow!("Invalid guest command")),
             },
         };
-        let value = command.unwrap_or_else(|e| json!({"error":e.to_string()}));
-        response(StatusCode::OK, "application/json", value.to_string())
+        response(StatusCode::OK, "application/json", json_result(command))
     }
+}
+
+fn json_result(value: Result<serde_json::Value>) -> String {
+    value
+        .unwrap_or_else(|e| json!({"error":e.to_string()}))
+        .to_string()
+}
+
+// Legal leading JSON whitespace keeps slow, quiet inferences connected. The
+// body owns the model future, so disconnecting also drops the provider call.
+fn model_reply(
+    future: impl std::future::Future<Output = Result<serde_json::Value>> + Send + 'static,
+) -> Reply {
+    let heartbeat = tokio::time::interval(Duration::from_secs(10));
+    let frames = futures_util::stream::unfold(
+        Some((Box::pin(future), heartbeat)),
+        |state| async move {
+            let (mut work, mut heartbeat) = state?;
+            tokio::select! {
+                result = &mut work => Some((Ok(Frame::data(Bytes::from(json_result(result)))), None)),
+                _ = heartbeat.tick() => Some((Ok(Frame::data(Bytes::from_static(b" "))), Some((work, heartbeat)))),
+            }
+        },
+    );
+    Response::builder()
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(StreamBody::new(frames).boxed_unsync())
+        .unwrap()
 }
 
 fn response(status: StatusCode, mime: &str, body: impl Into<Bytes>) -> Reply {
     Response::builder()
         .status(status)
         .header(header::CONTENT_TYPE, mime)
-        .body(Full::new(body.into()))
+        .body(Full::new(body.into()).boxed_unsync())
         .unwrap()
 }
 
@@ -493,13 +553,16 @@ impl Host {
                 connections.spawn(async move {
                     let owner = matches!(app.access, Access::Owner(_));
                     let handler = service_fn(move |req| app.clone().serve(req));
-                    let _ = tokio::time::timeout(
-                        std::time::Duration::from_secs(if owner { 480 } else { 45 }),
-                        http1::Builder::new()
-                            .keep_alive(false)
-                            .serve_connection(TokioIo::new(stream), handler),
-                    )
-                    .await;
+                    let connection = http1::Builder::new()
+                        .keep_alive(false)
+                        .timer(TokioTimer::new())
+                        .header_read_timeout(Duration::from_secs(30))
+                        .serve_connection(TokioIo::new(stream), handler);
+                    if owner {
+                        let _ = connection.await;
+                    } else {
+                        let _ = tokio::time::timeout(Duration::from_secs(45), connection).await;
+                    }
                 });
             }
         })

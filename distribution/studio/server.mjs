@@ -38,6 +38,7 @@ export async function launch(publish = submit, localHost = null, available) {
           areas: Object.entries(areas).map(([area, [label]]) => [area, label]),
           localHost,
           automation: !!auto,
+          failover: true,
         })
       return fail()
     }
@@ -58,6 +59,7 @@ export async function launch(publish = submit, localHost = null, available) {
       const data = JSON.parse(Buffer.concat(chunks))
       if (auto && path === 'options') return reply(200, await auto.options())
       if (auto && path === 'progress') return reply(200, auto.state)
+      if (auto && path === 'skip') return reply(200, auto.skip(data.call))
       if (auto && path === 'stop') return reply(200, auto.stop())
       if (auto && path === 'start' && !submitting) return reply(200, auto.start(data))
       if (path === 'select') {

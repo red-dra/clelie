@@ -4,7 +4,7 @@ import { request } from './board.js'
 const looks = { comet: 1, fox: 2, crystal: 3 }
 
 export class Characters {
-  constructor(send = request) {
+  constructor(send = (command, signal) => request(command, 'board', signal)) {
     this.send = send
   }
 
@@ -80,10 +80,12 @@ export class Characters {
       `
       <div id="crewReply" class="glass" hidden>
         <div role="status" aria-live="polite"><strong></strong><small></small><div></div></div>
+        <button id="stopReply" type="button" hidden>Stop reply</button>
         <button type="button" aria-label="Dismiss crew reply">${icon('x')}</button>
       </div>`,
     )
-    $('crewReply').querySelector('button').onclick = () => {
+    $('stopReply').onclick = () => this.replyController?.abort()
+    $('crewReply').querySelector('[aria-label="Dismiss crew reply"]').onclick = () => {
       $('crewReply').hidden = true
     }
     this.label()
@@ -138,6 +140,7 @@ export class Characters {
       <p>${window.aetherOnline ? 'Crew chat sends your message to all joined models through Puter. They answer in turn and see earlier contributions in this round. Chat includes your island and up to four recent exchanges in that conversation. Reselect these models in this tab to resume their characters.' : 'Crew chat asks all joined models. They take turns presenting the answer and can consult each other or hand off. Read individual contributions in Trace. Chat includes your current map and up to four recent exchanges in that conversation.'}</p>
       <p>Each model picks its own name, look, color and personality. Choosing and chatting use your configured providers and may incur charges. Auto-build is simulated.</p>
       <button class="primary" id="chooseAll"></button>
+      <button class="ghost" id="skipChoice" hidden>Skip this model</button>
       <button class="ghost" id="stopChoosing" hidden>Stop after current model</button>
       <p id="choiceStatus"  role="status"></p>
       <div id="cast"></div>`,
@@ -192,6 +195,8 @@ export class Characters {
       $('cast').append(card)
     })
     for (const b of document.querySelectorAll('#cast button,#chooseAll')) b.disabled = !!this.busy
+    $('skipChoice').hidden = !this.casting || !!window.aetherOnline
+    $('skipChoice').onclick = () => this.choiceController?.abort()
     $('stopChoosing').hidden = !this.choosing
     $('stopChoosing').onclick = () => {
       this.stopping = true
@@ -209,10 +214,16 @@ export class Characters {
     for (const slot of slots) {
       if (this.stopping) break
       const m = this.roster.members[slot]
+      this.choiceController = new AbortController()
       this.message = (resume ? 'Transferring to ' : 'Choosing · ') + m.model + '…'
       this.render()
       try {
-        this.apply(await this.send({ op: 'character', slot, expected: m.id || null, resume }))
+        this.apply(
+          await this.send(
+            { op: 'character', slot, expected: m.id || null, resume },
+            this.choiceController.signal,
+          ),
+        )
       } catch (e) {
         errors.push(m.model + ' · ' + e.message)
       }
@@ -268,6 +279,8 @@ export class Characters {
       return
     }
     this.talking = true
+    this.replyController = new AbortController()
+    $('stopReply').hidden = !!window.aetherOnline
     $('send').disabled = true
     $('msg').value = ''
     speak(you, text, id ? people[id] : null, 4)
@@ -279,13 +292,16 @@ export class Characters {
     this.feedback(who, waiting)
     log(who, waiting)
     try {
-      const result = await this.send({
-        op: 'talk',
-        slot: id ? id - 1 : null,
-        expected: member?.id || null,
-        world: this.worldView(),
-        text,
-      })
+      const result = await this.send(
+        {
+          op: 'talk',
+          slot: id ? id - 1 : null,
+          expected: member?.id || null,
+          world: this.worldView(),
+          text,
+        },
+        this.replyController.signal,
+      )
       for (const { from, to, action, message } of result.exchanges) {
         const source = this.actor(from)
         const dest = this.actor(to)
@@ -333,14 +349,17 @@ export class Characters {
       $('trace').click()
     } catch (e) {
       if (!$('msg').value && $('to').value === String(id)) $('msg').value = text
-      const reason =
-        e instanceof TypeError
+      const reason = this.replyController.signal.aborted
+        ? 'Stopped. Your message is back in the input box.'
+        : e instanceof TypeError
           ? 'Lost contact with Clelie. Open Walk 3D again from Town Square.'
           : e.message
       this.feedback(who + ' · No reply', reason)
       log(who, reason)
     } finally {
       this.talking = false
+      this.replyController = null
+      $('stopReply').hidden = true
       this.controller.board.sync()
       $('send').disabled = false
       this.render()

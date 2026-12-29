@@ -192,12 +192,7 @@ impl App {
         progress: Arc<live_world::Progress>,
     ) -> Result<(String, Vec<String>, String)> {
         let engine = live_world::engine(self.registry.clone(), &self.dir, &self.traces);
-        tokio::time::timeout(
-            std::time::Duration::from_secs(120),
-            live_world::discuss(engine, models, prompt, progress),
-        )
-        .await
-        .context("The model took longer than two minutes. Try again.")?
+        live_world::discuss(engine, models, prompt, progress).await
     }
 
     // A design turn uses one joined model with the shared game brief only.

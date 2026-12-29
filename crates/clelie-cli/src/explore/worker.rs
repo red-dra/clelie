@@ -68,6 +68,23 @@ impl Runner {
         Ok(token)
     }
 
+    pub fn studio_call(&mut self, token: Uuid) -> Result<oneshot::Receiver<()>> {
+        ensure!(
+            self.studio
+                .as_ref()
+                .is_some_and(|lease| lease.token == token)
+                && self.active.is_some(),
+            "Studio run stopped."
+        );
+        ensure!(
+            self.cancel.as_ref().is_none_or(|c| c.is_closed()),
+            "A Studio call is already running."
+        );
+        let (cancel, cancelled) = oneshot::channel();
+        self.cancel = Some(cancel);
+        Ok(cancelled)
+    }
+
     pub fn studio_step(
         &mut self,
         app: &App,
