@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><title>Clelie · Crew Studio</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    :root {
+      font: 16px/1.5 system-ui;
+      color-scheme: dark;
+      color: #eaeffc;
+      background: linear-gradient(140deg, #1b2644, #100f21 70%) fixed;
+    }
+    body {
+      max-width: 870px;
+      margin: auto;
+      padding: 7vh 4vw;
+    }
+    h1 {
+      font-size: 2.5rem;
+      letter-spacing: -0.04em;
+      margin: 0.2em 0;
+    }
+    p,
+    small {
+      color: #bccae2;
+    }
+    strong,
+    a,
+    output {
+      color: #7df6d9;
+    }
+    section {
+      background: #171e34;
+      border: 1px solid #3b465f;
+      border-radius: 18px;
+      padding: 22px;
+      margin: 20px 0;
+    }
+    button,
+    select,
+    input {
+      border: 1px solid #475072;
+      border-radius: 10px;
+      padding: 11px;
+      color: inherit;
+      background: #202c49;
+      font: inherit;
+    }
+    button {
+      background: #7df6d9;
+      color: #101a30;
+      font-weight: 650;
+      cursor: pointer;
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+    .controls {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin: 12px 0;
+    }
+    input[type='url'] {
+      width: min(90%, 540px);
+      margin-top: 10px;
+    }
+    pre {
+      overflow: auto;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      max-height: 48vh;
+      font: 14px/1.6 monospace;
+      background: #10162a;
+      padding: 12px;
+    }
+    .add {
+      color: #8af1c8;
+    }
+    .remove {
+      color: #ffadae;
+    }
+  </style>
+  <strong>CLELIE　 /　 LOCAL REVIEW</strong>
+  <h1>Crew Studio</h1>
+  <p>
+    Use your joined models to draft a change for the next Aether Isles release. Choose one part of
+    the game to share with them. Opening this page sends no model requests.
+  </p>
+  <section>
+    <label for="area">Source to share</label>
+    <div class="controls">
+      <select id="area"></select
+      ><button id="launch" disabled>Open Puter game ↗</button>
+    </div>
+    <details>
+      <summary>Use my Mac host instead</summary>
+      <input
+        type="url"
+        id="host"
+        placeholder="Private http://127.0.0.1:…/…/ host URL"
+        autocomplete="off"
+        aria-label="Mac host URL"
+      />
+      <button id="mac" disabled>Open Mac game ↗</button>
+    </details>
+    <p>
+      Leave this tab open. In the game, meet your models, choose <b>Studio</b>, enter a goal and
+      send their edits back here.
+    </p>
+    <output id="status" role="status"></output>
+  </section>
+  <section hidden id="review">
+    <strong id="file"></strong>
+    <pre id="diff"></pre>
+    <p>
+      The syntax check passed. Studio has not executed the proposal. Review the full change before
+      submitting it to the private <b>Ismail-Mokoena/clelie</b> repository. GitHub will create a new
+      branch. Only a later merge and release can change the game.
+    </p>
+    <button id="submit">Open draft pull request</button>
+  </section>
+  <script type="module" src="client.js"></script>
+</html>

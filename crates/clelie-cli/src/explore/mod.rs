@@ -256,6 +256,8 @@ impl Endpoint {
                 "models.js" => js(include_bytes!("../../../../docs/aether/models.js")),
                 "characters.js" => js(include_bytes!("../../../../docs/aether/characters.js")),
                 "room.js" => js(include_bytes!("../../../../docs/aether/room.js")),
+                "studio.js" => js(include_bytes!("../../../../docs/aether/studio.js")),
+                "proposal.js" => js(include_bytes!("../../../../docs/aether/proposal.js")),
                 "circuit.js" => js(include_bytes!("../../../../docs/aether/circuit.js")),
                 "evolution.js" => js(include_bytes!("../../../../docs/aether/evolution.js")),
                 "world.js" => js(include_bytes!("../../../../docs/aether/world.js")),

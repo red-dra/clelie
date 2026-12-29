@@ -1,0 +1,83 @@
+import { createServer } from 'node:http'
+import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { execFile } from 'node:child_process'
+import { pathToFileURL } from 'node:url'
+import { areas } from '../../docs/aether/proposal.js'
+import { selectArea, review, submit } from './review.mjs'
+
+export async function launch(publish = submit) {
+  const root = '/' + randomUUID() + '/'
+  let snapshot, proposal, origin
+  const server = createServer(async (req, res) => {
+    const reply = (status, body, mime = 'application/json') => {
+      res.writeHead(status, {
+        'content-type': mime + '; charset=utf-8',
+        'cache-control': 'no-store',
+        'referrer-policy': 'no-referrer',
+        'x-content-type-options': 'nosniff',
+        'content-security-policy':
+          "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+      })
+      res.end(mime === 'application/json' ? JSON.stringify(body) : body)
+    }
+    const fail = () => reply(404, { error: 'Not found.' })
+    if ('http://' + req.headers.host !== origin || !req.url.startsWith(root)) return fail()
+    const path = req.url.slice(root.length)
+    if (req.method === 'GET') {
+      if (!path)
+        return reply(200, readFileSync(new URL('./index.html', import.meta.url)), 'text/html')
+      if (path === 'client.js')
+        return reply(200, readFileSync(new URL('./client.js', import.meta.url)), 'text/javascript')
+      if (path === 'areas')
+        return reply(
+          200,
+          Object.entries(areas).map(([area, [label]]) => [area, label]),
+        )
+      return fail()
+    }
+    if (
+      req.method !== 'POST' ||
+      req.headers.origin !== origin ||
+      req.headers['content-type'] !== 'application/json'
+    )
+      return fail()
+    try {
+      const chunks = []
+      let length = 0
+      for await (const chunk of req) {
+        if ((length += chunk.length) > 128 * 1024)
+          return reply(413, { error: 'Proposal too large.' })
+        chunks.push(chunk)
+      }
+      const data = JSON.parse(Buffer.concat(chunks))
+      if (path === 'select') {
+        proposal = null
+        snapshot = selectArea(data.area)
+        return reply(200, { area: snapshot.area, code: snapshot.code })
+      }
+      if (path === 'review' && snapshot) {
+        proposal = null
+        proposal = review(snapshot, data.changes)
+        return reply(200, { id: proposal.id, diff: proposal.diff, file: snapshot.path })
+      }
+      if (path === 'submit' && proposal && proposal.id === data.id) {
+        const accepted = proposal
+        proposal = snapshot = null
+        return reply(200, { url: publish(accepted) })
+      }
+      return fail()
+    } catch (error) {
+      reply(400, { error: error.message })
+    }
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  origin = 'http://127.0.0.1:' + server.address().port
+  return { server, url: origin + root }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const { url } = await launch()
+  console.log('Local review only. Stop with Ctrl+C.\n' + url)
+  if (process.platform === 'darwin') execFile('open', [url])
+}

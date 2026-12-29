@@ -17,7 +17,8 @@ Use Node 22.12 or newer, Python 3.9+, zip, unzip, Cargo with the locked dependen
 cargo test --locked --workspace
 sh distribution/build-mac.sh
 node distribution/build-web.mjs --mac
-node --test tests/circuit.test.mjs
+node --test tests/*.test.mjs
+node tests/studio.e2e.cjs
 node tests/launch.e2e.cjs
 node tests/online.e2e.cjs
 unzip -oq target/launch/release/Clelie-macOS-arm64.zip -d target/launch/unpacked

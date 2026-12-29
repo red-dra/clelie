@@ -120,7 +120,12 @@ export class Characters {
 
   get turnBusy() {
     // The Mac host can chat with joined characters while another is casting.
-    return this.talking || window.isles.evolution?.running || !!window.aetherOnline?.tasks.active
+    return (
+      this.talking ||
+      window.isles.studio?.running ||
+      window.isles.evolution?.running ||
+      !!window.aetherOnline?.tasks.active
+    )
   }
 
   label() {
@@ -259,7 +264,8 @@ export class Characters {
   }
 
   async chat(id, text) {
-    if (this.turnBusy || (this.casting && window.aetherOnline)) return toast('Wait for the current turn.')
+    if (this.turnBusy || (this.casting && window.aetherOnline))
+      return toast('Wait for the current turn.')
     const { members } = this.roster
     const member = members[id - 1]
     const joined = members.filter((m) => m.id)

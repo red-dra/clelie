@@ -37,20 +37,22 @@ async function main() {
       rejectFirst = false
       await holdChoice
     }
-    const text = input.includes('one design turn')
-      ? require('./evolution.cjs').design(['test', 'test2', 'test3', 'test4'].indexOf(model))
-      : invalid
-        ? 'bad response'
-        : character
-          ? JSON.stringify({
-              name: 'Star ' + model,
-              look: 'fox',
-              color: '#50ecdb',
-              bio: 'Hello <b>isles</b>',
-            })
-          : data.includes('Aether Isles design')
-            ? 'A pavilion for the plaza.\nBlueprint 3'
-            : 'Checkpoint ' + n + ' <b>plain text</b>'
+    const text = input.includes('Propose a JavaScript source change')
+      ? JSON.stringify({ edits: [{ find: '0xf0bdca', replace: '0x00aabb' }] })
+      : input.includes('one design turn')
+        ? require('./evolution.cjs').design(['test', 'test2', 'test3', 'test4'].indexOf(model))
+        : invalid
+          ? 'bad response'
+          : character
+            ? JSON.stringify({
+                name: 'Star ' + model,
+                look: 'fox',
+                color: '#50ecdb',
+                bio: 'Hello <b>isles</b>',
+              })
+            : data.includes('Aether Isles design')
+              ? 'A pavilion for the plaza.\nBlueprint 3'
+              : 'Checkpoint ' + n + ' <b>plain text</b>'
     const delta = askPeer
       ? {
           tool_calls: [
@@ -538,6 +540,30 @@ async function verifyCharacters(browser, host, d, requests, releaseChoice) {
     await chat(1, 'do you remember')
     assert(requests.at(-1).includes('private-tangerine'))
     assert.equal(JSON.parse(requests.at(-1)).model, 'test5')
+    const { launch } = await import('../distribution/studio/server.mjs')
+    const studio = await launch(() => {
+      throw Error('No remote writes in tests')
+    })
+    const desk = await browser.newPage()
+    try {
+      await desk.goto(studio.url)
+      await desk.click('summary')
+      await desk.fill('#host', page.url())
+      const opened = desk.waitForEvent('popup')
+      await desk.click('#mac')
+      const paired = await opened
+      await paired.fill('#studioBody #goal', 'Give the fog a new color')
+      await paired.click('#writeCode')
+      await paired.click('#reviewCode')
+      await desk.waitForSelector('#review:visible')
+      assert.match(await desk.textContent('#diff'), /0x00aabb/)
+      assert(!requests.at(-1).includes('private-tangerine'))
+      await paired.close()
+      console.log('PASS private Mac Studio pairing, model edit, diff and chat isolation')
+    } finally {
+      studio.server.close()
+      await desk.close()
+    }
     assert.deepEqual(errors, [])
     console.log(
       'PASS four characters, retry, private and group chat, guest redaction, build ownership, reorder and explicit transfer',

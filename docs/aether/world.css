@@ -600,3 +600,10 @@ aside:has(#usagePanel) #crew {max-height: min(22dvh,215px)}
 #usageDetail .usageName b {white-space:normal;overflow-wrap:anywhere}
 @media (max-width:660px) { #usagePeek{right:9px; top:65px; padding:6px 9px;font-size:11px} }
 @media (max-width:420px) {#usageDetail .usageBars {display:grid;gap:4px}}
+
+#studio {background:#422b63;color:#efdfff;font-size:13px}
+#studioBody {margin-top:16px}
+#studioSource {max-height:25dvh;overflow:auto;white-space:pre-wrap;font-size:12px}
+#studioBody summary {cursor:pointer;color:var(--mint)}
+#draftProgress {white-space:pre-wrap;line-height:1.6;color:#b5dedf;font-size:13px;margin-top:10px}
+@media(max-width:850px) {header:has(#studio) .brand,header:has(#studio) .speed,header:has(#studio) #models .signin{display:none}}

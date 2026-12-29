@@ -111,7 +111,7 @@ class BrowserModels {
       this.usage.run(async () => {
         if (cmd.op === 'design') {
           const m = this.members[cmd.slot]
-          if (!m?.id || m.id !== cmd.expected) throw new Error('Crew changed. Reopen Evolve.')
+          if (!m?.id || m.id !== cmd.expected) throw new Error('Crew changed. Reopen the design panel.')
           return { text: await this.ask(m.model, [{ role: 'user', content: cmd.brief }], 1000) }
         }
         return cmd.op === 'character' ? this.character(cmd) : this.talk(cmd)

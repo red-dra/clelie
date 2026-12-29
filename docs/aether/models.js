@@ -200,7 +200,7 @@ class ModelPicker {
       if (this.provider) return this.provider.select(ids, this.controller)
       if (window.isles.saving) throw new Error('Saving your island. Try again in a moment.')
       await request({ op: 'select_models', ids })
-      location.hash = 'meet'
+      if (!window.isles.studio) location.hash = 'meet'
       location.reload()
     } catch (error) {
       this.notice.textContent = error.message
