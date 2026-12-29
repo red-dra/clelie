@@ -36,8 +36,18 @@ export function gameClient(host) {
 
 export class Improvement extends ProposalRound {
   candidates(joined) {
-    const first = this.task.pass % joined.length
+    const first = joined.indexOf(this.primaryReviewer(joined))
     return joined.slice(first + 1).concat(joined.slice(0, first))
+  }
+
+  // Focus is a single line shared with editors, reviewers and the journal.
+  // Normalize it before spending any edit quota or making a remote write.
+  improvement(plan, available) {
+    if (!available.has(plan?.area) || typeof plan.focus !== 'string' || plan.focus.length > 350)
+      throw Error('Invalid improvement plan.')
+    const focus = plan.focus.replace(/[\p{Cc}\p{Cs}\u202a-\u202e\u2066-\u2069]+/gu, ' ').trim()
+    if (!focus) throw Error('Invalid improvement plan.')
+    return { ...plan, focus }
   }
 
   async plan(joined, remaining, base) {
@@ -50,14 +60,7 @@ export class Improvement extends ProposalRound {
         { available: Object.fromEntries([...remaining].map((key) => [key, areas[key][0]])) },
       )
       if (plan?.pass === true) return plan
-      if (
-        !remaining.has(plan?.area) ||
-        typeof plan.focus !== 'string' ||
-        !plan.focus.trim() ||
-        plan.focus.length > 350
-      )
-        throw Error('Invalid improvement plan.')
-      return plan
+      return this.improvement(plan, remaining)
     })
     if (plan.pass === true) {
       this.status('No remaining area fits the task.')

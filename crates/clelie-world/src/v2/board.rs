@@ -294,15 +294,28 @@ pub struct Pass {
     _lease: File,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Interruption {
+    Changed,
+    Priority,
+}
+
 impl Pass {
     /// Check the exact task again before a model call or external write. A
     /// permanent task yields if priority work arrived during research.
     pub fn current(&self, dir: &Path) -> Result<bool> {
+        Ok(self.interruption(dir)?.is_none())
+    }
+
+    // Distinguish preemption from a stale pass using one journal snapshot.
+    pub fn interruption(&self, dir: &Path) -> Result<Option<Interruption>> {
         let state = read_only(dir)?;
-        Ok(state.tasks.get(&self.id).is_some_and(|t| {
+        if !state.tasks.get(&self.id).is_some_and(|t| {
             self.question.reservation == Some((self.id, t.revision))
-                && (!self.permanent || state.next(false).is_none())
-        }))
+        }) {
+            return Ok(Some(Interruption::Changed));
+        }
+        Ok((self.permanent && state.next(false).is_some()).then_some(Interruption::Priority))
     }
 }
 
@@ -406,12 +419,12 @@ mod tests {
         let standing = worker.claim(true)?.unwrap();
         assert!(standing.current(&dir)?);
         add(&dir, "urgent change".into(), Mode::Once)?;
-        assert!(!standing.current(&dir)?);
+        assert_eq!(standing.interruption(&dir)?, Some(Interruption::Priority));
         let once = worker.claim(true)?.unwrap();
         assert!(once.current(&dir)?);
         control(&dir, once.id, Control::Pause)?;
         control(&dir, once.id, Control::Resume)?;
-        assert!(!once.current(&dir)?);
+        assert_eq!(once.interruption(&dir)?, Some(Interruption::Changed));
         let write = |pass: Pass, number| {
             pass.question.with_pull(number).publish(&dir, "a".into(), vec!["b".into()], "PR ready")
         };

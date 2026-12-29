@@ -14,11 +14,11 @@ exports.plan = (goal) => {
         { key: 'releaseGuide', find: 'Release example' },
       ],
     }
-  if (goal.startsWith('Improve'))
+  if (goal.startsWith('Improve') || goal === 'Skip the silent planner')
     return {
       action: 'improve',
       area: 'sky',
-      focus: 'Adjust dawn fog for the islands',
+      focus: 'Adjust dawn\u000b\u001bfog\rfor\u007fthe\u0085islands',
       reads: [{ key: 'signals', find: 'refresh()' }],
     }
   return { action: 'answer' }
@@ -58,6 +58,7 @@ exports.verify = async (browser, host, d, requests) => {
     assert(requests.some((r) => r.includes('Propose a JavaScript') && r.includes('evolution.js')))
     await page.click('#tasks details summary')
     assert.match(await page.innerText('#tasks details'), /Independent review/)
+    assert.match(await page.innerText('#tasks details'), /Adjust dawn fog for the islands/)
     await page.screenshot({ path: 'target/library-board.jpg' })
     await page.selectOption('#taskAccess', 'research')
     await page.fill('#taskText', 'Explain release and player inputs')
@@ -76,6 +77,7 @@ exports.verify = async (browser, host, d, requests) => {
         .split('\n').length,
       3,
     )
+    await page.selectOption('#taskAccess', 'auto')
     await page.fill('#taskText', 'Skip the silent planner')
     await page.click('#assignRun')
     await page.waitForSelector('#skipTaskModel')
@@ -86,7 +88,29 @@ exports.verify = async (browser, host, d, requests) => {
       .locator('details')
       .waitFor({ state: 'attached' })
     assert.match(await page.innerText('#runState'), /Completed a pass/)
-    await page.selectOption('#taskAccess', 'auto')
+    assert.equal(await page.locator('#tasks .taskPR').count(), 1)
+    console.log(
+      'PASS control characters are normalized before PR delivery and a lone reviewer falls back to an answer',
+    )
+    await page.selectOption('#kind', 'permanent')
+    await page.fill('#taskText', 'Skip the silent planner for priority')
+    await page.click('#saveTask')
+    const standing = page.locator('#tasks article').filter({ hasText: 'for priority' })
+    await standing.waitFor()
+    await page.click('[data-limit="1"]')
+    await page.waitForSelector('#skipTaskModel')
+    await page.selectOption('#kind', 'once')
+    await page.fill('#taskText', 'Priority answer')
+    await page.click('#saveTask')
+    const priority = page.locator('#tasks article').filter({ hasText: 'Priority answer' })
+    await priority.waitFor()
+    await page.click('#skipTaskModel')
+    await priority.locator('details').waitFor({ state: 'attached' })
+    assert.match(await priority.textContent(), /one-time · done · 1 pass/)
+    assert.match(await standing.textContent(), /permanent · worker off · 0 passes/)
+    await standing.locator('[data-action=archive]').click()
+    await standing.waitFor({ state: 'detached' })
+    console.log('PASS a standing task yields its single pass to newly queued one-time work')
     await page.selectOption('#kind', 'permanent')
     await page.fill('#taskText', 'Improve sky continually')
     await page.click('#saveTask')

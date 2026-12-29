@@ -55,7 +55,7 @@ async function main() {
     }
     const taskPlan = input.includes('Choose how to complete the assigned task')
     const libraryGoal = taskPlan ? JSON.parse(input.split('\n').at(-1)).goal : ''
-    if (libraryGoal === 'Skip the silent planner' && model === 'test2') return
+    if (libraryGoal.startsWith('Skip the silent planner') && model === 'test2') return
     if (input.includes('Focus: Improve visibility')) {
       if (model === 'test2' && input.includes('Propose a JavaScript')) {
         // A silent editor must be interruptible without stopping the run.

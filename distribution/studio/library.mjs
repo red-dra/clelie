@@ -210,31 +210,24 @@ async function execute(
     }
   } else if (job.access === 'auto')
     warning = 'Select at least two models to edit and independently review code.'
+  const reviewer = round.primaryReviewer(joined)
   const choice = await round
-    .firstAvailable(
-      [...round.candidates(joined), joined[job.passes % joined.length]],
-      async (planner) => {
-        status(planner.name + ' · planning the task…')
-        const plan = await round.request(planner, instruction, {
-          catalog,
-          editable: Object.fromEntries(available.map((key) => [key, areas[key][0]])),
-        })
-        if (plan?.action === 'answer') return plan
-        if (
-          Array.isArray(plan?.reads) &&
-          plan.reads.length <= 3 &&
-          plan.reads.every(validRead) &&
-          ((plan.action === 'research' && plan.reads.length) ||
-            (plan.action === 'improve' &&
-              available.includes(plan.area) &&
-              typeof plan.focus === 'string' &&
-              plan.focus.trim() &&
-              plan.focus.length <= 350))
-        )
-          return plan
-        throw Error('Invalid task plan.')
-      },
-    )
+    .firstAvailable([...round.candidates(joined), reviewer], async (planner) => {
+      status(planner.name + ' · planning the task…')
+      // Reaching the reviewer means every potential editor failed planning.
+      // Use the same permissions for the prompt and for validating the reply.
+      const editable = new Set(planner === reviewer ? [] : available)
+      const plan = await round.request(planner, instruction, {
+        catalog,
+        editable: Object.fromEntries([...editable].map((key) => [key, areas[key][0]])),
+      })
+      if (plan?.action === 'answer') return plan
+      if (Array.isArray(plan?.reads) && plan.reads.length <= 3 && plan.reads.every(validRead)) {
+        if (plan.action === 'research' && plan.reads.length) return plan
+        if (plan.action === 'improve') return round.improvement(plan, editable)
+      }
+      throw Error('Invalid task plan.')
+    })
     .catch((error) => {
       if (error.unavailable && !error.fatal) return null
       throw error

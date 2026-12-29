@@ -117,6 +117,100 @@ function fixture({ sha = main, pulls = [] } = {}) {
   return { library: new WorldLibrary(call), log, merge: (next) => (sha = next) }
 }
 
+test('a last-resort reviewer can research but cannot edit, even if it requests improvement', async () => {
+  for (const passes of [0, 1, 2]) {
+    const models = ['one', 'two', 'three']
+    const prompts = []
+    let writes = 0
+    const { library } = fixture()
+    const result = await runTask(
+      { models, passes, access: 'auto', text: 'Improve fog' },
+      {
+        library,
+        status: () => {},
+        guard: () => {},
+        publish: () => {
+          writes++
+        },
+        send: async ({ slot, brief }) => {
+          const input = JSON.parse(brief.split('\n').at(-1))
+          prompts.push({ slot, ...input })
+          if (slot !== passes) throw Error('Planner unavailable')
+          return {
+            text: JSON.stringify(
+              passes === 1 ? { action: 'research', reads: target.reads } : target,
+            ),
+          }
+        },
+      },
+    )
+    assert.equal(result.action, 'answer')
+    assert.equal(writes, 0)
+    assert.equal(prompts.length, 3)
+    assert(prompts.slice(0, -1).every((p) => p.editable.sky))
+    assert.deepEqual(prompts.at(-1).editable, {})
+    if (passes === 1) assert(result.citations[0].includes('world.js'))
+    else assert.match(result.warning, /answer|review/i)
+  }
+})
+
+test('focus text is normalized before edits, review, artifacts and a verified PR receipt', async () => {
+  const { library } = fixture()
+  const raw = 'Improve\r\nfog\u000b\u001b\u007f\u0085\ud800\rin daylight'
+  const expected = 'Improve fog in daylight'
+  const goals = []
+  let writes = 0
+  const result = await runTask(
+    { models: ['reviewer', 'editor'], passes: 0, access: 'auto', text: 'Fog' },
+    {
+      library,
+      status: () => {},
+      guard: () => {},
+      publish: async () => {
+        writes++
+        return 'https://github.com/red-dra/clelie/pull/56'
+      },
+      send: async ({ brief }) => {
+        if (brief.startsWith('Choose')) return { text: JSON.stringify({ ...target, focus: raw }) }
+        goals.push(JSON.parse(brief.split('\n').at(-1)).goal)
+        return {
+          text: JSON.stringify(
+            brief.startsWith('Propose')
+              ? { edits: [{ find: '0xf0bdca', replace: '0xaa00ee' }] }
+              : { approve: true, finding: 'Verified fog' },
+          ),
+        }
+      },
+    },
+  )
+  assert.equal(result.action, 'published')
+  assert.equal(writes, 1)
+  assert.equal(result.focus, expected)
+  assert.equal(result.artifacts.research.focus, expected)
+  assert.deepEqual(goals, Array(2).fill('Fog\nFocus: ' + expected))
+})
+
+test('a focus consisting entirely of controls is refused before any editing or submission', async () => {
+  const { library } = fixture()
+  const calls = []
+  const result = await runTask(
+    { models: ['first', 'second'], text: 'Improve fog', access: 'auto', passes: 0 },
+    {
+      library,
+      status: () => {},
+      guard: () => {},
+      publish: () => assert.fail('Unexpected submission'),
+      send: async ({ brief }) => {
+        calls.push(brief)
+        return { text: JSON.stringify({ ...target, focus: ' \u001b\u000b\u0085' }) }
+      },
+    },
+  )
+  assert.equal(result.action, 'answer')
+  assert.equal(calls.length, 2)
+  assert(calls.every((brief) => brief.startsWith('Choose')))
+})
+
 test('island names and actions resolve across gameplay files without leaving pinned main', async () => {
   const { library, log } = fixture()
   for (const [key, find] of [

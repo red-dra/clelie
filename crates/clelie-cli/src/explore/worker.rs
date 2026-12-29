@@ -1,6 +1,7 @@
 //! One runner per server. The board owns priority, persistence and exclusion.
 //! The runner owns only live model execution, its budget and the idle interval.
 use super::*;
+use std::ops::ControlFlow::{Break, Continue};
 use std::time::{Duration, Instant};
 use tokio::{sync::oneshot, task::JoinHandle};
 use uuid::Uuid;
@@ -213,14 +214,21 @@ async fn run(
 
             let result = tokio::select! {
                 biased;
-                _ = cancelled => Ok(None),
+                _ = cancelled => Ok(Break(board::Interruption::Changed)),
                 answer = library::work(app, pass, access, world, progress) => answer,
             };
             let mut runner = app.runner.lock().await;
             // A control can arrive between the provider returning and reacquiring
-            // the lock. Always discard that output. Count attempted passes too.
+            // the lock. A cancelled attempt still counts, but a scheduler
+            // handoff transfers its slot to the queued one-time task.
             let published = match (runner.cancel.take(), result) {
-                (Some(_), Ok(Some(answer))) => answer.publish_if_current(&app.dir)?.is_some(),
+                (Some(_), Ok(Break(board::Interruption::Priority))) => {
+                    worker.set_active(None)?;
+                    runner.active = None;
+                    runner.message = format!("Task #{id} yielded to one-time work");
+                    continue;
+                }
+                (Some(_), Ok(Continue(answer))) => answer.publish_if_current(&app.dir)?.is_some(),
                 (Some(_), Err(error)) => return Err(error),
                 _ => false,
             };

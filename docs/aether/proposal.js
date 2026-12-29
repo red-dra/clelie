@@ -209,10 +209,15 @@ export class ProposalRound {
     })
   }
 
+  primaryReviewer(joined) {
+    return this.task ? joined[this.task.pass % joined.length] : null
+  }
+
   async draft(joined) {
-    const primary = this.task ? joined[this.task.pass % joined.length] : null
+    const primary = this.primaryReviewer(joined)
     const editors = joined.filter((p) => p !== primary && !this.failed.has(p))
-    if (!editors.length) throw Error('Meet another model to review the change.')
+    if (!editors.length)
+      throw Object.assign(Error('Meet another model to review the change.'), { unavailable: true })
     // In Studio the planner is the independent backup. Let them edit only
     // if the other writers could not produce any change.
     const ordered = this.planner
