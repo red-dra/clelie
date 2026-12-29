@@ -757,44 +757,66 @@ class City extends Forms {
   // A circuit lights two translucent curtains over the skyline. Both strips
   // share their own fixed geometry and move as one slow wave.
   ribbons() {
-    const group = this.group(this.scene)
+    // Give each curtain a continuous angle and height. Both layers share
+    // a single draw call, with no geometry updates during animation.
+    const positions = [], coordinates = [], indices = []
+    const segments = 192
     for (const side of [1, -1]) {
-      const positions = [],
-        colors = [],
-        indices = []
-      for (let i = 0; i <= 144; i++) {
-        const a = (i * TAU) / 144,
-          r = 67 + 8 * Math.sin(a * 6)
-        const y = 21 + Math.sin(a * 4 + side) * 4 + side * 3
-        const x = Math.cos(a) * r,
-          z = Math.sin(a) * r
-        const tint = new T.Color(cyan).lerp(new T.Color(pink), 0.5 + 0.5 * Math.sin(a * 5))
-        positions.push(x, y, z, x * 1.08, y + 8 + 5 * Math.cos(a * 8), z * 1.08)
-        colors.push(tint.r, tint.g, tint.b, 0.06, 0.02, 0.16)
-        const base = 2 * i
+      for (let i = 0; i <= segments; i++) {
+        const a = (i / segments) * TAU
+        const radius = 70 + 7 * Math.sin(5 * a + side)
+        const x = Math.cos(a) * radius, z = Math.sin(a) * radius
+        const base = positions.length / 3
+        const y = 15 + 3.5 * Math.sin(4 * a + side) + side * 2.5
+        positions.push(x, y, z, x * 1.1, y + 18 + 4 * Math.cos(8 * a), z * 1.1)
+        coordinates.push(a, 0, side, a, 1, side)
         if (i) indices.push(base - 2, base - 1, base, base - 1, base + 1, base)
       }
-      const geo = new T.BufferGeometry()
-      geo.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
-      geo.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
-      geo.setIndex(indices)
-      const sheet = new T.Mesh(
-        geo,
-        new T.MeshBasicMaterial({
-          vertexColors: true,
-          transparent: true,
-          opacity: 0.38,
-          depthWrite: false,
-          blending: T.AdditiveBlending,
-          side: T.DoubleSide,
-          fog: false,
-        }),
-      )
-      sheet.rotation.y = side
-      group.add(sheet)
     }
-    group.visible = false
-    return group
+    const geometry = new T.BufferGeometry()
+    geometry.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
+    geometry.setAttribute('ribbon', new T.Float32BufferAttribute(coordinates, 3))
+    geometry.setIndex(indices)
+    const curtain = new T.Mesh(geometry, new T.ShaderMaterial({
+      uniforms: { time: { value: 0 }, charge: { value: 0 } },
+      transparent: true,
+      depthWrite: false,
+      blending: T.AdditiveBlending,
+      side: T.DoubleSide,
+      vertexShader: `
+        attribute vec3 ribbon;
+        uniform float time;
+        varying vec3 coord;
+        void main() {
+          coord = ribbon;
+          vec3 point = position;
+          float phase = ribbon.x * 7.0 + ribbon.z * time * 0.12;
+          point.y += sin(phase) + 0.6 * sin(phase * 3.0 - time * 0.4);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(point, 1.0);
+        }`,
+      fragmentShader: `
+        varying vec3 coord;
+        uniform float time, charge;
+        void main() {
+          float h = coord.y;
+          float a = coord.x + coord.z * 0.012 * time + 0.025 * h;
+          float fold = sin(a * 11.0 + time * 0.17) + 0.48 * sin(a * 29.0);
+          float veil = 0.5 + 0.5 * sin(a * 105.0 + 4.0 * fold);
+          float ray = pow(0.5 + 0.5 * sin(a * 319.0 + 6.0 * fold), 4.0);
+          float edge = 0.18 + 0.07 * fold;
+          float fade = smoothstep(edge - 0.08, edge, h) * (1.0 - smoothstep(edge, 1.0, h));
+          float glow = exp(-abs(h - edge) * 13.0);
+          vec3 green = vec3(0.05, 0.99, 0.78);
+          vec3 blue = vec3(0.19, 0.46, 1.0);
+          vec3 tint = mix(green, blue, 0.5 + 0.5 * sin(a * 5.0 + coord.z));
+          tint = mix(tint, vec3(0.85, 0.28, 0.96), smoothstep(0.22, 0.78, h));
+          float intensity = fade * (0.15 + 0.28 * veil + 0.24 * ray + 0.5 * glow);
+          gl_FragColor = vec4(tint, intensity * (0.54 + 0.25 * charge));
+        }`,
+    }))
+    curtain.visible = false
+    this.scene.add(curtain)
+    return curtain
   }
   signal(t) {
     const state = window.isles.evolution?.state
@@ -809,7 +831,10 @@ class City extends Forms {
       })
     }
     this.aurora.visible = !!state?.cycles
-    this.aurora.rotation.y = 0.025 * t
+    if (this.aurora.visible) {
+      this.aurora.material.uniforms.time.value = t
+      this.aurora.material.uniforms.charge.value = state.chain / 4
+    }
   }
   feature(root, { form, color }) {
     if (form === 'halo') {
