@@ -1,9 +1,9 @@
-import { renderMarkdown } from './markdown.js'
 import { Evolution } from './evolution.js'
 import { modelControls, previewTasks } from './models.js'
 import { TaskBoard, IslandSession, UsagePanel } from './board.js'
 import { SocialRoom, GuestSession, visiting } from './room.js'
 import { View, toWorld, toMap } from './scene.js'
+import { renderMarkdown } from './markdown.js'
 
 // The map owns the crew, tasks, chat, and buildings. Walking is a second camera
 // on the same simulation. Only movement input is different in this view.
