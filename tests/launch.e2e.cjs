@@ -68,7 +68,7 @@ async function verify() {
     await game.click('#models')
     assert.equal(
       await game.locator('#openLive').getAttribute('href'),
-      'https://ismail-mokoena.github.io/clelie-play/live.html#models',
+      'https://red-dra.github.io/clelie-play/live.html#models',
     )
     assert.equal(await game.locator('#login').count(), 0)
     assert(await game.locator('#usagePanel').isVisible())
@@ -88,7 +88,7 @@ async function verify() {
     assert(await game.locator('#boardButton').isVisible())
     assert.equal(
       await game.locator('#openLive').getAttribute('href'),
-      'https://ismail-mokoena.github.io/clelie-play/live.html#tasks',
+      'https://red-dra.github.io/clelie-play/live.html#tasks',
     )
     await game.click('#previewDistricts')
     await game.locator('#content [data-site="0"]').waitFor()

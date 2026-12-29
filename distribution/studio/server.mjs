@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { execFile, spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { pathToFileURL } from 'node:url'
+import { liveGame } from '../../docs/aether/release.js'
 import { areas } from '../../docs/aether/proposal.js'
 import { selectArea, review, submit } from './review.mjs'
 import { Automation, gameClient } from './automation.mjs'
@@ -37,6 +38,7 @@ export async function launch(publish = submit, localHost = null, available) {
         return reply(200, {
           areas: Object.entries(areas).map(([area, [label]]) => [area, label]),
           localHost,
+          liveGame,
           automation: !!auto,
           failover: true,
         })

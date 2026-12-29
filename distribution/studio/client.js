@@ -16,7 +16,7 @@ async function api(path, data) {
   if (!response.ok) throw Error(result.error)
   return result
 }
-const { areas, localHost, automation, failover } = await api('setup')
+const { areas, localHost, liveGame, automation, failover } = await api('setup')
 if (!failover) {
   status(
     'This session uses the old model timeout. Open Crew Studio.command again to use model failover.',
@@ -61,8 +61,7 @@ if (localHost) {
   el('launch').onclick = () => openMac(localHost)
   el('mac').closest('details').hidden = true
 } else {
-  el('launch').onclick = () =>
-    openGame(new URL('https://ismail-mokoena.github.io/clelie-play/live.html'))
+  el('launch').onclick = () => openGame(new URL(liveGame))
 }
 window.addEventListener('message', async (event) => {
   if (!game || event.source !== game || event.origin !== origin) return

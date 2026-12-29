@@ -28,7 +28,7 @@ async function test() {
     await context.route('**/*', (route) => {
       const link = route.request().url().split('#')[0]
       if (link.startsWith(url)) return route.continue()
-      if (link === 'https://ismail-mokoena.github.io/clelie-play/live.html')
+      if (link === 'https://red-dra.github.io/clelie-play/live.html')
         return route.fulfill({ body: html, contentType: 'text/html' })
       if (link === 'https://js.puter.com/v2/')
         return route.fulfill({

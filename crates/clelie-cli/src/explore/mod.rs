@@ -320,6 +320,7 @@ impl Endpoint {
                     include_str!("../../../../docs/aether/index.html"),
                 ),
                 "copy.js" => js(include_bytes!("../../../../docs/aether/copy.js")),
+                "release.js" => js(include_bytes!("../../../../docs/aether/release.js")),
                 "models.js" => js(include_bytes!("../../../../docs/aether/models.js")),
                 "characters.js" => js(include_bytes!("../../../../docs/aether/characters.js")),
                 "room.js" => js(include_bytes!("../../../../docs/aether/room.js")),

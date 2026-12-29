@@ -16,6 +16,7 @@ export async function playableCopy(asset, layout, online = false) {
     'isles-proposal': 'proposal.js',
     'isles-circuit': 'circuit.js',
     'isles-evolution': 'evolution.js',
+    'isles-release': 'release.js',
     'isles-models': 'models.js',
     ...(online
       ? {

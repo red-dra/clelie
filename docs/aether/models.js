@@ -1,6 +1,6 @@
 import { request } from './board.js'
+import { alpha, home as site } from './release.js'
 
-const site = 'https://ismail-mokoena.github.io/clelie-play/'
 const macLink =
   '<a href="' + site + '#mac" target="_blank" rel="noopener noreferrer">Get the Mac version ↗</a>'
 const ownModels = `<div class="ownModels">
@@ -30,7 +30,7 @@ export function modelControls(controller) {
   const preview = window.aetherCopy && !online
   const live = window.isles.characters?.live
   if (!live) $('to').options[0].text = 'Crew · Sim'
-  document.querySelector('header .badge').textContent = 'Alpha 5'
+  document.querySelector('header .badge').textContent = 'Alpha ' + alpha
   $('mode').insertAdjacentHTML(
     'afterend',
     '<button id="models">' +
@@ -47,7 +47,7 @@ export function modelControls(controller) {
         'Models & sign-in',
         `
         <div class="modelSetup">
-        <p>Alpha 5 · Nova, Sage and Pip use scripted dialogue here.</p>
+        <p>Alpha ${alpha} · Nova, Sage and Pip use scripted dialogue here.</p>
         <h3>Play with live models</h3>
         <p>Start a new world in a separate Clelie tab. Sign in with Puter and choose one or more models. Messages and map details go to your selected providers through Puter. Usage may cost money.</p>
         ${webLink}

@@ -19,7 +19,7 @@ const review = [
   '### Acceptance criteria',
   '- Reuse the previous answer.\n- Review `this revision`.',
   '---',
-  '[Reference](https://github.com/Ismail-Mokoena/clelie) [unsafe](javascript:alert) ![image](https://example.org/img.png)',
+  '[Reference](https://github.com/red-dra/clelie) [unsafe](javascript:alert) ![image](https://example.org/img.png)',
   '<img src=x onerror=alert(1)>',
 ].join('\n\n')
 

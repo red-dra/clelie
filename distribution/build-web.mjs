@@ -2,6 +2,7 @@
 import { readFile, writeFile, mkdir, copyFile } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { alpha, home, repo, tag } from '../docs/aether/release.js'
 import { playableCopy } from '../docs/aether/copy.js'
 
 process.chdir(fileURLToPath(new URL('../', import.meta.url)))
@@ -31,9 +32,6 @@ await writeFile(path + '/Aether-Isles.zip', archive)
 console.log('Built standalone HTML and single-entry web archive')
 
 const mac = process.argv.includes('--mac')
-const repo = 'https://github.com/Ismail-Mokoena/clelie-play'
-const home = 'https://ismail-mokoena.github.io/clelie-play/'
-const tag = 'v0.1.0-alpha.5'
 const template = (name) => readFile('distribution/site/' + name, 'utf8')
 const liveReadme = `## Live crew on Apple silicon Mac
 
@@ -43,7 +41,7 @@ Group chat calls every joined model and can consume paid quota. Expand the names
 
 The Mac build is experimental and lacks Apple notarization. macOS may block it. The offline edition uses a simulated crew.`
 const render = (text) =>
-  text.replaceAll('{{home}}', home).replaceAll('{{repo}}', repo).replaceAll('{{tag}}', tag)
+  text.replaceAll('{{alpha}}', String(alpha)).replaceAll('{{home}}', home).replaceAll('{{repo}}', repo).replaceAll('{{tag}}', tag)
     .replaceAll('{{size}}', (Buffer.byteLength(game) / 1048576).toFixed(1))
     .replaceAll('{{liveLink}}', mac ? '<a href="#mac">Live crew on Mac ↓</a>' : '')
     .replaceAll('{{liveReadme}}', mac ? liveReadme : '')

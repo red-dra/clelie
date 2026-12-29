@@ -3,6 +3,7 @@
 import { BrowserTasks } from './tasks.js'
 import { Characters } from './characters.js'
 
+import { liveGame } from './release.js'
 import { BrowserUsage } from './puter-usage.js'
 
 class BrowserModels {
@@ -318,10 +319,6 @@ class BrowserModels {
   }
 }
 
-if (
-  window.top === window &&
-  location.origin === 'https://ismail-mokoena.github.io' &&
-  location.pathname === '/clelie-play/live.html'
-) {
+if (window.top === window && location.origin + location.pathname === liveGame) {
   window.aetherOnline = new BrowserModels()
 }

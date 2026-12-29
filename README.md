@@ -258,7 +258,7 @@ the game and current plot choices. Open it in a WebGL 2 browser. The copy
 runs independently without multiplayer, model calls or private messages.
 Changes to an offline copy last until reload.
 
-The itch.io embed opens [the hosted game](https://ismail-mokoena.github.io/clelie-play/live.html#models)
+The itch.io embed opens [the hosted game](https://red-dra.github.io/clelie-play/live.html#models)
 in a separate tab for optional [Puter sign-in](https://docs.puter.com/Auth/signIn/).
 Only this hosted page loads the SDK, when the player opens Models.
 Character creation, chat, design turns and tasks use the player's [Puter allowance](https://docs.puter.com/user-pays-model/)
