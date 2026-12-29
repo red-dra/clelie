@@ -77,8 +77,8 @@ export class BrowserTasks {
   }
 
   async start(limit) {
-    if (this.running || this.active || !this.models.length || window.isles.characters?.busy)
-      throw new Error('Finish the current turn and meet your models first.')
+    if (this.running || this.active) throw new Error('Wait for the current worker to stop.')
+    if (!this.models.length) throw new Error('Meet your models first.')
     if (![1, 5, null].includes(limit)) throw new Error('Choose a worker budget.')
     this.checkRevision()
     if (!navigator.locks)
@@ -87,6 +87,7 @@ export class BrowserTasks {
       navigator.locks
         .request(key, { ifAvailable: true }, (lock) => {
           if (!lock) throw new Error('Stop the worker in the other tab first.')
+          this.checkRevision()
           this.running = true
           this.remaining = limit
           this.message = 'Starting'
@@ -123,6 +124,8 @@ export class BrowserTasks {
         if (this.active === task.id) this.cancelled = true
       }
       this.save(next)
+      if (!this.running && (cmd.op === 'add' || cmd.action === 'resume'))
+        this.message = 'Worker off'
     }
     if (this.running && !this.active) {
       try {
@@ -142,13 +145,19 @@ export class BrowserTasks {
       this.message = 'Waiting for the crew'
       return
     }
-    const task = nextTask(this.state.items, Date.now())
+    const now = Date.now()
+    const task = nextTask(this.state.items, now)
     if (!task) {
-      if (!this.state.items.some((t) => t.status === 'permanent')) this.stop('Queue complete')
-      else this.message = 'Permanent tasks cooling down'
+      const next = this.state.items.reduce(
+        (time, t) => (t.status === 'permanent' ? Math.min(time, t.available) : time),
+        Infinity,
+      )
+      if (next === Infinity) this.stop('Queue complete')
+      else this.message = 'Next permanent pass in ' + Math.ceil((next - now) / 1000) + 's'
       return
     }
     this.active = task.id
+    this.message = 'Working on #' + task.id
     this.cancelled = false
     if (this.remaining != null) this.remaining--
     this.progress = 'Asking your crew'

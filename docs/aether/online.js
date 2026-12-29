@@ -86,23 +86,29 @@ class BrowserModels {
     location.replace(location.pathname)
   }
 
-  select(ids, controller) {
-    if (!ids.length || !ids.every((id) => this.available.has(id)) || !this.sdk.auth.isSignedIn())
-      throw new Error('Sign in again and choose available models.')
-    // Reuse the same pilots, project layout format and conversation UI as the host.
-    const snapshot = window.isles.layout(true)
-    const prior = this.members || []
+  savedCrew() {
+    const prior = [...(this.members || [])]
     try {
       for (const saved of JSON.parse(sessionStorage.getItem('clelie.cast') || '[]')) {
         if (
-          typeof saved.model === 'string' &&
+          this.available.has(saved.model) &&
           typeof saved.id === 'string' &&
+          saved.id &&
           this.validProfile(saved) &&
           !prior.some((m) => m.model === saved.model)
         )
           prior.push(saved)
       }
     } catch {}
+    return prior
+  }
+
+  select(ids, controller) {
+    if (!ids.length || !ids.every((id) => this.available.has(id)) || !this.sdk.auth.isSignedIn())
+      throw new Error('Sign in again and choose available models.')
+    // Reuse the same pilots, project layout format and conversation UI as the host.
+    const snapshot = window.isles.layout(true)
+    const prior = this.savedCrew()
     this.members = ids.map((model) => prior.find((m) => m.model === model) || { model })
     this.usage.models = ids
     this.histories = new Map()
@@ -145,7 +151,6 @@ class BrowserModels {
     document.querySelector('footer').textContent = 'Puter · Live chat uses your account'
     this.usage.render()
     this.board.sync()
-    characters.show()
   }
 
   roster() {
@@ -243,9 +248,10 @@ class BrowserModels {
     const history = continuing ? [] : this.histories.get(key) || []
     const exchanges = []
     let speaker, answer, lastError
-    for (const member of order) {
+    for (const [index, member] of order.entries()) {
       if (continuing && !continuing()) throw new Error('Task stopped.')
       const { name, model, bio } = member
+      if (continuing) this.tasks.progress = name + ' · Model ' + (index + 1) + ' of ' + order.length
       const context = {
         name,
         bio,

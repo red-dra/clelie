@@ -3,6 +3,11 @@ import { request } from './board.js'
 const site = 'https://ismail-mokoena.github.io/clelie-play/'
 const macLink =
   '<a href="' + site + '#mac" target="_blank" rel="noopener noreferrer">Get the Mac version ↗</a>'
+const ownModels = `<div class="ownModels">
+  <h3>Use your own models on Apple silicon Mac</h3>
+  <p>Connect ChatGPT through Codex, use local Ollama models, or bring OpenAI and Anthropic API profiles. Claude requires API access. The Mac game has separate saves and runs without Puter.</p>
+  ${macLink}
+</div>`
 const webLink =
   '<a class="primary" id="openLive" href="' +
   site +
@@ -46,9 +51,7 @@ export function modelControls(controller) {
         <h3>Play with live models</h3>
         <p>Start a new world in a separate Clelie tab. Sign in with Puter and choose one or more models. Messages and map details go to your selected providers through Puter. Usage may cost money.</p>
         ${webLink}
-        <hr><h3>Use ChatGPT or local models</h3>
-        <p>On an Apple silicon Mac, open Start Clelie.command, then Models / Sign in. ChatGPT uses Codex. Local models use your installed profiles.</p>
-        ${macLink}</div>`,
+        ${ownModels}</div>`,
       )
       return
     }
@@ -78,7 +81,9 @@ class ModelPicker {
         ${
           web
             ? `
-        <p>Connect a Puter account to use live models in this tab. This uses Puter credits and may cost money. ChatGPT subscriptions are separate.</p>
+        ${ownModels}
+        <h3>Play here with Puter</h3>
+        <p>This tab uses Puter credits. ChatGPT and Claude subscriptions do not cover these calls.</p>
         <button class="primary" id="login" disabled>Connecting to Puter…</button>
         <button class="ghost" id="logout" hidden>Sign out of Puter</button>`
             : `
@@ -88,12 +93,13 @@ class ModelPicker {
         }
         <p id="modelNotice" role="status"></p>
         <div id="modelList" hidden>
+          ${web ? '<button class="ghost" id="restoreCrew" hidden></button>' : ''}
           <input type="search" id="modelSearch" placeholder="Search models" aria-label="Search models">
           <div id="profiles"></div>
           <button class="primary" id="applyModels" disabled>Select models</button>
         </div>
         <p>Character creation, chat, Tasks and Evolve share your request and game context with ${web ? 'Puter and ' : ''}the selected providers. Each model may charge for usage.</p>
-        ${web ? macLink : '<small>Local models appear here when Ollama is running at launch. You can also add profiles in Clelie with F2.</small>'}
+        ${web ? '' : '<small>Start Ollama before launch for local models. For OpenAI or Claude API access, configure a profile with F2 in Clelie and supply the API key in your shell. API usage has separate billing.</small>'}
       </div>`,
     )
     this.notice = $('modelNotice')
@@ -139,6 +145,14 @@ class ModelPicker {
         return
       }
       if (!this.profiles) this.picks = new Set(result.selected)
+      if (web && !web.members) {
+        const ids = web.savedCrew().map((m) => m.model)
+        const restore = $('restoreCrew')
+        restore.hidden = !ids.length
+        restore.textContent =
+          'Restore ' + ids.length + (ids.length === 1 ? ' joined model' : ' joined models')
+        restore.onclick = () => this.apply(ids)
+      }
       this.profiles = result.profiles
       const ready = this.profiles.filter((p) => p.ready)
       for (const id of this.picks) if (!ready.some((p) => p.id === id)) this.picks.delete(id)
@@ -193,11 +207,14 @@ class ModelPicker {
     $('applyModels').disabled = !n || $('login').disabled
   }
 
-  async apply() {
-    const ids = [...this.picks]
+  async apply(restored) {
+    const ids = restored || [...this.picks]
     $('applyModels').disabled = true
     try {
-      if (this.provider) return this.provider.select(ids, this.controller)
+      if (this.provider) {
+        this.provider.select(ids, this.controller)
+        return restored ? this.controller.board.show() : window.isles.characters.show()
+      }
       if (window.isles.saving) throw new Error('Saving your island. Try again in a moment.')
       await request({ op: 'select_models', ids })
       if (!window.isles.studio) location.hash = 'meet'

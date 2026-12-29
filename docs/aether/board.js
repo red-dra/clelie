@@ -391,6 +391,40 @@ export class UsagePanel {
   }
 }
 
+const pending = (item) => item.status === 'queued' || item.status === 'permanent'
+
+function taskStatus(item, board) {
+  if (item.id === board.active) return board.running ? 'running' : 'stopping'
+  if (!pending(item)) return item.status
+  if (!board.models.length) return 'needs models'
+  return board.running ? 'queued' : 'worker off'
+}
+
+function budgetLabel(remaining) {
+  if (remaining == null) return 'Until stopped'
+  if (!remaining) return 'Last pass'
+  return remaining + (remaining === 1 ? ' pass left' : ' passes left')
+}
+
+// Use the actual worker state for the board, HUD and activity panel. A saved
+// permanent task can still be waiting for a crew or permission to make calls.
+function workerStatus(b) {
+  const waiting = b.items.filter(pending).length
+  const continuous = b.items.some((item) => item.status === 'permanent')
+  let label = b.message || 'Worker off'
+  let hint = ''
+  if (b.running) {
+    label = b.progress || b.message
+    hint = budgetLabel(b.remaining)
+  } else if (b.active) {
+    label = 'Stopping after the current call'
+  } else if (waiting) {
+    if (!b.models.length) hint = 'Connect models to start'
+    else hint = continuous ? 'Choose Run until stopped to repeat' : 'Choose a run to start'
+  }
+  return { waiting, continuous, label, hint }
+}
+
 class ModelActivity {
   constructor(board) {
     this.board = board
@@ -453,15 +487,19 @@ class ModelActivity {
       $('evolveOutput').onclick = () => window.isles.evolution.show(item.result)
     }
   }
-  render(b, previous) {
+  render(b, previous, status) {
     if (b.usage) this.usage.render(b)
     const task = b.items.find((item) => item.id === b.active)
     const button = $('liveActivity')
-    button.hidden = !b.running
+    button.toggleAttribute('data-idle', !b.running)
+    button.hidden = !b.running && !status.waiting && !b.active
     button.querySelector('b').textContent = task
       ? '#' + task.id + ' · ' + task.text
-      : 'Model worker'
-    button.querySelector('small').textContent = b.progress || b.message
+      : b.running
+        ? 'Model worker'
+        : 'Worker off · ' + status.waiting + ' waiting'
+    button.querySelector('small').textContent =
+      !b.running && status.label === 'Worker off' ? status.hint : status.label
     if (b.active && (previous?.active !== b.active || previous.progress !== b.progress)) {
       log('Task #' + b.active, b.progress || 'Started model work', '#79f5df')
     }
@@ -508,10 +546,15 @@ export class TaskBoard {
     try {
       const board = this.local ? await this.local.command(command) : await request(command)
       if (revision !== this.sequence) return
-      this.activity.render(board, this.data)
+      this.status = workerStatus(board)
+      this.activity.render(board, this.data, this.status)
       this.data = board
       this.button.classList.toggle('live', board.running)
-      this.button.querySelector('span').textContent = board.running ? 'Tasks · On' : 'Tasks'
+      this.button.querySelector('span').textContent = board.running
+        ? 'Tasks · On'
+        : this.status.waiting
+          ? 'Tasks · Off'
+          : 'Tasks'
       this.ui.footer.textContent = board.running
         ? 'Live board · ' + board.message
         : this.local
@@ -540,32 +583,35 @@ export class TaskBoard {
       'Task board',
       `
             <div id="taskLayout"><div>
-            <p>One-time tasks go first. Permanent tasks take turns when the queue is empty, with 60 seconds between passes.</p>
-            ${this.local ? '<p id="storageNote">' + (this.local.temporary ? 'Saving unavailable. Tasks last until reload.' : 'Tasks and latest answers save here, visible to anyone using this browser profile, even after sign-out. Archive removes them.') + '</p>' : ''}
+            <p>One-time tasks go first. Permanent tasks repeat while the worker is on, with a 60-second wait between passes.</p>
             <form id="boardForm">
                 <textarea id="taskText" placeholder="What should the crew work on?" aria-label="Task description" maxlength="1000" required></textarea>
                 <div class="between">
                     <select id="kind" aria-label="Task type">
                         <option value="once">One-time</option><option value="permanent">Permanent</option>
                     </select>
-                    <button class="primary">Add task</button>
+                    <button class="primary">Save task</button>
                 </div>
             </form>
             <div class="worker">
                 <h3>Live model worker</h3>
-                <p id="roster"></p>
-                ${this.local ? '<button id="boardJoin" class="ghost">Models / Sign in</button>' : ''}
-                <p id="budgetNote">${this.local ? 'Each pass sends the task, last answer and island details to all joined models through Puter. Calls may cost money. Closing or reloading stops the worker. A call already started may still use quota.' : 'Each pass calls all selected models and uses provider quota. Follow-up calls can use more. The worker runs while this server is open, even if you close the tab.'} No shell or file access.</p>
-                <div class="between"><select id="limit" aria-label="Worker budget">
-                    <option value="1">1 pass</option><option value="5">5 passes</option><option value="0">Until stopped</option>
-                </select><button id="workToggle" disabled></button></div>
-                <div id="runState"></div>
+                <div id="runState" role="status"></div>
+                <details id="roster"><summary></summary><p></p></details>
+                <button id="boardJoin" class="ghost">Models / Sign in</button>
+                <p id="budgetNote">${this.local ? 'Each pass sends the task, last answer and island details to every joined model through Puter and may cost money. Closing or reloading stops future calls.' : 'Each pass calls all selected models and may cost money. The worker runs while this server is open, even if you close the tab.'} No shell or file access.</p>
+                <div class="between" id="runOptions" hidden>
+                  <button data-limit="1">Run 1 pass</button>
+                  <button data-limit="5">Run 5 passes</button>
+                  <button data-limit="0" class="primary">Run until stopped</button>
+                </div>
+                <button id="workToggle" hidden>Stop worker</button>
             </div>
-            <div role="status" id="feedback"></div></div><div id="queuePanel"><h3>Queue &amp; results</h3><div id="tasks"></div></div></div>`,
+            <div role="status" id="feedback"></div>
+            ${this.local ? '<p id="storageNote">' + (this.local.temporary ? 'Saving unavailable. Tasks last until reload.' : 'Tasks and latest answers stay in this browser profile, even after sign-out. Archive removes them.') + '</p>' : ''}
+            </div><div id="queuePanel"><h3>Queue &amp; results</h3><div id="tasks"></div></div></div>`,
     )
-    if (this.local)
-      $('boardJoin').onclick = () =>
-        $(window.isles.characters?.live ? 'characters' : 'models').click()
+    $('boardJoin').onclick = () =>
+      $(this.local && window.isles.characters?.live ? 'characters' : 'models').click()
     $('boardForm').onsubmit = async (e) => {
       e.preventDefault()
       const text = $('taskText').value.trim()
@@ -578,19 +624,25 @@ export class TaskBoard {
       ) {
         if (field.value.trim() === text) field.value = ''
         if ($('to').value === 'models' && $('msg').value.trim() === text) $('msg').value = ''
-        $('feedback').textContent = this.local
-          ? this.local.temporary
-            ? 'Task added for this session'
-            : 'Task saved in this browser'
-          : 'Task saved to Town Square'
+        $('feedback').textContent = this.data.running
+          ? 'Added to the live queue'
+          : this.local
+            ? this.local.temporary
+              ? 'Task added for this session'
+              : 'Task saved in this browser'
+            : 'Task saved to Town Square'
       }
     }
-    $('workToggle').onclick = () =>
-      this.sync(
-        this.data.running
-          ? { op: 'stop' }
-          : { op: 'start', limit: Number($('limit').value) || null },
-      )
+    for (const btn of $('runOptions').querySelectorAll('button')) {
+      btn.onclick = () => {
+        $('feedback').textContent = ''
+        this.sync({
+          op: 'start',
+          limit: btn.dataset.limit === '0' ? null : Number(btn.dataset.limit),
+        })
+      }
+    }
+    $('workToggle').onclick = () => this.sync({ op: 'stop' })
     $('tasks').onclick = (e) => {
       const btn = e.target.closest('[data-action]')
       if (!btn) return
@@ -603,29 +655,22 @@ export class TaskBoard {
 
   refresh() {
     const b = this.data
-    if (this.local) {
-      $('boardJoin').hidden = !!b.models.length
-      $('boardJoin').textContent = window.isles.characters?.live
-        ? 'Meet your models'
-        : 'Models / Sign in'
-    }
-    $('roster').textContent = b.models.length
-      ? b.models.join('  +  ')
-      : this.local
-        ? 'Meet your crew to run tasks.'
-        : 'No models selected. Open Models / Sign in to add your crew.'
-    const run = $('workToggle')
-    run.disabled =
-      !b.running &&
-      ((this.local && b.active) ||
-        !b.models.length ||
-        !b.items.some((t) => ['permanent', 'queued'].includes(t.status)))
-    run.textContent = b.running ? 'Stop worker' : 'Start live work'
-    $('limit').disabled = b.running
-    $('runState').textContent =
-      (b.progress || b.message || 'Off') +
-      (b.running ? ' · ' + (b.remaining ?? 'Unlimited') + ' passes remaining' : '')
-    const signature = JSON.stringify([b.items, b.active])
+    const { waiting, continuous, label, hint } = this.status
+    const count = b.models.length
+    $('boardForm').querySelector('button').textContent = b.running ? 'Queue task' : 'Save task'
+    $('boardJoin').hidden = !!count || b.running
+    $('boardJoin').textContent =
+      this.local && window.isles.characters?.live ? 'Meet your models' : 'Models / Sign in'
+    $('roster').hidden = !count
+    $('roster').querySelector('summary').textContent = this.local
+      ? count + ' of ' + (window.aetherOnline.members?.length || 0) + ' models joined'
+      : count + (count === 1 ? ' model selected' : ' models selected')
+    $('roster').querySelector('p').textContent = b.models.join('  +  ')
+    $('runOptions').hidden = b.running || !!b.active || !count || !waiting
+    $('runOptions').querySelector('[data-limit="0"]').hidden = !!this.local && !continuous
+    $('workToggle').hidden = !b.running
+    $('runState').textContent = [label, hint].filter(Boolean).join(' · ')
+    const signature = JSON.stringify([b.items, b.active, b.running, count])
     if (signature === this.rendered) return
     this.rendered = signature
     const expanded = new Set(
@@ -634,16 +679,14 @@ export class TaskBoard {
     $('tasks').replaceChildren()
     for (const item of b.items.slice().reverse()) {
       const row = document.createElement('article')
-      const running = item.id === b.active
       const summary = document.createElement('small')
-      const state = running ? 'running' : item.status === 'permanent' ? 'ready' : item.status
       summary.textContent =
         '#' +
         item.id +
         ' · ' +
         (item.mode === 'once' ? 'one-time' : item.mode) +
         ' · ' +
-        state +
+        taskStatus(item, b) +
         ' · ' +
         item.passes +
         (item.passes === 1 ? ' pass' : ' passes')

@@ -176,7 +176,8 @@ on reload. If another tab has changed the layout, reload to see its changes.
 
 ![Aether Isles plaza and crew](docs/aether-preview.png)
 
-In **Tasks**, enter a goal, choose **One-time** or **Permanent**, then **Add task**.
+In **Tasks**, enter a goal, choose **One-time** or **Permanent**, then **Save task**.
+When the worker is already on, **Queue task** adds the goal to the live queue.
 You can also type a draft in **F6 → Tasks** and click **F9 Once** or
 **F10 Permanent**. **Save only** stays local. From a shell, use any of the following.
 
@@ -186,8 +187,9 @@ clelie world propose --queue "Draft the release announcement."
 clelie world tasks
 ```
 
-- The worker starts off. Check the selected models, choose **1 pass**,
-  **5 passes** or **Until stopped**, and select **Start live work**. A pass
+- The worker starts off. Check the selected models, then choose **Run 1 pass**,
+  **Run 5 passes** or **Run until stopped**. The budget covers the entire queue.
+  Use **Run until stopped** to keep returning to permanent tasks. A pass
   can use multiple provider calls and incur charges. Use `--model` with
   `world explore` to override the saved selection.
 - One-time board tasks get the next free turn. The worker finishes the current
