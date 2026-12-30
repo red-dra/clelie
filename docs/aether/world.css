@@ -187,9 +187,14 @@
 #fileBody .accepted, #fileBody summary {color:var(--mint)}
 #fileBody summary {cursor:pointer;font-size:13px;margin-top:12px}
 #fileBody .objection {color:#ffbd90}
-#fileBody .revision pre {border-left:3px solid currentColor;margin:6px 0;padding:10px}
-#fileBody .revision .removedLine {background:#471c2c66;color:#ffb5c5}
-#fileBody .revision .addedLine {background:#17443f66;color:#9ef2ce}
+.editPair {margin:14px 0 8px;min-width:0;font-size:13px}
+.editPair strong {color:#d6e1ff}
+.editPair > div {border-left:3px solid currentColor;margin:6px 0;padding:9px 12px;border-radius:4px 8px 8px 4px}
+.editPair b {font-size:11px;text-transform:uppercase;letter-spacing:.08em}
+.editPair .removedLine {background:#471c2c66;color:#ffb5c5}
+.editPair .addedLine {background:#17443f66;color:#9ef2ce}
+#dlg .editPair pre {white-space:pre-wrap;overflow-wrap:anywhere;color:inherit;tab-size:2;font:12px/1.6 ui-monospace,monospace;margin:4px 0 0}
+#taskLog:has(.editPair) ol {max-height:40dvh}
 #runState,
 #feedback {
   color: var(--mint);
@@ -750,5 +755,6 @@ dialog:has(#crewNotes) {width:min(650px,94vw)}
 #crewNotes:empty::after {content:"Crew replies, plans and handoffs will appear here."; color:var(--soft); font-size:14px}
 #crewNotes details {border-top:1px solid var(--stroke); padding:10px 0; overflow-wrap:anywhere}
 #crewNotes summary {cursor:pointer; font-size:14px; color:#d6e1ff}
+#crewNotes .editProposal summary span {color:var(--mint)}
 #crewNotes small {display:block; margin-top:4px; color:var(--soft)}
 #crewNotes .markdown {font-size:14px; margin:12px 0}

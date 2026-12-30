@@ -1,4 +1,5 @@
 import { renderMarkdown } from './markdown.js'
+import { renderEdits } from './workspace.js'
 
 const labels = {
   contribution: 'Contribution',
@@ -21,6 +22,19 @@ function name(model) {
 
 function describe(note) {
   return name(note.from) + (note.to ? ' → ' + name(note.to) : '') + ' · ' + labels[note.action]
+}
+
+function previewEdit({ find, replace }) {
+  const before = find.split('\n')
+  const after = replace.split('\n')
+  let i = 0
+  while (i < before.length && before[i] === after[i]) i++
+  const line = (lines) => lines[i]?.trim().slice(0, 80)
+  return (line(before) || '(new)') + ' → ' + (line(after) || '(removed)')
+}
+
+function workLabel(work, model) {
+  return work.replace(' · ' + model + ' · ', ' · ')
 }
 
 // Reuse the original portraits, chat controls and roster indices. Only change
@@ -117,9 +131,13 @@ export class CrewPanel {
     }
     for (const note of notes) {
       const message = note.message.length > 8193 ? note.message.slice(0, 8192) + '…' : note.message
-      const preview = document.createElement('div')
-      renderMarkdown(preview, message.slice(0, 400))
-      const snippet = Array.from(preview.childNodes, (node) => node.textContent).join(' ')
+      let snippet
+      if (note.edits?.length) snippet = previewEdit(note.edits[0])
+      else {
+        const preview = document.createElement('div')
+        renderMarkdown(preview, message.slice(0, 400))
+        snippet = Array.from(preview.childNodes, (node) => node.textContent).join(' ')
+      }
       this.notes.unshift({ at: Date.now(), ...note, message, title: describe(note), snippet })
     }
     this.notes.length = Math.min(40, this.notes.length)
@@ -166,7 +184,7 @@ export class CrewPanel {
         detail.insertAdjacentHTML('afterend', '<div class="crewDraft"></div>')
       }
       detail.textContent =
-        current.map((a) => a.phase + ' · ' + a.work).join(' / ') ||
+        current.map((a) => a.phase + ' · ' + workLabel(a.work, model)).join(' / ') ||
         (this.offline ? 'Unknown' : 'Idle')
       detail.title = detail.textContent
       row.querySelector('.crewDraft').textContent = ''
@@ -195,7 +213,13 @@ export class CrewPanel {
     $('crewCurrent').textContent =
       this.active
         .map(
-          (a) => name(a.model) + ' · ' + a.phase + ' · ' + a.work + (a.draft ? '\n' + a.draft : ''),
+          (a) =>
+            name(a.model) +
+            ' · ' +
+            a.phase +
+            ' · ' +
+            workLabel(a.work, a.model) +
+            (a.draft ? '\n' + a.draft : ''),
         )
         .join('\n') || $('crewState').textContent
     // Preserve open messages, scroll position and text selection as work arrives.
@@ -204,12 +228,27 @@ export class CrewPanel {
       const entry = document.createElement('details')
       entry.innerHTML = '<summary><b></b><small></small><span></span></summary><div></div>'
       entry.querySelector('b').textContent = note.title
-      entry.querySelector('span').textContent = note.snippet
+      const preview = entry.querySelector('span')
+      preview.textContent = note.snippet
+      if (note.edits?.length) {
+        entry.className = 'editProposal'
+        preview.textContent =
+          note.edits.length +
+          (note.edits.length === 1 ? ' edit' : ' edits') +
+          ' · View changes · ' +
+          note.snippet
+      }
       const time = new Date(note.at).toLocaleTimeString()
-      entry.querySelector('small').textContent = time + ' · ' + note.work + ' · ' + note.from
+      entry.querySelector('small').textContent = [
+        time,
+        workLabel(note.work, note.from),
+        ...(name(note.from) === note.from ? [] : [note.from]),
+      ].join(' · ')
       entry.ontoggle = () => {
         if (!entry.open) return
-        renderMarkdown(entry.querySelector('div'), note.message)
+        const body = entry.querySelector('div')
+        if (note.edits?.length) renderEdits(body, note.edits)
+        else renderMarkdown(body, note.message)
         entry.ontoggle = null
       }
       note.el = entry
@@ -220,9 +259,13 @@ export class CrewPanel {
     if (offset < 0) {
       list.replaceChildren(...entries)
       if (entries.length) entries[0].open = true
+      const latest = list.querySelector('.editProposal')
+      if (latest) latest.open = true
     } else if (offset) {
       list.prepend(...entries.slice(0, offset))
       while (list.childElementCount > entries.length) list.lastElementChild.remove()
+      if (entries[0].classList.contains('editProposal') && list.scrollTop === 0)
+        entries[0].open = true
     }
   }
 }

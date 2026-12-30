@@ -24,7 +24,11 @@ brief checkpoint is separate from independent code review and PR approval.
 3. Assign and run the task, or save it and choose a pass budget. The crew
    can open at most one PR per pass. Repeating until stopped can use paid
    quota and create multiple PRs. Closing the tab leaves the host running.
-4. Follow **Pass activity**, **Crew**, and **Activity**. **Skip current model**
+4. In **Crew → Live log**, expand a proposal to compare each original snippet
+   with its proposed replacement. The latest proposal opens automatically.
+   In **Tasks → Pass activity**, choose **View changes** after the editor's
+   changes pass the initial checks. For a completed pass, use **Work files →
+   Edits** to compare revisions. **Skip current model**
    skips just that library call. **Stop worker** ends the run. A request
    already sent to a model or GitHub may still complete. Inspect GitHub
    before retrying an interrupted submission.

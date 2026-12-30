@@ -13,6 +13,25 @@ const node = (tag, text) => {
   return element
 }
 
+// Model-supplied snippets are literal source, including HTML and Markdown.
+export function renderEdits(container, edits) {
+  for (const [index, { find, replace }] of edits.entries()) {
+    const pair = node('div', '')
+    pair.className = 'editPair'
+    pair.append(node('strong', 'Edit ' + (index + 1) + ' of ' + edits.length))
+    for (const [label, text, style] of [
+      ['Before', find, 'removedLine'],
+      ['After', replace, 'addedLine'],
+    ]) {
+      const block = node('div', '')
+      block.className = style
+      block.append(node('b', label), node('pre', text || (find ? '(removed)' : '(new)')))
+      pair.append(block)
+    }
+    container.append(pair)
+  }
+}
+
 // Keep source snippets literal, even if they contain HTML or Markdown.
 function displayFile(content, file) {
   if (file.name.endsWith('.md')) return renderMarkdown(content, file.text)
@@ -66,14 +85,7 @@ function displayFile(content, file) {
           const verdict = node('strong', change.approved ? 'Approved' : 'Changes requested')
           verdict.className = change.approved ? 'accepted' : 'objection'
           entry.append(verdict, node('p', change.finding))
-        } else
-          for (const edit of change.edits) {
-            const before = node('pre', edit.find),
-              after = node('pre', edit.replace || '(removed)')
-            before.className = 'removedLine'
-            after.className = 'addedLine'
-            entry.append(before, after)
-          }
+        } else renderEdits(entry, change.edits)
         content.append(entry)
       }
     const source = node('details', '')

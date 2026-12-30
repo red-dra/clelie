@@ -1,6 +1,7 @@
 //! One runner per server. The board owns priority, persistence and exclusion.
 //! The runner owns only live model execution, its budget and the idle interval.
 use super::*;
+use crate::crew_feed::Edit;
 use std::ops::ControlFlow::{Break, Continue};
 use std::time::{Duration, Instant};
 use tokio::{sync::oneshot, task::JoinHandle};
@@ -13,11 +14,18 @@ struct StudioLease {
     revision: u64,
 }
 
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+pub(super) enum Stage {
+    Message(String),
+    Proposal { message: String, edits: Vec<Edit> },
+}
+
 #[derive(Default)]
 pub(super) struct Runner {
     pub enabled: bool,
     pub access: library::Access,
-    pub log: Vec<String>,
+    pub log: Vec<Stage>,
     round: usize,
     pub remaining: Option<u32>,
     pub active: Option<u64>,
@@ -30,12 +38,18 @@ pub(super) struct Runner {
 }
 
 impl Runner {
-    pub fn stage(&mut self, task: u64, text: String) {
+    pub fn stage(&mut self, task: u64, text: String, edits: Option<Vec<Edit>>) {
         self.message = format!("Task #{task} · {text}");
         if self.log.len() >= 64 {
             self.log.remove(0);
         }
-        self.log.push(text);
+        self.log.push(match edits {
+            Some(edits) => Stage::Proposal {
+                message: text,
+                edits,
+            },
+            None => Stage::Message(text),
+        });
     }
 
     pub fn new_turn(&mut self) -> oneshot::Receiver<()> {
@@ -250,7 +264,7 @@ async fn run(
             };
             if let Some(reply) = report {
                 runner.progress = Arc::default();
-                runner.stage(id, "Committing report and opening PR…".into());
+                runner.stage(id, "Committing report and opening PR…".into(), None);
                 drop(runner);
                 let receipt = library::publish_report(&app.dir, id, number, reply).await;
                 runner = app.runner.lock().await;
@@ -258,7 +272,7 @@ async fn run(
                     Ok(pull) => format!("Report PR #{pull} ready for review"),
                     Err(error) => format!("Report saved locally. PR unconfirmed · {error}"),
                 };
-                runner.stage(id, message);
+                runner.stage(id, message, None);
             } else if published && planning {
                 runner.message = format!("Brief ready · Review task #{id}");
             } else if published {

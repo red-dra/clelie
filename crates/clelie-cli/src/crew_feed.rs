@@ -1,6 +1,6 @@
 //! Ephemeral owner-only activity. Keep a short replay window so even turns
 //! completed between two browser frames have a readable contribution.
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeSet, VecDeque},
@@ -44,6 +44,34 @@ struct Active {
     draft: String,
 }
 
+// Keep only the literal replacement pair. The owner can inspect a proposed
+// change before validation, without exposing the model response or prompt.
+#[derive(Deserialize, Serialize)]
+pub(crate) struct Edit {
+    find: String,
+    replace: String,
+}
+
+impl Edit {
+    fn proposal(value: &Value) -> Option<Vec<Self>> {
+        let items = value.as_array()?;
+        if !(1..=8).contains(&items.len()) {
+            return None;
+        }
+        items
+            .iter()
+            .map(|item| {
+                let edit = Self::deserialize(item).ok()?;
+                (!edit.find.trim().is_empty()
+                    && edit.find != edit.replace
+                    && edit.find.encode_utf16().count() + edit.replace.encode_utf16().count()
+                        <= 9000)
+                    .then_some(edit)
+            })
+            .collect()
+    }
+}
+
 #[derive(Serialize)]
 struct Note {
     id: u64,
@@ -53,6 +81,8 @@ struct Note {
     to: String,
     action: String,
     message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    edits: Option<Vec<Edit>>,
 }
 
 #[derive(Default)]
@@ -140,6 +170,18 @@ impl CrewFeed {
     }
 
     pub fn note(&self, work: &Work, from: &str, to: &str, action: &str, message: &str) {
+        self.record(work, from, to, action, message, None);
+    }
+
+    fn record(
+        &self,
+        work: &Work,
+        from: &str,
+        to: &str,
+        action: &str,
+        message: &str,
+        edits: Option<Vec<Edit>>,
+    ) {
         self.change(|s| {
             if s.notes.len() == 40 {
                 s.notes.pop_front();
@@ -159,6 +201,7 @@ impl CrewFeed {
                 to: to.into(),
                 action: action.into(),
                 message: excerpt,
+                edits,
             });
             true
         });
@@ -168,7 +211,7 @@ impl CrewFeed {
         if work.shared() {
             self.note(work, author, "", "answer", text);
         } else if matches!(work, Work::Design(_)) {
-            // Only the public plan, review or edit count. No source or riddle solutions.
+            // The owner feed includes proposed snippets, never the full design input.
             let clean = text.trim().trim_matches('`').trim_start_matches("json");
             let Ok(value) = serde_json::from_str::<Value>(clean) else {
                 return;
@@ -180,11 +223,20 @@ impl CrewFeed {
                 (value["approve"].as_bool(), value["finding"].as_str())
             {
                 note(if ok { "approved" } else { "changes" }, finding);
-            } else if let Some(edits) = value["edits"].as_array() {
+            } else if let Some(edits) = Edit::proposal(&value["edits"]) {
                 let n = edits.len();
-                note(
+                self.record(
+                    work,
+                    author,
+                    "",
                     "proposal",
                     &format!("{n} proposed edit{}", if n == 1 { "" } else { "s" }),
+                    Some(edits),
+                );
+            } else if value["edits"].is_array() {
+                note(
+                    "proposal",
+                    "Invalid proposal · No readable replacement pairs.",
                 );
             } else if value["pass"] == true {
                 note("pass", "Passed this turn.");

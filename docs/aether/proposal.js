@@ -157,6 +157,7 @@ export class ProposalRound {
         (edits.length === 1 ? ' proposed edit' : ' proposed edits'),
       person,
       'proposal',
+      edits,
     )
     return updated
   }

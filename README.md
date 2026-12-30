@@ -135,8 +135,10 @@ contribution. **Trace** also shows questions, handoffs and unavailable peers.
 You can chat while others finish joining.
 
 The live **Crew** sidebar shows only models working now. Select **All** to
-see everyone. **Live log** keeps the last 40 public updates, including questions,
-handoffs, answers, plans and review findings. The local host shows public draft
+see everyone. **Live log** keeps the last 40 crew updates, including questions,
+handoffs, answers, plans and review findings. Expand **Proposal** to see each
+edit's **Before** and **After** code while the crew works. A proposal may
+still fail validation or change during review. The local host shows public draft
 text when a provider streams it. Thinking is a status. Private replies and
 internal reasoning stay out of this feed. Guests cannot access it. The log
 resets when the local host exits or the browser-only crew is replaced.

@@ -110,6 +110,17 @@ async function test() {
     assert.equal(await game.evaluate(() => calls[2].includes('0xabaabb')), true)
     assert.equal(await game.evaluate(() => calls[2].includes('no match')), false)
     await game.click('#close')
+    await game.click('#crewLog')
+    await game.locator('#crewNotes .editPair').first().waitFor()
+    assert.equal(
+      await game.locator('#crewNotes .editPair .removedLine pre').first().textContent(),
+      '0xabaabb',
+    )
+    assert.equal(
+      await game.locator('#crewNotes .editPair .addedLine pre').first().textContent(),
+      '0x00aabb',
+    )
+    await game.click('#close')
     await game.click('#boardButton')
     await game.fill('#taskText', 'Adjust the dawn fog')
     await game.selectOption('#kind', 'permanent')

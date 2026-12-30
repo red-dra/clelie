@@ -56,6 +56,8 @@ async function main() {
     const taskPlan = input.includes('Choose how to complete the assigned task')
     const libraryGoal = taskPlan ? JSON.parse(input.split('\n').at(-1)).goal : ''
     if (libraryGoal.startsWith('Skip the silent planner') && model === 'test2') return
+    if (input.includes('Improve the sky once') && input.includes('Adversarially review'))
+      await holdPreview
     if (input.includes('Focus: Improve visibility')) {
       if (model === 'test2' && input.includes('Propose a JavaScript')) {
         // A silent editor must be interruptible without stopping the run.
@@ -129,6 +131,13 @@ async function main() {
         }
     if (!taskPlan && input.includes('Explain release and player inputs'))
       delta.content = 'Research\rRelease\r\nPlayer\u0000 inputs\u001b\u007f\u0081'
+    if (input.includes('Improve the sky once') && input.includes('Propose a JavaScript'))
+      delta.content = JSON.stringify({
+        edits: [
+          { find: '0xf0bdca', replace: '0x00aabb', notes: 'discarded field' },
+          { find: '0.0145', replace: '0.013 /* <em>fog</em> */' },
+        ],
+      })
     if (input.includes('Write the requested Markdown report'))
       delta.content = JSON.stringify({
         markdown:
@@ -253,7 +262,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line', (line
     if (process.env.CREW_ONLY)
       return await verifyCharacters(browser, host, d, requests, releaseChoice, releasePreview)
     if (process.env.LIBRARY_ONLY)
-      return await require('./library.cjs').verify(browser, host, d, requests)
+      return await require('./library.cjs').verify(browser, host, d, requests, releasePreview)
     if (process.env.IDLE_ONLY) {
       skipFixture = true
       return await verifyIdle(browser, host, d + '/idle', requests)

@@ -301,7 +301,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn live_log_replays_only_new_public_messages_and_omits_source() {
+    async fn live_log_replays_only_new_public_messages_and_omits_unrelated_fields() {
         let usage = Arc::new(WorldUsage::default());
         let crew = &usage.crew;
         for i in 0..46 {
@@ -321,5 +321,36 @@ mod tests {
         assert_eq!(update["notes"].as_array().unwrap().len(), 2);
         assert_eq!(update["notes"][1]["message"], "Check fog");
         assert!(!update.to_string().contains("private"));
+    }
+
+    #[tokio::test]
+    async fn owner_proposals_replay_complete_literal_pairs_without_model_metadata() {
+        let usage = Arc::new(WorldUsage::default());
+        let crew = &usage.crew;
+        let code = "a".repeat(8500);
+        let edits = json!([
+            {"find":"<em>before</em>","replace":code},
+            {"find":"remove this","replace":""}
+        ]);
+        let mut proposal = json!({"edits":edits,"prompt":"private"});
+        proposal["edits"][0]["notes"] = json!("private");
+        let work = Work::Design("Task #5".into());
+        crew.output(
+            &work,
+            "author",
+            &format!("{}json\n{proposal}\n{}", "\x60\x60\x60", "\x60\x60\x60"),
+        );
+        let feed = crew.changes(None).await;
+        assert_eq!(feed["notes"][0]["message"], "2 proposed edits");
+        assert_eq!(feed["notes"][0]["edits"], edits);
+        assert!(!feed.to_string().contains("private"));
+        assert!(!usage.snapshot().to_string().contains("<em>"));
+        crew.output(
+            &work,
+            "author",
+            &json!({"edits":[{"find":"x","replace":"a".repeat(9000)}]}).to_string(),
+        );
+        let update = crew.changes(feed["revision"].as_u64()).await;
+        assert!(update["notes"][0].get("edits").is_none());
     }
 }

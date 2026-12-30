@@ -27,7 +27,7 @@ try {
     : await runTask(job, {
         send: ({ slot, brief }) => request({ op: 'model', slot, brief }),
         guard,
-        status: (message) => emit({ op: 'stage', message }),
+        status: (message, _person, _action, edits) => emit({ op: 'stage', message, edits }),
       })
   emit({ op: 'result', ...result })
 } catch (error) {

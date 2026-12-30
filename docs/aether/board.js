@@ -1,5 +1,5 @@
 import { CrewPanel } from './crew.js'
-import { TaskWorkspace } from './workspace.js'
+import { TaskWorkspace, renderEdits } from './workspace.js'
 import { hostCall } from './calls.js'
 import { renderMarkdown } from './markdown.js'
 import { skin } from './circuit.js'
@@ -792,17 +792,28 @@ export class TaskBoard {
     $('taskLog').hidden = !log.length
     const list = $('taskLog').querySelector('ol')
     const signature = JSON.stringify(log)
-    if (list.dataset.signature !== signature) {
-      list.dataset.signature = signature
+    if (list.logSignature !== signature) {
+      list.logSignature = signature
+      const open = new Set(
+        [...list.querySelectorAll('details[open]')].map((entry) => entry.dataset.index),
+      )
       list.replaceChildren(
         ...log
-          .slice()
-          .reverse()
-          .map((text) => {
+          .map((stage, index) => {
             const row = document.createElement('li')
-            row.textContent = text
+            if (stage.edits) {
+              const entry = document.createElement('details')
+              const title = document.createElement('summary')
+              title.textContent = stage.message + ' · View changes'
+              entry.dataset.index = String(index)
+              entry.open = open.has(entry.dataset.index)
+              entry.append(title)
+              renderEdits(entry, stage.edits)
+              row.append(entry)
+            } else row.textContent = stage
             return row
-          }),
+          })
+          .reverse(),
       )
     }
   }

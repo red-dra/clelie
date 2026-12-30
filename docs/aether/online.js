@@ -181,9 +181,9 @@ class BrowserModels {
     return { members: this.members, resting: [] }
   }
 
-  report(person, work, action, message) {
+  report(person, work, action, message, edits) {
     const from = this.members[person.id - 1].model
-    this.usage.panel.crew.publish({ from, work, action, message })
+    this.usage.panel.crew.publish({ from, work, action, message, edits })
   }
 
   async ask(model, work, messages, limit = 1500, signal) {

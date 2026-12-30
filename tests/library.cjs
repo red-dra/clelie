@@ -26,7 +26,7 @@ exports.plan = (goal) => {
   return { action: 'answer' }
 }
 
-exports.verify = async (browser, host, d, requests) => {
+exports.verify = async (browser, host, d, requests, releaseReview) => {
   const sha = execFileSync('git', ['rev-parse', 'origin/main'], { encoding: 'utf8' }).trim()
   fs.writeFileSync(
     d + '/gh',
@@ -51,7 +51,48 @@ exports.verify = async (browser, host, d, requests) => {
     assert.equal(await page.inputValue('#taskAccess'), 'auto')
     await page.fill('#taskText', 'Improve the sky once')
     await page.click('#assignRun')
+    const checkEdits = async (selector) => {
+      const changes = page.locator(selector + ' .editPair')
+      await changes.nth(1).waitFor()
+      assert.deepEqual(await changes.locator('.removedLine pre').allTextContents(), [
+        '0xf0bdca',
+        '0.0145',
+      ])
+      assert.deepEqual(await changes.locator('.addedLine pre').allTextContents(), [
+        '0x00aabb',
+        '0.013 /* <em>fog</em> */',
+      ])
+      assert.equal(await changes.locator('em').count(), 0)
+    }
+    await page.click('#taskLog > summary')
+    await page.locator('#taskLog details summary').filter({ hasText: '2 proposed edits' }).click()
+    await checkEdits('#taskLog')
+    await page.click('#close')
+    await page.click('#crewLog')
+    await checkEdits('#crewNotes')
+    const proposal = page.locator('#crewNotes .editProposal summary')
+    await proposal.click()
+    assert.match(await proposal.innerText(), /0xf0bdca → 0x00aabb/)
+    await proposal.click()
+    await checkEdits('#crewNotes')
+    assert.equal(fs.existsSync(d + '/writes'), false)
+    await page.locator('#dlg').screenshot({ path: 'target/crew-proposals.jpg' })
+    await page.setViewportSize({ width: 390, height: 844 })
+    assert(await page.locator('#crewNotes').evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+    await page.setViewportSize({ width: 1360, height: 850 })
+    releaseReview()
+    await page.locator('#crewNotes summary').filter({ hasText: 'Approved' }).waitFor()
+    await checkEdits('#crewNotes')
+    await page.click('#close')
+    await page.click('#boardButton')
     await page.waitForSelector('.taskPR')
+    await page.click('[data-workspace=files]')
+    await page.click('#fileSteps button:text-is("Edits")')
+    await checkEdits('#fileBody')
+    await page.click('#toTasks')
+    console.log(
+      'PASS both edits visible during review in Crew and Pass activity, then saved in Work files',
+    )
     assert.equal(
       await page.getAttribute('.taskPR', 'href'),
       'https://github.com/red-dra/clelie/pull/78',
@@ -327,6 +368,7 @@ exports.verify = async (browser, host, d, requests) => {
     )
     throw error
   } finally {
+    releaseReview()
     await page.close()
     server.kill()
   }

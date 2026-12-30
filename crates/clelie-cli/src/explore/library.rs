@@ -46,6 +46,7 @@ pub(super) fn checkout() -> Option<PathBuf> {
 enum Message {
     Stage {
         message: String,
+        edits: Option<Vec<crate::crew_feed::Edit>>,
     },
     Model {
         slot: usize,
@@ -222,14 +223,14 @@ async fn consult(
             }
         }
         match message {
-            Message::Stage { message } => {
+            Message::Stage { message, edits } => {
                 let mut runner = app.runner.lock().await;
                 let text: String = message
                     .chars()
                     .filter(|c| !c.is_control())
                     .take(700)
                     .collect();
-                runner.stage(pass.id, text);
+                runner.stage(pass.id, text, edits);
             }
             Message::Model { slot, brief } => {
                 calls += 1;
