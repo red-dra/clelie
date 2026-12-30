@@ -628,6 +628,9 @@ aside:has(#usagePanel) #crew {max-height: min(22dvh,215px)}
 #solve {gap:6px;margin-bottom:6px}
 #solve button {color:var(--mint);background:#15434c}
 .relay {margin-top:10px;color:#d5ddf5}
+.relay, #visit {overflow-wrap:anywhere}
+.next-circuit {margin-top:6px}
+.circuit-reset {margin-top:4px;color:#ffcf99}
 #evolveReply {font-size:12px;color:var(--mint);white-space:normal}
 @media(max-width:1270px) {header:has(#share) h1 {display:none}}
 @media(max-width:1100px) {header:has(#share) #clock {display:none} header:has(#share) .speed {margin-left:auto}}
