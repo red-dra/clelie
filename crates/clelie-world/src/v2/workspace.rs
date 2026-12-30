@@ -286,8 +286,7 @@ pub struct Receipt {
     pub commit: String,
 }
 
-// Only the immutable reply for this pass may be published. The client
-// identifies what was previewed, never a path, destination or replacement text.
+// The worker publishes the immutable journal reply, never an editable file.
 #[derive(Clone, Debug, Serialize)]
 pub struct Delivery {
     pub(super) reply: u64,
@@ -342,8 +341,8 @@ pub fn report(dir: &Path, task: u64, pass: u64, reply: u64) -> Result<String> {
     let state = read_only(dir)?;
     let (delivery, text) = state.delivery(task, pass)?;
     ensure!(
-        !state.tasks[&task].archived && delivery.reply == reply,
-        "Reopen the completed pass."
+        state.tasks[&task].revision == reply && delivery.reply == reply,
+        "Task changed before report publication."
     );
     ensure!(
         delivery.pull.is_none(),
@@ -452,6 +451,27 @@ mod tests {
     }
 
     #[test]
+    fn publication_rechecks_the_active_delivery_and_ignores_disk_edits() -> Result<()> {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        add(&dir, "Recurring report".into(), Mode::Permanent)?;
+        let reply = claim(&dir, true)?.unwrap().question.publish(
+            &dir,
+            "author".into(),
+            vec!["reviewer".into()],
+            "# Reviewed",
+        )?;
+        let file = output(&dir, 1, 1, "05-delivery", false)?.join("result.md");
+        fs::write(file, "Unreviewed edit")?;
+        assert_eq!(report(&dir, 1, 1, reply)?, "# Reviewed");
+        control(&dir, 1, Control::Pause)?;
+        control(&dir, 1, Control::Resume)?;
+        assert!(report(&dir, 1, 1, reply).is_err());
+        assert!(list(&dir)?[0].pulls.is_empty());
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
     fn report_uses_the_reviewed_pass_and_preserves_task_progress() -> Result<()> {
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         add(&dir, "Report".into(), Mode::Permanent)?;
@@ -461,6 +481,7 @@ mod tests {
             vec![],
             "# Findings\n\n**No PR submitted.**",
         )?;
+        assert_eq!(report(&dir, 1, 1, first)?, "# Findings");
         let second = claim(&dir, true)?.unwrap().question.with_pull(12).publish(
             &dir,
             "b".into(),
@@ -470,7 +491,7 @@ mod tests {
         let file = output(&dir, 1, 1, "05-delivery", false)?.join("result.md");
         fs::write(file, "Do not publish this edit")?;
         assert_eq!(files(&dir, 1, 1)?["files"][0]["text"], "# Findings");
-        assert_eq!(report(&dir, 1, 1, first)?, "# Findings");
+        assert!(report(&dir, 1, 1, first).is_err());
         assert!(report(&dir, 1, 1, second).is_err());
         assert!(report(&dir, 1, 2, second).is_err());
         assert!(report(&dir, 1, 0, first).is_err());

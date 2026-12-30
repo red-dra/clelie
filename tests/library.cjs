@@ -6,6 +6,8 @@ const { execFileSync } = require('node:child_process')
 const assert = require('node:assert/strict')
 
 exports.plan = (goal) => {
+  if (goal.startsWith('Write a report'))
+    return { action: 'report', reads: [{ key: 'controls', find: 'const input' }] }
   if (goal.startsWith('Explain'))
     return {
       action: 'research',
@@ -222,23 +224,47 @@ exports.verify = async (browser, host, d, requests) => {
     await page.click('#toTasks')
     const explanation = page.locator('#tasks article').filter({ hasText: 'Explain release' })
     await explanation.locator('[data-result]').click()
-    await page.waitForSelector('#publishReport')
+    assert.equal(await page.locator('#publishReport,#workDelivery a').count(), 0)
     assert.equal(writes(), 9)
-    await page.click('#publishReport')
+    await page.click('#returnBoard')
+    await page.selectOption('#kind', 'once')
+    const addReport = async (name) => {
+      const goal = 'Write a report on ' + name
+      await page.fill('#taskText', goal)
+      const row = page.locator('#tasks article').filter({ hasText: goal })
+      await page.click('#assignRun')
+      return row
+    }
+    fs.writeFileSync(d + '/block-report', 'hold')
+    const reportTask = await addReport('walking controls')
+    await reportTask.locator('[data-result]').click()
+    assert.equal(await page.locator('#publishReport,#workDelivery a').count(), 0)
+    fs.unlinkSync(d + '/block-report')
     await page.locator('#workDelivery a').first().waitFor()
     assert.equal(
       await page.getAttribute('#workDelivery a:last-child', 'href'),
       'https://github.com/red-dra/clelie/commit/' + 'a'.repeat(40),
     )
     assert.equal(writes(), 12)
-    assert.equal(requests.length - before, 5)
+    assert.equal(requests.length - before, 8)
+    assert.equal(await page.locator('#publishReport').count(), 0)
+    assert.match(await page.innerText('#answer'), /Movement study/)
+    const taskId = (await page.textContent('#byline')).match(/^#(\d+)/)[1]
+    const saved = fs.readFileSync(
+      d + '/library-world/workspaces/task-' + taskId + '/pass-1/05-delivery/output/result.md',
+      'utf8',
+    )
+    assert.equal(fs.readFileSync(d + '/published.md', 'utf8'), saved + '\n')
+    const reviewed = JSON.parse(requests.at(-1)).messages.findLast((m) => m.role === 'user')
+    assert.equal(JSON.parse(reviewed.content.split('\n').at(-1)).code, saved)
     await open()
-    await explanation.locator('.taskPR').waitFor()
+    await reportTask.locator('.taskPR').waitFor()
+    assert.equal(await explanation.locator('.taskPR').count(), 0)
     assert.equal(
-      await explanation.locator('.taskPR').getAttribute('href'),
+      await reportTask.locator('.taskPR').getAttribute('href'),
       'https://github.com/red-dra/clelie/pull/81',
     )
-    await explanation.locator('[data-workspace=files]').click()
+    await reportTask.locator('[data-workspace=files]').click()
     await page.locator('#workDelivery a').first().waitFor()
     assert.equal(await page.locator('#saveFile,#publishReport').count(), 0)
     assert.equal(
@@ -246,9 +272,44 @@ exports.verify = async (browser, host, d, requests) => {
       'https://github.com/red-dra/clelie/pull/81',
     )
     assert(await page.locator('#dlg').evaluate((d) => d.scrollWidth <= d.clientWidth + 1))
-    console.log(
-      'PASS Markdown preview, report-only PR, verified commit and durable delivery on mobile',
-    )
+    console.log('PASS reviewed Markdown auto-committed on a one-time task and linked on mobile')
+    await page.click('#toTasks')
+    const oldStanding = page
+      .locator('#tasks article')
+      .filter({ hasText: 'Improve sky continually' })
+    await oldStanding.locator('[data-action=archive]').click()
+    await oldStanding.waitFor({ state: 'detached' })
+    await page.selectOption('#kind', 'permanent')
+    const repeatReport = await addReport('bridge navigation')
+    await repeatReport.locator('.taskPR').waitFor()
+    assert.equal(writes(), 15)
+    await page.click('#workToggle')
+    await repeatReport.locator('[data-action=archive]').click()
+    await repeatReport.waitFor({ state: 'detached' })
+    console.log('PASS a permanent report opens a ready PR without any publication click')
+    fs.writeFileSync(d + '/block-report', 'hold')
+    const paused = await addReport('paused controls')
+    await paused.locator('[data-result]').waitFor()
+    await paused.locator('[data-action=pause]').click()
+    await paused.locator('[data-action=resume]').waitFor()
+    fs.unlinkSync(d + '/block-report')
+    await page
+      .locator('#taskLog')
+      .filter({ hasText: 'Task changed before report publication' })
+      .waitFor({ state: 'attached' })
+    await page.click('#workToggle')
+    await paused.locator('[data-action=archive]').click()
+    await paused.waitFor({ state: 'detached' })
+    assert.equal(writes(), 15)
+    await page.selectOption('#kind', 'once')
+    fs.writeFileSync(d + '/block-report', 'fail')
+    const failed = await addReport('offline controls')
+    await page.locator('#runState').filter({ hasText: 'PR unconfirmed' }).waitFor()
+    assert.equal(writes(), 15)
+    assert.equal(await failed.locator('.taskPR').count(), 0)
+    assert.match(await failed.textContent(), /Movement study/)
+    fs.unlinkSync(d + '/block-report')
+    console.log('PASS paused and unconfirmed reports keep the document without a false PR link')
     console.log(
       'PASS brief gate, disk edits, stale approval rejection, scoped handoff and five inspectable files',
     )
@@ -291,7 +352,16 @@ function fixture() {
     if (path === '-play') return output({ full_name: 'red-dra/clelie-play', private: false })
     if (path.endsWith('/git/ref/heads/main')) return output({ object: { sha } })
     if (path.startsWith('/pulls?')) return output([])
-    if (path.startsWith('/git/matching-refs/heads/crew/report-')) return output([])
+    if (path.startsWith('/git/matching-refs/heads/crew/report-')) {
+      const flag = process.env.HOME + '/block-report'
+      if (fs.existsSync(flag)) {
+        if (fs.readFileSync(flag, 'utf8') === 'fail') process.exit(1)
+        const until = Date.now() + 8000
+        while (fs.existsSync(flag) && Date.now() < until)
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
+      }
+      return output([])
+    }
     if (path === '-play/contents/README.md?ref=' + sha)
       return output({
         type: 'file',
@@ -313,8 +383,10 @@ function fixture() {
     /^\/contents\/docs\/research\/[a-f0-9]{20}\.md$/.test(path) &&
     Buffer.from(body.content, 'base64').toString().includes('**World library**') &&
     !body.sha
-  )
+  ) {
+    fs.writeFileSync(process.env.HOME + '/published.md', Buffer.from(body.content, 'base64'))
     return output({ commit: { sha: 'a'.repeat(40) }, content: { path: path.slice(10) } })
+  }
   if (
     path === '/contents/docs/aether/scene.js' &&
     Buffer.from(body.content, 'base64').toString().includes('0x00aabb')

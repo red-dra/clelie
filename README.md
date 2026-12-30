@@ -159,11 +159,12 @@ Select **Models** in the chat menu to draft work for the selected models. Activi
 progress. Open **Outputs** or select the messenger at the task hall to read
 the latest model answer with its author and collaborators.
 
-In the private Mac checkout, **Tasks** combines ordinary answers, research and
-code changes. Select **Auto · Research & open PRs** to let the crew decide
-what a one-time or permanent task needs. Select at least two models for code
-changes. The crew can open one ready PR per pass after independent review
-and game checks. **Research** restricts the run to reading and answering.
+In the private Mac checkout, **Tasks** defaults to **Auto · Research & open PRs**.
+Assign a one-time or permanent task to at least two models. The crew decides
+whether to answer, investigate, implement a game change or write a report.
+After independent model review, the worker automatically commits the change
+and opens up to one ready PR per pass. Game changes also need passing checks.
+**Research** restricts the run to reading and answering.
 **Answers** skips GitHub access. The setting applies to the whole run,
 including tasks added while it runs.
 
@@ -179,11 +180,11 @@ and acceptance check in **Tasks**. Use **Edit Markdown** and **Preview**
 before approving. Permanent tasks can reuse a brief. **Work files** shows
 the saved stages for each completed pass.
 
-To submit a finished report from the linked Mac checkout, open **View output**
-or **Work files → Delivery**. Review the text for private details, then choose
-**Commit report & open PR**. This adds the Markdown document to the private
-repository and links the verified commit and ready PR to the task. It uses
-no model calls. Game changes still follow the automatic code review process.
+For a written deliverable, try “Write a report on how the island movement
+controls work.” The crew can publish the reviewed Markdown and its source
+links to the private repository. **View output** and **Work files → Delivery**
+show the verified PR and commit. Keep sensitive assignments in a read-only
+run. Ordinary questions and blocked game edits do not become report PRs.
 See the [task workspace guide](docs/aether/workflow/CONTEXT.md)
 for editing the Markdown instructions and handling private source files.
 

@@ -230,6 +230,95 @@ test('island names and actions resolve across gameplay files without leaving pin
   assert.deepEqual(log, ['', 'git/ref/heads/main'])
 })
 
+test('Auto revises the full report with a non-author and hands off only the approved text', async () => {
+  for (const approve of [true, false]) {
+    const { library } = fixture()
+    const reviews = []
+    const result = await runTask(
+      {
+        models: ['reviewer', 'author'],
+        passes: 0,
+        access: 'auto',
+        reports: true,
+        text: 'Write a report on controls',
+      },
+      {
+        library,
+        status: () => {},
+        publish: () => assert.fail('Reports cannot use the game publisher'),
+        send: async ({ slot, brief }) => {
+          const input = JSON.parse(brief.split('\n').at(-1))
+          if (brief.startsWith('Choose')) {
+            assert.equal(input.canReport, true)
+            return { text: JSON.stringify({ action: 'report', reads: target.reads }) }
+          }
+          if (brief.startsWith('Write')) {
+            assert.equal(slot, 1)
+            if (input.feedback) {
+              assert.equal(input.feedback, 'Name the key')
+              assert.equal(input.previous, '# Walking\n\nMove right.')
+            }
+            return {
+              text: JSON.stringify({
+                markdown: '# Walking\r\n\r\n' + (input.feedback ? 'Press D.' : 'Move right.'),
+              }),
+            }
+          }
+          assert.equal(slot, 0)
+          assert.match(input.code, /World library[\s\S]*world\.js/)
+          reviews.push(input.code)
+          const accepted = approve && reviews.length === 2
+          return {
+            text: JSON.stringify({
+              approve: accepted,
+              finding: accepted ? 'Key verified' : 'Name the key',
+            }),
+          }
+        },
+      },
+    )
+    assert.equal(reviews.length, 2)
+    assert.equal(result.artifacts.reviews[1].revision, 2)
+    assert.match(reviews[1], /Press D\./)
+    if (approve) {
+      assert.equal(result.action, 'report')
+      assert.equal(result.text, reviews[1])
+      assert.equal(result.reviewer, 'reviewer')
+      assert.deepEqual(result.authors, ['author'])
+    } else {
+      assert.equal(result.action, 'answer')
+      assert.match(result.warning, /unresolved/)
+    }
+  }
+})
+
+test('read-only runs, older hosts and last-resort reviewers cannot authorize report publication', async () => {
+  for (const mode of ['research', 'legacy', 'solo', 'fallback']) {
+    const { library } = fixture()
+    const result = await runTask(
+      {
+        models: mode === 'solo' ? ['one'] : ['one', 'two'],
+        passes: 0,
+        access: mode === 'research' ? 'research' : 'auto',
+        reports: mode !== 'legacy',
+        text: 'A question',
+      },
+      {
+        library,
+        status: () => {},
+        send: async ({ slot }) => {
+          if (mode === 'fallback' && slot) throw Error('unavailable')
+          return { text: JSON.stringify({ action: 'report', reads: [] }) }
+        },
+      },
+    )
+    assert.equal(result.action, 'answer')
+    assert(!result.artifacts.edits)
+    assert(!result.artifacts.reviews)
+    assert(result.artifacts.research.calls.every((c) => c.stage === '02-research'))
+  }
+})
+
 test('report publication resumes an interrupted write, verifies the exact diff and never duplicates a PR', async () => {
   const report = '# Island review\n\nVerified observations.'
   const commit = 'a'.repeat(40)
@@ -275,6 +364,12 @@ test('report publication resumes an interrupted write, verifies the exact diff a
     throw Error('Unexpected route ' + route)
   }
   const retry = () => assert.rejects(publishReport(report, call), /could not be verified/)
+  await assert.rejects(
+    publishReport(report, call, () => {
+      throw Error('Paused')
+    }),
+  )
+  assert.equal(writes.length, 0)
   await retry()
   await retry()
   assert.match(path, /^docs\/research\/[a-f0-9]{20}\.md$/)
@@ -287,7 +382,9 @@ test('report publication resumes an interrupted write, verifies the exact diff a
   await retry()
   content = original
   assert.equal(writes.length, 2)
-  await retry()
+  let grants = 0
+  assert.deepEqual(await publishReport(report, call, () => grants++), { pull: 25, commit })
+  assert.equal(grants, 1)
   assert.deepEqual(await publishReport(report, call), { pull: 25, commit })
   pr.draft = true
   await retry()

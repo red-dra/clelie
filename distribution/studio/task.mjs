@@ -21,11 +21,12 @@ async function request(data) {
 
 try {
   const job = await receive()
+  const guard = () => request({ op: 'guard' })
   const result = Object.hasOwn(job, 'report')
-    ? await publishReport(job.report)
+    ? await publishReport(job.report, undefined, guard)
     : await runTask(job, {
         send: ({ slot, brief }) => request({ op: 'model', slot, brief }),
-        guard: () => request({ op: 'guard' }),
+        guard,
         status: (message) => emit({ op: 'stage', message }),
       })
   emit({ op: 'result', ...result })

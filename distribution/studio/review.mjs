@@ -154,7 +154,7 @@ export async function submit(proposal, call = api, beforeWrite = () => {}) {
 
 // Reports use the same private repository, ready PR checks and single-file
 // publisher as game edits. The report path is derived from its contents.
-export async function publishReport(text, call = api) {
+export async function publishReport(text, call = api, beforeWrite) {
   if (typeof text !== 'string' || !text.trim() || Buffer.byteLength(text) > 65536)
     throw Error('Missing or oversized task report.')
   const content = text.trimEnd() + '\n'
@@ -165,12 +165,25 @@ export async function publishReport(text, call = api) {
   const heading = content.match(/^# ([^\n]{1,95})\n/)?.[1]
   const title = 'Crew report · ' + (heading?.replace(/[@#]/g, '').trim() || 'Aether Isles')
   const body =
-    'The maintainer submitted a completed task report from Aether Isles. This PR adds one Markdown document. Recommendations and proposed tests still need review. No game code or releases are changed.'
-  return publishFile(call, { base, head, title, path, content, body })
+    'The Aether Isles crew submitted a task report for human review. This PR adds one Markdown document. Recommendations and proposed tests still need review. No game code or releases are changed.'
+  const file = { base, head, title, path, content, body }
+  if (!beforeWrite) return publishFile(call, file)
+  let authorized = false
+  try {
+    return await publishFile(call, file, async () => {
+      await beforeWrite()
+      authorized = true
+    })
+  } catch (error) {
+    // One automatic recovery on the same content-addressed branch. Never
+    // retry a declined guard, a different revision, or a game edit.
+    if (!authorized || (await sourceHead(call, true)) !== base) throw error
+    return publishFile(call, file)
+  }
 }
 
 // A dropped connection can leave a branch, a commit, or a ready PR. Only
-// resume a single addition with exactly the report the owner inspected.
+// resume a single addition with exactly the saved report.
 async function recoverReport(call, { base, head, path, content }) {
   const previous = await call(
     'pulls?state=all&base=main&head=' + encodeURIComponent('red-dra:' + head),
@@ -203,10 +216,11 @@ async function recoverReport(call, { base, head, path, content }) {
   return { branch: true, commit, pr }
 }
 
-async function publishFile(call, file) {
+async function publishFile(call, file, beforeWrite) {
   const { base, head, title, path, blob, content, body } = file
   try {
     const prior = blob ? {} : await recoverReport(call, file)
+    await beforeWrite?.()
     if (!prior.branch) await call('git/refs', 'POST', { ref: 'refs/heads/' + head, sha: base })
     let commit = prior.commit
     if (!commit) {

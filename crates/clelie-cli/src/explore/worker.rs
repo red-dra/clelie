@@ -30,6 +30,14 @@ pub(super) struct Runner {
 }
 
 impl Runner {
+    pub fn stage(&mut self, task: u64, text: String) {
+        self.message = format!("Task #{task} · {text}");
+        if self.log.len() >= 64 {
+            self.log.remove(0);
+        }
+        self.log.push(text);
+    }
+
     pub fn new_turn(&mut self) -> oneshot::Receiver<()> {
         let (sender, receiver) = oneshot::channel();
         self.turn = Some((Uuid::new_v4(), sender));
@@ -199,6 +207,7 @@ async fn run(
         let idle = Instant::now() >= idle_after;
         if let Some(pass) = worker.claim(idle)? {
             let id = pass.id;
+            let number = pass.passes + 1;
             let permanent = pass.permanent;
             let planning = pass.planning;
             let access = runner.access;
@@ -221,6 +230,7 @@ async fn run(
             // A control can arrive between the provider returning and reacquiring
             // the lock. A cancelled attempt still counts, but a scheduler
             // handoff transfers its slot to the queued one-time task.
+            let mut report = None;
             let published = match (runner.cancel.take(), result) {
                 (Some(_), Ok(Break(board::Interruption::Priority))) => {
                     worker.set_active(None)?;
@@ -228,17 +238,34 @@ async fn run(
                     runner.message = format!("Task #{id} yielded to one-time work");
                     continue;
                 }
-                (Some(_), Ok(Continue(answer))) => answer.publish_if_current(&app.dir)?.is_some(),
+                (Some(_), Ok(Continue(library::Delivery::Answer(answer)))) => {
+                    answer.publish_if_current(&app.dir)?.is_some()
+                }
+                (Some(_), Ok(Continue(library::Delivery::Report(answer)))) => {
+                    report = answer.publish_if_current(&app.dir)?;
+                    report.is_some()
+                }
                 (Some(_), Err(error)) => return Err(error),
                 _ => false,
             };
-            runner.message = if published && planning {
-                format!("Brief ready · Review task #{id}")
+            if let Some(reply) = report {
+                runner.progress = Arc::default();
+                runner.stage(id, "Committing report and opening PR…".into());
+                drop(runner);
+                let receipt = library::publish_report(&app.dir, id, number, reply).await;
+                runner = app.runner.lock().await;
+                let message = match receipt {
+                    Ok(pull) => format!("Report PR #{pull} ready for review"),
+                    Err(error) => format!("Report saved locally. PR unconfirmed · {error}"),
+                };
+                runner.stage(id, message);
+            } else if published && planning {
+                runner.message = format!("Brief ready · Review task #{id}");
             } else if published {
-                format!("Completed a pass on #{}", id)
+                runner.message = format!("Completed a pass on #{}", id);
             } else {
-                format!("Cancelled pass on #{}", id)
-            };
+                runner.message = format!("Cancelled pass on #{}", id);
+            }
             if published && permanent && !planning {
                 idle_after = Instant::now() + Duration::from_secs(60);
             }

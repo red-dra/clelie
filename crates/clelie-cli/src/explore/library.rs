@@ -72,14 +72,50 @@ enum Outcome {
         #[serde(default)]
         citations: Vec<String>,
     },
+    Report {
+        text: String,
+        #[serde(flatten)]
+        crew: Review,
+    },
     Published {
         url: String,
         focus: String,
         test: String,
-        reviewer: String,
-        authors: Vec<String>,
+        #[serde(flatten)]
+        crew: Review,
         citations: Vec<String>,
     },
+}
+
+#[derive(Deserialize)]
+struct Review {
+    reviewer: String,
+    authors: Vec<String>,
+}
+
+impl Review {
+    fn delivery(
+        self,
+        access: Access,
+        models: &[String],
+        question: clelie_world::v2::Question,
+        text: String,
+    ) -> Result<live_world::Answer> {
+        ensure!(
+            access == Access::Auto
+                && self.authors.iter().all(|author| models.contains(author))
+                && models.contains(&self.reviewer)
+                && !self.authors.contains(&self.reviewer),
+            "Unverified review"
+        );
+        let mut authors = self.authors.into_iter();
+        Ok(live_world::Answer {
+            question,
+            author: authors.next().context("Missing author")?,
+            peers: authors.chain([self.reviewer]).collect(),
+            text,
+        })
+    }
 }
 
 async fn send(pipe: &mut tokio::process::ChildStdin, value: Value) -> Result<()> {
@@ -101,27 +137,49 @@ fn helper(root: &Path) -> Result<tokio::process::Child> {
         .context("Start the world library with Node 22.12 or newer.")
 }
 
-pub(super) async fn publish_report(dir: &Path, task: u64, pass: u64, reply: u64) -> Result<Value> {
+// Only a reviewed report from this Auto pass can enter the publisher.
+// Save first, then recheck the exact delivery at the remote write boundary.
+pub(super) async fn publish_report(dir: &Path, task: u64, pass: u64, reply: u64) -> Result<u64> {
     let root = checkout().context("World library unavailable.")?;
     let report = workspace::report(dir, task, pass, reply)?;
     let mut child = helper(&root)?;
     let mut input = child.stdin.take().context("Library input unavailable")?;
+    let mut lines =
+        BufReader::new(child.stdout.take().context("Library output unavailable")?).lines();
     send(&mut input, json!({"report":report})).await?;
-    drop(input);
-    let output = child.wait_with_output().await?;
-    ensure!(
-        output.status.success(),
-        "Publication interrupted. Check GitHub before retrying."
-    );
-    let response: Value =
-        serde_json::from_slice(&output.stdout).context("Invalid publisher response")?;
-    if let Some(error) = response["message"].as_str() {
-        bail!("{error}");
+    let first: Message =
+        serde_json::from_str(&lines.next_line().await?.context("Publisher disconnected")?)?;
+    match first {
+        Message::Guard => (),
+        Message::Failed { message } => bail!("{message}"),
+        _ => bail!("Publisher did not request authorization"),
     }
-    ensure!(response["op"] == "result", "Missing GitHub receipt");
-    let receipt = serde_json::from_value(response.clone()).context("Invalid GitHub receipt")?;
-    workspace::record_report(dir, task, pass, &report, receipt)?;
-    Ok(response)
+    ensure!(
+        workspace::report(dir, task, pass, reply)? == report,
+        "Report changed before publication."
+    );
+    // After permission to write, keep collecting the receipt even if the
+    // worker is stopped. No board or journal lock spans a GitHub request.
+    let dir = dir.to_owned();
+    tokio::spawn(async move {
+        send(&mut input, json!({"ok":true})).await?;
+        drop(input);
+        let line = lines.next_line().await?.context("Missing GitHub receipt")?;
+        ensure!(
+            child.wait().await?.success(),
+            "Publication interrupted. Check GitHub."
+        );
+        let response: Value = serde_json::from_str(&line)?;
+        if let Some(error) = response["message"].as_str() {
+            bail!("{error}");
+        }
+        ensure!(response["op"] == "result", "Missing GitHub receipt");
+        let receipt: workspace::Receipt = serde_json::from_value(response)?;
+        let pull = receipt.pull;
+        workspace::record_report(&dir, task, pass, &report, receipt)?;
+        Ok(pull)
+    })
+    .await?
 }
 
 async fn consult(
@@ -141,6 +199,7 @@ async fn consult(
             "text":pass.text, "passes":pass.passes, "previous":pass.previous,
             "discussion":pass.discussion, "brief":pass.brief,
             "world":world, "access":access, "models":app.models,
+            "reports":access == Access::Auto && app.models.len() >= 2,
         }),
     )
     .await?;
@@ -154,7 +213,7 @@ async fn consult(
             Message::Model { .. }
                 | Message::Guard
                 | Message::Result {
-                    outcome: Outcome::Answer { .. },
+                    outcome: Outcome::Answer { .. } | Outcome::Report { .. },
                     ..
                 }
         ) {
@@ -170,11 +229,7 @@ async fn consult(
                     .filter(|c| !c.is_control())
                     .take(700)
                     .collect();
-                runner.message = format!("Task #{} · {text}", pass.id);
-                if runner.log.len() >= 64 {
-                    runner.log.remove(0);
-                }
-                runner.log.push(text);
+                runner.stage(pass.id, text);
             }
             Message::Model { slot, brief } => {
                 calls += 1;
@@ -266,13 +321,18 @@ fn contract(planning: bool) -> Result<String> {
     Ok(text)
 }
 
+pub(super) enum Delivery {
+    Answer(live_world::Answer),
+    Report(live_world::Answer),
+}
+
 pub(super) async fn work(
     app: &App,
     mut pass: board::Pass,
     access: Access,
     world: Option<&characters::WorldView>,
     progress: Arc<live_world::Progress>,
-) -> Result<ControlFlow<board::Interruption, live_world::Answer>> {
+) -> Result<ControlFlow<board::Interruption, Delivery>> {
     // A brief uses one crew round, without library access or a publisher.
     if pass.planning || pass.brief.is_some() {
         let instructions = contract(pass.planning)?;
@@ -284,9 +344,9 @@ pub(super) async fn work(
             app.runner.lock().await.message = format!("Drafting brief for #{}", pass.id);
             pass.question.prompt = format!("{instructions}\n{data}\nWorld facts: {}", json!(world));
             let engine = live_world::engine(app.registry.clone(), &app.dir, &app.traces);
-            return Ok(Continue(
+            return Ok(Continue(Delivery::Answer(
                 live_world::ask(engine, &app.models, pass.question, progress).await?,
-            ));
+            )));
         }
         pass.question.prompt = format!("{instructions}\n{data}");
     }
@@ -295,35 +355,29 @@ pub(super) async fn work(
         let root = checkout().context("World library unavailable.")?;
         match consult(app, &root, &mut pass, access, world).await? {
             Break(reason) => return Ok(Break(reason)),
+            Continue(Outcome::Report { text, crew }) => {
+                let answer = crew.delivery(access, &app.models, pass.question, text)?;
+                return Ok(Continue(Delivery::Report(answer)));
+            }
             Continue(Outcome::Published {
                 url,
                 focus,
                 test,
-                reviewer,
-                authors,
+                crew,
                 citations,
             }) => {
                 let number = url
                     .strip_prefix("https://github.com/red-dra/clelie/pull/")
                     .context("Unexpected pull request destination")?
                     .parse::<u64>()?;
-                ensure!(
-                    access == Access::Auto
-                        && number > 0
-                        && !authors.is_empty()
-                        && !authors.contains(&reviewer),
-                    "Unverified review"
-                );
+                ensure!(number > 0, "Unexpected pull request number");
                 let text = format!(
-                    "## [PR #{number} · Ready for review]({url})\n\n{focus}\n\n- Authors · {}\n- Independent review · {reviewer}\n- Passed · {test}\n\nAwaiting your approval and merge.{}",
-                    authors.join(", "), references(citations)
+                    "## [PR #{number} · Ready for review]({url})\n\n{focus}\n\n- Authors · {}\n- Independent review · {}\n- Passed · {test}\n\nAwaiting your approval and merge.{}",
+                    crew.authors.join(", "), crew.reviewer, references(citations)
                 );
-                return Ok(Continue(live_world::Answer {
-                    question: pass.question.with_pull(number),
-                    author: authors[0].clone(),
-                    peers: authors.into_iter().skip(1).chain([reviewer]).collect(),
-                    text,
-                }));
+                let answer =
+                    crew.delivery(access, &app.models, pass.question.with_pull(number), text)?;
+                return Ok(Continue(Delivery::Answer(answer)));
             }
             Continue(Outcome::Answer {
                 research,
@@ -353,5 +407,5 @@ pub(super) async fn work(
     let engine = live_world::engine(app.registry.clone(), &app.dir, &app.traces);
     let mut answer = live_world::ask(engine, &app.models, pass.question, progress).await?;
     answer.text.push_str(&references_text);
-    Ok(Continue(answer))
+    Ok(Continue(Delivery::Answer(answer)))
 }

@@ -129,6 +129,17 @@ async function main() {
         }
     if (!taskPlan && input.includes('Explain release and player inputs'))
       delta.content = 'Research\rRelease\r\nPlayer\u0000 inputs\u001b\u007f\u0081'
+    if (input.includes('Write the requested Markdown report'))
+      delta.content = JSON.stringify({
+        markdown:
+          '# Movement study\r\n\r\nVerified controls for ' +
+          JSON.parse(input.split('\n').at(-1)).goal,
+      })
+    if (input.includes('Adversarially review the complete Markdown report'))
+      delta.content = JSON.stringify({
+        approve: input.includes('Verified controls') && input.includes('**World library**'),
+        finding: 'Checked movement evidence',
+      })
     res.writeHead(200, { 'Content-Type': 'text/event-stream' })
     if (input.endsWith('Player: chat during setup')) {
       res.write(

@@ -22,7 +22,12 @@ function displayFile(content, file) {
       content.append(
         node(
           'h3',
-          data.focus || (data.action === 'research' ? 'Source lookup' : 'Answer the task'),
+          data.focus ||
+            (data.action === 'report'
+              ? 'Prepare a report PR'
+              : data.action === 'research'
+                ? 'Source lookup'
+                : 'Answer the task'),
         ),
       )
       if (data.planner) content.append(node('p', 'Planned by ' + data.planner))
@@ -226,6 +231,7 @@ export class TaskWorkspace {
       steps.replaceChildren()
       body.replaceChildren()
       delivery.replaceChildren()
+      delete delivery.dataset.reply
       note.textContent = 'Loading…'
       try {
         const pass = Number(menu.value)
@@ -246,8 +252,9 @@ export class TaskWorkspace {
             body.append(content)
             displayFile(content, file)
             delivery.replaceChildren()
+            delete delivery.dataset.reply
             if (file.stage === '05-delivery' && result.delivery)
-              this.delivery(delivery, result.delivery, item.id, pass)
+              this.delivery(delivery, result.delivery)
           }
           steps.append(tab)
         }
@@ -260,8 +267,10 @@ export class TaskWorkspace {
     load()
   }
 
-  delivery(container, result, task, pass) {
+  delivery(container, result) {
     const repo = 'https://github.com/red-dra/clelie'
+    container.replaceChildren()
+    container.dataset.reply = result.reply
     if (result.pull) {
       const link = (text, path) => {
         const a = node('a', text)
@@ -271,41 +280,10 @@ export class TaskWorkspace {
         container.append(a)
       }
       const pr = '/pull/' + result.pull
-      link('Open PR #' + result.pull + ' ↗', pr)
+      link('View PR #' + result.pull + ' ↗', pr)
       if (result.commit)
         link('Commit ' + result.commit.slice(0, 7) + ' ↗', '/commit/' + result.commit)
       else link('View commits ↗', pr + '/commits')
-      return
-    }
-    if (!this.board.data.library || !result.reply) return
-    const publish = node('button', 'Commit report & open PR')
-    publish.id = 'publishReport'
-    publish.className = 'primary'
-    const status = node(
-      'p',
-      'Check the report above for private details. Only this Markdown goes to red-dra/clelie for review. No game code changes.',
-    )
-    status.setAttribute('role', 'status')
-    container.append(status, publish)
-    publish.onclick = async () => {
-      publish.disabled = true
-      status.textContent = 'Committing the report and verifying the pull request…'
-      try {
-        const receipt = await this.board.inspect({
-          op: 'publish_report',
-          task,
-          pass,
-          reply: result.reply,
-        })
-        Object.assign(result, { pull: receipt.pull, commit: receipt.commit })
-        this.board.sync()
-        if (!publish.isConnected) return
-        container.replaceChildren()
-        this.delivery(container, receipt, task, pass)
-      } catch (error) {
-        status.textContent = error.message
-        publish.disabled = false
-      }
     }
   }
 }

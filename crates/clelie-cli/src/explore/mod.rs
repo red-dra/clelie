@@ -111,11 +111,6 @@ enum Command {
         task: u64,
         pass: u64,
     },
-    PublishReport {
-        task: u64,
-        pass: u64,
-        reply: u64,
-    },
     Decide {
         task: u64,
         revision: u64,
@@ -300,15 +295,6 @@ impl App {
                 return workspace::draft(&self.dir, task, revision)
             }
             Command::Files { task, pass } => return workspace::files(&self.dir, task, pass),
-            Command::PublishReport { task, pass, reply } => {
-                let dir = self.dir.clone();
-                // Once explicitly submitted, finish recording GitHub's receipt
-                // even if the owner reloads or closes the review panel.
-                return tokio::spawn(async move {
-                    library::publish_report(&dir, task, pass, reply).await
-                })
-                .await?;
-            }
             Command::Decide {
                 task,
                 revision,

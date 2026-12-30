@@ -53,11 +53,7 @@ async function post(command, endpoint, signal) {
     signal: ['talk', 'character', 'design'].includes(command.op)
       ? signal
       : AbortSignal.timeout(
-          ['chatgpt', 'publish_report'].includes(command.op)
-            ? 470000
-            : command.op === 'share'
-              ? 36000
-              : 8000,
+          command.op === 'chatgpt' ? 470000 : command.op === 'share' ? 36000 : 8000,
         ),
   })
   if (!response.ok) throw new Error('World server disconnected')
@@ -520,8 +516,7 @@ class ModelActivity {
       '#' + id + ' · ' + [item.author, ...item.peers].join(' + ') + ' · Pass ' + item.passes
     $('subject').textContent = item.text
     renderMarkdown($('answer'), item.result)
-    if (item.delivery)
-      this.board.workspace.delivery($('workDelivery'), item.delivery, id, item.passes)
+    if (item.delivery) this.board.workspace.delivery($('workDelivery'), item.delivery)
     addProposalControl(item)
     $('returnBoard').onclick = () => this.board.show()
     if (window.isles.studio) {
@@ -560,6 +555,15 @@ class ModelActivity {
     if (signature === this.signature) return
     this.signature = signature
     modelOutputs.splice(0, modelOutputs.length, ...latest)
+    // A report is saved before GitHub replies. Update an already-open
+    // delivery only if it still displays this exact pass.
+    const panel = $('workDelivery')
+    if (panel?.dataset.reply) {
+      const receipt = latest.find(
+        (i) => String(i.delivery?.reply) === panel.dataset.reply,
+      )?.delivery
+      if (receipt?.pull) this.board.workspace.delivery(panel, receipt)
+    }
     if (previous) {
       const seen = new Set(previous.items.map((item) => item.last_pass))
       for (const item of latest.slice().reverse()) {
@@ -781,9 +785,9 @@ export class TaskBoard {
         : access === 'research' || b.models.length < 2
           ? 'Read merged code and release notes. ' +
             (access === 'auto'
-              ? 'Select two models for code PRs.'
-              : 'The crew only reads. You can publish a report from View output.')
-          : 'Questions get answers. For game changes, the crew can open one ready PR per pass after independent review and tests.'
+              ? 'Select at least two models to write and independently review PRs.'
+              : 'Read only. Reports stay in this world.')
+          : 'The crew automatically commits reviewed game changes or reports and opens one ready PR per pass when appropriate. You decide what to merge. Questions stay local.'
     const log = b.log || []
     $('taskLog').hidden = !log.length
     const list = $('taskLog').querySelector('ol')

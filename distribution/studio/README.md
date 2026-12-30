@@ -17,8 +17,9 @@ brief checkpoint is separate from independent code review and PR approval.
    needed for an author and a separate reviewer. Tasks can use selected models
    before they choose their characters.
 2. In **Tasks**, enter a goal, choose **One-time** or **Permanent** and check
-   the access setting. It applies to the entire run. **Auto** allows code
-   changes and ready PRs when appropriate. **Research** allows library reads.
+   the access setting. It applies to the entire run. **Auto** lets models
+   commit and open ready PRs for reviewed game changes and written reports.
+   **Research** allows library reads and keeps the results off GitHub.
    **Answers** uses the ordinary discussion worker without GitHub access.
 3. Assign and run the task, or save it and choose a pass budget. The crew
    can open at most one PR per pass. Repeating until stopped can use paid
@@ -31,11 +32,11 @@ brief checkpoint is separate from independent code review and PR approval.
    publication adds a PR badge. These badges stay on the task after later
    passes and restarts. A merge becomes available for research on the next
    pass. Rebuilding and releasing the game are separate steps.
-6. For a completed answer without a PR, you can submit the report yourself
-   through **View output → Commit report & open PR**. Use **Work files → Delivery**
-   for a previous pass. Review the Markdown for private information first.
-   This action sends only the final report, including any citations or source
-   snippets in that report. It makes no model calls and leaves game code alone.
+6. For a document, assign a goal such as “Write a movement controls report
+   for the game repository.” The crew can draft it, revise it after review,
+   and submit the final Markdown automatically. **View output** and
+   **Work files → Delivery** show verified links. A report can include
+   citations or source excerpts. Use a read-only setting for sensitive work.
 
 ## Maintainer setup
 
@@ -131,11 +132,14 @@ private repository ID and main revision, writes a fresh `crew/` branch and
 checks the resulting PR's open and ready state, repository, base, branch
 and commit. The signed-in GitHub account is the author.
 
-For reports, the publisher reads the selected answer from the private journal.
-The document goes to `docs/research/<content-id>.md`. The same report uses
-the same branch on retry. Recovery checks the single added file and its exact
-contents before using an existing commit. The saved receipt belongs to the
-original pass. It does not advance the queue or replace the crew's discussion.
+For reports, the worker saves the independently reviewed Markdown in the
+private journal and rechecks the pass before writing. The document goes to
+`docs/research/<content-id>.md`. If the response is lost, the publisher can
+recover once using the same branch and base. It checks the single added file
+and exact contents before reusing a commit. Only a verified receipt adds
+links to the saved pass. If GitHub fails, check **Pass activity**. The local
+report stays available. Questions, failed reviews and blocked implementation
+attempts stay off GitHub. Earlier answers are never published retroactively.
 
 **Read the entire diff before running changes in a real game.** Inspect
 data access and compatibility, test with isolated accounts, and check
