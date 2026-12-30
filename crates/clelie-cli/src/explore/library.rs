@@ -314,13 +314,10 @@ pub(super) async fn work(
                         && !authors.contains(&reviewer),
                     "Unverified review"
                 );
-                let mut text = format!(
+                let text = format!(
                     "## [PR #{number} · Ready for review]({url})\n\n{focus}\n\n- Authors · {}\n- Independent review · {reviewer}\n- Passed · {test}\n\nAwaiting your approval and merge.{}",
                     authors.join(", "), references(citations)
                 );
-                // Preserve the verified link even with an older helper whose
-                // description includes control characters the journal rejects.
-                text.retain(|ch| ch == '\n' || !ch.is_control());
                 return Ok(Continue(live_world::Answer {
                     question: pass.question.with_pull(number),
                     author: authors[0].clone(),

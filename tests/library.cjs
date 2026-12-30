@@ -70,6 +70,15 @@ exports.verify = async (browser, host, d, requests) => {
       .waitFor({ state: 'attached' })
     assert(requests.some((r) => r.includes('Release example') && r.includes('KeyD')))
     assert.match(await page.locator('#tasks article').first().textContent(), /World library/)
+    const report = fs.readFileSync(
+      d + '/library-world/workspaces/task-2/pass-1/05-delivery/output/result.md',
+      'utf8',
+    )
+    assert.match(report, /Research\nRelease\nPlayer inputs\n\n\*\*World library\*\*/)
+    assert.doesNotMatch(report, /[\x00-\x09\x0b-\x1f\x7f-\x9f]/)
+    console.log(
+      'PASS a research answer with stray controls saves as readable Markdown with citations',
+    )
     assert.equal(
       fs
         .readFileSync(d + '/writes', 'utf8')

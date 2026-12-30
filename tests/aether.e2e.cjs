@@ -127,6 +127,8 @@ async function main() {
               ? text + '\n\n' + '```' + 'python\nprint("Hello")\n' + '```'
               : text,
         }
+    if (!taskPlan && input.includes('Explain release and player inputs'))
+      delta.content = 'Research\rRelease\r\nPlayer\u0000 inputs\u001b\u007f\u0081'
     res.writeHead(200, { 'Content-Type': 'text/event-stream' })
     if (input.endsWith('Player: chat during setup')) {
       res.write(

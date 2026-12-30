@@ -429,7 +429,10 @@ impl Question {
         }
         ensure!(self.thread.iter().all(|(id, original)| journal.state.events.get(*id as usize) == Some(original)),
             "The thread changed. Refresh before asking again.");
-        let text = text.trim().replace('\t', "    ").replace("\r\n", "\n");
+        // Normalize all provider output once before journal validation and
+        // workspace export. Human input and journal replay stay strict.
+        let mut text = text.trim().replace('\t', "    ").replace("\r\n", "\n").replace('\r', "\n");
+        text.retain(|ch| ch == '\n' || !ch.is_control());
         if let Some((task, _)) = self.reservation {
             let item = &journal.state.tasks[&task];
             if self.planning {
@@ -597,6 +600,33 @@ mod tests {
         assert!(remember_reply(&dir, second).is_err());
         assert!(snapshot(&dir)?.events[answer as usize].1.contains("chosen with peer"));
         std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn model_output_normalizes_controls_before_journal_and_export() -> Result<()> {
+        let dir = temp_dir();
+        let raw = "  Day\r\nNight\rDawn\t🌅\u{0}\u{1b}\u{7f}\u{80}\u{9f}  ";
+        let expected = "Day\nNight\nDawn    🌅";
+        let post = post_silent(&dir, "Question".into())?;
+        let reply = question(&dir, Some(post))?.publish(&dir, "a".into(), vec![], raw)?;
+        assert!(snapshot(&dir)?.events[reply as usize].1.ends_with(expected));
+        for (task, pull) in [(1, None), (2, Some(42))] {
+            board::add(&dir, "Research".into(), Mode::Once)?;
+            let mut question = board::claim(&dir, false)?.unwrap().question;
+            if let Some(number) = pull {
+                question = question.with_pull(number);
+            }
+            question.publish(&dir, "a".into(), vec![], raw)?;
+            let item = &board::list(&dir)?[(task - 1) as usize];
+            assert_eq!(item.result.as_deref(), Some(expected));
+            assert_eq!(item.pulls, pull.into_iter().collect::<Vec<_>>());
+            let file = dir.join(format!("workspaces/task-{task}/pass-1/05-delivery/output/result.md"));
+            assert_eq!(fs::read_to_string(file)?, expected);
+        }
+        assert!(question(&dir, Some(post))?.publish(&dir, "a".into(), vec![], "\u{1b}\u{0}").is_err());
+        assert!(post_silent(&dir, "Invalid\u{0}post".into()).is_err());
+        fs::remove_dir_all(dir)?;
         Ok(())
     }
 
