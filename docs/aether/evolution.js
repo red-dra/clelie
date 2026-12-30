@@ -129,34 +129,80 @@ export class Evolution {
     // independent of the island's position in the circular route.
     const required = c.chain ? c.next : i
     const step = c.chain + 1
-    const hint = (id) => {
+    const siteInfo = (id) => {
       const job = sites[id].job
       const island = esc(label(id))
-      if (!job) return island + ' · Build a structure first'
+      if (!job) return { island, job: null, name: '', action: '', status: 'Open plot' }
       const design = c.designs[id]
-      const name = esc(design?.name || job.plan.name)
-      const action = esc(design?.action || job.plan.action)
-      const wait = job.phase === 4 ? '' : 'Finish building, then '
-      return island + ' · ' + name + ' · ' + wait + action
+      const name = esc(design?.name || job.title || job.plan.name)
+      const action = esc(design?.action || job.plan?.action || 'Activate')
+      const status = job.phase === 4 ? 'Online' : job.phase === -1 ? 'Queued' : 'Under construction'
+      return { island, job, name, action, status }
+    }
+    const hint = (id) => {
+      const info = siteInfo(id)
+      if (!info.job) return info.island + ' · Build a structure first'
+      const actionLabel = info.job.phase === 4 ? ' · Action: ' : ' · Action when online: '
+      return info.island + ' · ' + info.name + ' · ' + info.status + actionLabel + info.action
+    }
+    const requiredHint = (id) => {
+      const info = siteInfo(id)
+      const here = id === i ? ' (this island)' : ''
+      if (!info.job) return info.island + here + ' · Open plot'
+      return info.island + here + ' · ' + info.name + ' · ' + info.status
+    }
+    const actionHint = (id) => {
+      const info = siteInfo(id)
+      if (!info.job) return 'Build a structure first'
+      return info.job.phase === 4
+        ? info.action
+        : info.action + ' (' + info.status.toLowerCase() + ' — available when online)'
     }
     const text = d
       ? `<b>${esc(d.name)}</b> · by ${esc(d.author)}<br>Powers ${esc(label(d.link))}. ${esc(links[d.effect])}`
       : ''
+    const ordered = route.map((_, k) => route[(route.indexOf(i) + k) % route.length])
+    const ready = !c.chain && j.phase < 4 ? ordered.find((id) => sites[id]?.job?.phase === 4) : undefined
+    const jump = required !== i ? required : (ready ?? null)
     let follow = ''
     if (required === i) {
       follow = step === route.length
-        ? '<div>This action completes the aurora circuit.</div>'
+        ? `<div>${j.phase === 4 ? 'This' : 'Once online, this'} action completes the aurora circuit.</div>`
         : `<div>Then head to ${hint(destination)}</div>`
-    } else if (j.phase === 4) {
-      follow = `<div class="circuit-reset">Using this site restarts your circuit. You’ll lose ${c.chain}/${route.length} progress.</div>`
+      if (ready !== undefined) {
+        const readyText = ready === destination ? siteInfo(ready).island + ' is already online' : hint(ready)
+        follow += `<div>Any online island can start now — ${readyText}.</div>`
+      }
+    } else {
+      const reqInfo = siteInfo(required)
+      const afterRequired = route[(route.indexOf(required) + 1) % route.length]
+      follow = step === route.length
+        ? `<div>${reqInfo.job?.phase === 4 ? 'Activating' : 'Once online, activating'} ${reqInfo.island} completes the aurora circuit.</div>`
+        : `<div>After ${reqInfo.island}, head to ${hint(afterRequired)}</div>`
+      if (j.phase === 4) {
+        follow += `<div class="circuit-reset">Using this site restarts your circuit. You’ll lose ${c.chain}/${route.length} progress.</div>`
+      }
+    }
+    if (jump !== null) {
+      const jumpInfo = siteInfo(jump)
+      follow += `<div><button type="button" id="go-next">${jumpInfo.job ? 'View' : 'Build at'} ${jumpInfo.island}</button></div>`
     }
     $('visit').insertAdjacentHTML(
       'beforebegin',
       `<div class="relay">${text}
       <div>${esc(label(i))} · ${c.charge[i]} energy → ${esc(label(destination))}</div>
-      <div class="next-circuit"><b>Step ${step} of ${route.length}</b> · ${hint(required)}</div>
+      <div class="next-circuit"><b>Step ${step} of ${route.length}</b> · ${c.chain ? 'Next required island' : 'Start the circuit at'}: ${requiredHint(required)}<br>${c.chain ? 'Next action needed' : 'Action to start'}: ${actionHint(required)}</div>
       ${follow}</div>`,
     )
+    const goNext = jump !== null && $('go-next')
+    if (goNext) {
+      goNext.onclick = () => {
+        const nextSite = sites[jump]
+        if (nextSite?.job) inspect(nextSite.job)
+        else nextSite?.el?.click?.()
+      }
+    }
+    if (j.phase === 4 && !d && j.plan?.action) $('visit').textContent = j.plan.action
     if (d && j.phase === 4) {
       $('visit').textContent = d.action
       if (d.awake)
