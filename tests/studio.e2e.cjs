@@ -17,6 +17,7 @@ async function test() {
   const uploads = []
   let offline = true
   let stale = true
+  let interrupted = false
   const source = manualSource()
   const { server, url } = await launch(
     (proposal, _, beforeWrite) => {
@@ -29,6 +30,10 @@ async function test() {
         throw Object.assign(Error('Stale main'), { stale: true })
       }
       beforeWrite()
+      if (interrupted) {
+        interrupted = false
+        throw Error('Remote write interrupted')
+      }
       uploads.push(proposal)
       return 'https://github.com/red-dra/clelie/pull/31'
     },
@@ -75,7 +80,8 @@ async function test() {
             if(text.includes('Adjust the dawn fog') && !text.includes('Propose a JavaScript')) return {message:{content:'Check the sunrise palette.'}}
             const proposal=text.includes('Propose a JavaScript')
             if(proposal)calls.push(text)
-            const change=text.includes('Improve dawn contrast')?{find:'0x00aabb',replace:'0xaa00ee'}:model==='a'?{find:'0xf0bdca',replace:'0xabaabb'}:model==='b'?{find:'missing anchor',replace:'no match'}:{find:'0xabaabb',replace:'0x00aabb'}
+            const fog=text.includes('0x776655')?'0x776655':'0xf0bdca'
+            const change=text.includes('Improve dawn contrast')?{find:'0x00aabb',replace:'0xaa00ee'}:model==='a'?{find:fog,replace:'0xabaabb'}:model==='b'?{find:'missing anchor',replace:'no match'}:{find:'0xabaabb',replace:'0x00aabb'}
             return {message:{content:JSON.stringify(proposal?{edits:[change]}:{name:'Nova '+model,bio:'Hi',look:'fox',color:'#ff0088'})}}
           }
         }}`,
@@ -168,10 +174,30 @@ async function test() {
     assert(await game.isVisible('#reviewCode'))
     await game.click('#reviewCode')
     await game.locator('#draftProgress').filter({ hasText: 'Received on your Mac' }).waitFor()
+    assert.match(await review.textContent('#diff'), /\/\/ after-discard/)
+    interrupted = true
+    source.revision = 'after-interrupt'
+    await review.click('#submit')
+    await review.locator('#status').filter({ hasText: 'Remote write interrupted' }).waitFor()
+    await game.waitForFunction(() => window.isles.studio.original.includes('// after-interrupt'))
+    assert(await review.isDisabled('#submit'))
+    await sendDraft()
+    await game.locator('#draftProgress').filter({ hasText: 'Received on your Mac' }).waitFor()
+    assert.match(await review.textContent('#diff'), /\/\/ after-interrupt/)
+    stale = true
+    source.latest = () => 'conflict'
+    await review.click('#submit')
+    await review.locator('#status').filter({ hasText: 'Could not reapply' }).waitFor()
+    assert.match(await review.textContent('#diff'), /\/\/ after-interrupt/)
+    await review.click('#discard')
+    await game.waitForFunction(() => window.isles.studio.original.includes('// conflict'))
+    await sendDraft()
+    await game.locator('#draftProgress').filter({ hasText: 'Received on your Mac' }).waitFor()
     await review.reload()
     await review.waitForSelector('#review:visible')
     assert.match(await review.textContent('#diff'), /0xaa00ee/)
-    assert.match(await review.textContent('#diff'), /\/\/ after-discard/)
+    assert.match(await review.textContent('#diff'), /\/\/ conflict/)
+    assert.match(await review.textContent('#diff'), /0x776655/)
     assert.equal(uploads.length, 1)
     await game.evaluate(() => {
       window.holdDesign = true
@@ -203,7 +229,7 @@ async function test() {
     )
     assert.deepEqual(errors, [])
     console.log(
-      'PASS repeated proposal receipts, preflight retry, same-tab rebase, pending recovery, Puter stop and fatal errors, independent review and mock ready PR',
+      'PASS repeated receipts, preflight retry, same-tab recovery after interrupted write and conflicting rebase, pending recovery, Puter stop and fatal errors, independent review and mock ready PR',
     )
   } finally {
     server.close()

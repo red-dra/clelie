@@ -69,7 +69,8 @@ if (localHost) {
 let manualBusy = false
 function manualLock(busy) {
   manualBusy = busy
-  for (const id of ['launch', 'mac', 'submit', 'discard']) el(id).disabled = busy
+  for (const id of ['launch', 'mac']) el(id).disabled = busy
+  for (const id of ['submit', 'discard']) el(id).disabled = busy || !draft
 }
 function displayDiff(result) {
   draft = result.id
@@ -82,7 +83,6 @@ function displayDiff(result) {
   }
   el('file').textContent = result.file
   el('review').hidden = false
-  el('submit').disabled = false
 }
 const pending = await api('pending', {})
 if (pending) {
@@ -142,12 +142,10 @@ async function resolveDiff(path) {
   manualLock(true)
   const submit = path === 'submit'
   status(submit ? 'Opening a ready PR on GitHub…' : 'Discarding diff…')
-  let retry = false
   let refresh = false
   try {
     const result = await api(path, { id: draft })
     draft = null
-    refresh = true
     el('review').hidden = true
     if (submit) el('status').replaceChildren(prLink(result.url, 'Review PR on GitHub ↗'))
     else status('Diff discarded. You can send another proposal from the paired game.')
@@ -159,7 +157,6 @@ async function resolveDiff(path) {
       if (saved) {
         displayDiff(saved)
         refresh = true
-        retry = true
         status('Recovered a pending diff. Inspect it before submitting.')
         return
       }
@@ -168,16 +165,16 @@ async function resolveDiff(path) {
       displayDiff(e.updated)
       refresh = true
     }
-    retry = !submit || e.retryable === true
+    const retry = !submit || e.retryable === true
     status(
       e.message +
         (retry
           ? ' Your diff is available for review.'
-          : ' Check GitHub and reload the review tab before trying another submission.'),
+          : ' Check GitHub before sending another proposal. This submission cannot be retried.'),
     )
     if (!retry) draft = null
   } finally {
-    if (refresh) {
+    if (refresh || !draft) {
       try {
         await syncSection()
       } catch (error) {
@@ -185,8 +182,6 @@ async function resolveDiff(path) {
       }
     }
     manualLock(false)
-    el('submit').disabled = !retry
-    el('discard').disabled = !draft
   }
 }
 el('submit').onclick = () => resolveDiff('submit')

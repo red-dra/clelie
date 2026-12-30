@@ -21,8 +21,10 @@ export async function launch(publish = submit, localHost = null, available, sour
   let submitting = false
   const root = '/' + randomUUID() + '/'
   let snapshot, proposal, edits, origin, local, base
-  const clear = () => {
-    proposal = edits = snapshot = null
+  const consumeReview = () => {
+    // Spending an id must not disconnect the paired editor. A new draft
+    // can still use its source if the remote write cannot be confirmed.
+    proposal = edits = null
   }
   const preview = () => ({ id: proposal.id, diff: proposal.diff, file: snapshot.path })
   const server = createServer(async (req, res) => {
@@ -97,7 +99,7 @@ export async function launch(publish = submit, localHost = null, available, sour
       if (path === 'pending')
         return reply(200, proposal ? { ...preview(), area: snapshot.area } : null)
       if (path === 'discard' && proposal && proposal.id === data.id) {
-        clear()
+        consumeReview()
         return reply(200, {})
       }
       if (path === 'submit' && proposal && proposal.id === data.id) {
@@ -108,16 +110,18 @@ export async function launch(publish = submit, localHost = null, available, sour
         try {
           // Consume the id immediately before the first remote write. An
           // ambiguous response after that boundary must never enable replay.
-          const url = await publish(accepted, undefined, clear)
-          clear()
+          const url = await publish(accepted, undefined, consumeReview)
+          consumeReview()
           return reply(200, { url })
         } catch (error) {
           if (proposal && error.stale) {
             try {
               const latest = source.select(snapshot.area, await source.latest())
-              const updated = review(latest, edits)
+              // Remember the fetched base even if these edits conflict. Keep
+              // the pending snapshot intact until reapplication succeeds.
               local = source.local()
               base = latest.base
+              const updated = review(latest, edits)
               snapshot = latest
               proposal = updated
               return reply(409, {

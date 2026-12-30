@@ -4,11 +4,11 @@ import { areas, revise, sectionLimit, ProposalRound } from '../docs/aether/propo
 import { selectArea, review, submit, availableAreas } from '../distribution/studio/review.mjs'
 import { launch } from '../distribution/studio/server.mjs'
 import { manualSource } from './manual-source.mjs'
-import { WorldLibrary } from '../distribution/studio/library.mjs'
 import { hostCall } from '../docs/aether/calls.js'
 
 import { Automation } from '../distribution/studio/automation.mjs'
 import { checkScope, validate } from '../distribution/studio/validate.mjs'
+import { checkSceneAccess } from '../distribution/studio/scene-access.mjs'
 
 const edits = [
   [{ find: '0xf0bdca', replace: '0xffaabb' }],
@@ -40,14 +40,15 @@ test('manual review limits edits to one section and checks syntax without execut
 
 test('game scope distinguishes local scene objects from browser globals', () => {
   const sky = selectArea('sky')
-  const edit = (code) => review(sky, [[{ find: '  sky() {', replace: '  sky() {\n    ' + code }]])
+  const sceneEdit = (code) =>
+    review(sky, [[{ find: '  sky() {', replace: '  sky() {\n    ' + code }]])
   for (const code of [
     'const top = this.forms.box(); top.position.y = 2',
     'const mesh = this.sun; const group = mesh.parent',
     'const palette = { dawn: 42 }; const tint = palette["dawn"]',
     "const obj = {key: 5}; const x = obj['key']",
   ])
-    assert.doesNotThrow(() => edit(code))
+    assert.doesNotThrow(() => sceneEdit(code))
   for (const code of [
     'parent.frames',
     'top.name',
@@ -59,7 +60,56 @@ test('game scope distinguishes local scene objects from browser globals', () => 
     '{ const top = {}; } top.name',
     'const msg = "const top = {}"; top.name',
   ])
-    assert.throws(() => edit(code), /capability/)
+    assert.throws(() => sceneEdit(code), /capability/)
+})
+
+function sceneSnippet(code) {
+  const start = 'class View { sky() {\n'
+  checkSceneAccess(start + code + '\n} }', start.length, code.length)
+}
+
+test('numeric scene indices allow quoted tests and search arguments without allowing built keys', () => {
+  for (const code of [
+    "shades[lighting === 'night' ? 0 : 1]",
+    "items[order.indexOf('dawn')]",
+    "items[order.lastIndexOf('dawn') + 1]",
+    "items[0 /* 'first' */]",
+    "const k = order.indexOf('dawn'); items[k]",
+  ])
+    assert.doesNotThrow(() => sceneSnippet(code), code)
+  for (const code of [
+    "const obj = {}; const k = 'a' + 'b'; obj[k]",
+    "const obj = {}; const k = 'a' + 'b'; const alias = k; obj[alias]",
+    "const obj = {}; obj[true ? 1 : 'a' + 'b']",
+    'items[order.indexOf(top.name)]',
+    "items[parent.name === 'night' ? 0 : 1]",
+  ])
+    assert.throws(() => sceneSnippet(code), /capability/, code)
+})
+
+test('loop, catch and destructured locals stay in their lexical scopes', () => {
+  for (const code of [
+    'for (let top = 0; top < 2; top++) { lights[top].visible = true }',
+    "for (const palette of palettes) { paint(palette['dawn']) }",
+    'for (const parent in meshes) { draw(parent) }',
+    'try { draw() } catch (parent) { log(parent) }',
+    'try { draw() } catch ({ detail: top }) { log(top) }',
+    'const { parent } = mesh; parent.add(mesh)',
+    "const { color: [palette, ...top] } = mesh; paint(palette['dawn'], top.length)",
+    'const f = (top = 0, {parent} = mesh) => top + parent.position.y',
+    'const f = (...top) => top.length',
+  ])
+    assert.doesNotThrow(() => sceneSnippet(code), code)
+  for (const code of [
+    'for (let top = 0; top < 2; top++) {} top.name',
+    'for (const { parent } of meshes) {} parent.name',
+    'try { draw() } catch (parent) {} parent.name',
+    'const { parent: other } = mesh; parent.name',
+    'const { [top.name]: value } = mesh',
+    'const f = (top = parent) => top',
+    'const f = (top = 0) => top; top.name',
+  ])
+    assert.throws(() => sceneSnippet(code), /capability/, code)
 })
 
 test('a reviewed local palette and mesh parent lookup pass the scene smoke test', () => {
@@ -71,7 +121,12 @@ test('a reviewed local palette and mesh parent lookup pass the scene smoke test'
         'scene.add(this.dome)',
         '    const top = this.dome',
         '    const palette = { dawn: 0.05 }',
-        "    if (top.parent === scene) top.position.y = palette['dawn']",
+        "    const order = ['dawn', 'night']",
+        "    const shades = [palette['dawn'], 0.2]",
+        '    for (const { parent } of [top]) {',
+        "      const lighting = order[order.indexOf('dawn')]",
+        "      if (parent === scene) top.position.y = shades[lighting === 'night' ? 1 : 0]",
+        '    }',
       ].join('\n'),
     },
   ]
@@ -202,17 +257,10 @@ test('reject cross-origin writes, bypass, substitution and replay', async (t) =>
   assert.equal(sent, 1)
 })
 
-test('failed preflight keeps a pending diff, but an ambiguous write cannot be replayed', async (t) => {
-  t.mock.method(WorldLibrary.prototype, 'main', async () => selectArea('sky').base)
-  let attempts = 0
-  const { server, url } = await launch(async (_, __, begin) => {
-    if (++attempts === 1) throw Error('Offline')
-    if (attempts === 2) throw Object.assign(Error('Stale main'), { stale: true })
-    begin()
-    throw Error('Write interrupted')
-  })
+async function reviewHost(t, publish, source = manualSource()) {
+  const { server, url } = await launch(publish, null, undefined, source)
   t.after(() => server.close())
-  const post = async (path, data = {}) =>
+  return async (path, data = {}) =>
     (
       await fetch(url + path, {
         method: 'POST',
@@ -220,6 +268,16 @@ test('failed preflight keeps a pending diff, but an ambiguous write cannot be re
         body: JSON.stringify(data),
       })
     ).json()
+}
+
+test('failed preflight keeps a pending diff, but an ambiguous write cannot be replayed', async (t) => {
+  let attempts = 0
+  const post = await reviewHost(t, async (_, __, begin) => {
+    if (++attempts === 1) throw Error('Offline')
+    if (attempts === 2) throw Object.assign(Error('Stale main'), { stale: true })
+    begin()
+    throw Error('Write interrupted')
+  })
   await post('select', { area: 'sky' })
   const first = await post('review', { changes: edits })
   const key = { id: first.id }
@@ -234,26 +292,43 @@ test('failed preflight keeps a pending diff, but an ambiguous write cannot be re
   assert.equal((await post('submit', latest)).retryable, false)
   assert.equal(await post('pending'), null)
   assert((await post('submit', latest)).error)
+  const next = await post('review', { changes: [edits[0]] })
+  assert(next.id, next.error)
+  assert.notEqual(next.id, latest.id)
+  assert.match(next.diff, /\/\/ rebased/)
+  assert((await post('submit', latest)).error)
+  assert.equal((await post('pending')).id, next.id)
   assert.equal(attempts, 3)
+})
+
+test('a conflicting rebase preserves the old diff and selects new main after discard', async (t) => {
+  const source = manualSource()
+  source.latest = () => 'conflict'
+  const post = await reviewHost(
+    t,
+    () => {
+      throw Object.assign(Error('Stale main'), { stale: true })
+    },
+    source,
+  )
+  const read = async () => (await post('select', { area: 'sky' })).code
+  const original = await read()
+  const first = await post('review', { changes: edits })
+  const failure = await post('submit', { id: first.id })
+  assert.match(failure.error, /Could not reapply/)
+  assert.equal(failure.retryable, true)
+  assert.deepEqual(await post('pending'), { ...first, area: 'sky' })
+  assert.equal(await read(), original)
+  await post('discard', { id: first.id })
+  assert.equal(source.local(), 'initial')
+  assert.match(await read(), /\/\/ conflict/)
+  const next = await post('review', { changes: [[{ find: '0x776655', replace: '0xaaaaaa' }]] })
+  assert.match(next.diff, /0x776655/)
 })
 
 test('manual selection refreshes the same area after submit or discard but pins a pending review', async (t) => {
   const source = manualSource()
-  const { server, url } = await launch(
-    () => 'https://github.com/red-dra/clelie/pull/19',
-    null,
-    undefined,
-    source,
-  )
-  t.after(() => server.close())
-  const post = async (path, data) =>
-    (
-      await fetch(url + path, {
-        method: 'POST',
-        headers: { origin: new URL(url).origin, 'content-type': 'application/json' },
-        body: JSON.stringify(data),
-      })
-    ).json()
+  const post = await reviewHost(t, () => 'https://github.com/red-dra/clelie/pull/19', source)
   const read = async () => (await post('select', { area: 'sky' })).code
   for (const action of ['submit', 'discard']) {
     const pinned = await read()

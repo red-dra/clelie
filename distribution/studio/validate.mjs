@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { existsSync, mkdirSync, renameSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { parse } from './vendor/acorn.mjs'
+import { checkSceneAccess } from './scene-access.mjs'
 import { section } from '../../docs/aether/proposal.js'
 
 const binary = fileURLToPath(new URL('../../target/debug/clelie-studio-check', import.meta.url))
@@ -137,65 +137,6 @@ function sensitiveLines(code) {
   const sensitive =
     /\b(?:window|self|global|document|frames|opener|Reflect|constructor|__proto__|prototype|setTimeout|setInterval)\b|\\[ux]/u
   return code.split('\n').filter((line) => sensitive.test(line))
-}
-
-// Inspect syntax without evaluating the proposal. Three.js uses mesh.parent
-// and local geometry named top. Bare browser globals remain off limits.
-function checkSceneAccess(source, start, length) {
-  const end = start + length
-  const reject = () => {
-    throw Error('Game interface or capability check failed.')
-  }
-  function visit(node, locals) {
-    if (!node?.type || node.end <= start || node.start >= end) return
-    if (node.type === 'BlockStatement' || node.type === 'Program') {
-      locals = new Set(locals)
-      for (const statement of node.body) {
-        if (statement.type === 'VariableDeclaration')
-          for (const { id } of statement.declarations)
-            if (id.type === 'Identifier') locals.add(id.name)
-      }
-    } else if (node.params) {
-      locals = new Set(locals)
-      for (const param of node.params) if (param.type === 'Identifier') locals.add(param.name)
-    }
-    if (node.type === 'Property' || node.type === 'MethodDefinition') {
-      if (node.computed) visit(node.key, locals)
-      visit(node.value, locals)
-      return
-    }
-    if (node.type === 'MemberExpression') {
-      visit(node.object, locals)
-      if (!node.computed) return
-      const key = node.property
-      // Only a plain literal key on a local object gets the same treatment
-      // as dot access. Do not permit constructed strings or template lookups.
-      if (/['"\x60]/.test(source.slice(key.start, key.end))) {
-        if (
-          key.type !== 'Literal' ||
-          typeof key.value !== 'string' ||
-          !/^[a-z_$][\w$]*$/i.test(key.value) ||
-          node.object.type !== 'Identifier' ||
-          !locals.has(node.object.name)
-        )
-          reject()
-      }
-      visit(key, locals)
-      return
-    }
-    if (
-      node.type === 'Identifier' &&
-      ['parent', 'top'].includes(node.name) &&
-      !locals.has(node.name)
-    )
-      reject()
-    for (const child of Object.values(node)) {
-      if (Array.isArray(child)) {
-        for (const entry of child) visit(entry, locals)
-      } else if (child?.type) visit(child, locals)
-    }
-  }
-  visit(parse(source, { ecmaVersion: 'latest', sourceType: 'module' }), new Set())
 }
 
 export function checkScope({ snapshot, content }, approved) {

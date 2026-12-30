@@ -62,8 +62,10 @@ leaves it available for retry. If main changes, inspect the reapplied diff
 before resubmitting. The paired game receives the refreshed section for
 future drafts and keeps unsent edits. Submit and discard also refresh the
 selection from the local tracking ref when it advances.
-Once a write starts, the submission ID is spent even
-if the response is lost. Check GitHub before proposing the change again.
+If the edits conflict with main, the original diff stays available until
+you discard it. The paired game then receives the fetched source. Once a
+write starts, the submission ID is spent even if the response is lost.
+Check GitHub before sending a new proposal from the same game tab.
 
 Legacy Auto-improve reserves the crew across all its turns, including checks
 between model calls. Chat and character changes resume when it finishes.
@@ -111,8 +113,10 @@ when necessary to fit the 20,000-byte brief without cutting reviewed code.
 The local process reapplies literal edits to the fetched base, rejects
 ambiguous matches, checks syntax and section boundaries, compares signatures
 and screens for restricted browser access. These checks are heuristic.
-The local validator uses [Acorn](./vendor/acorn.mjs) to distinguish local
-scene variables and property names from browser globals. The vendored
+The [scene validator](./scene-access.mjs) uses [Acorn](./vendor/acorn.mjs)
+to distinguish local scene variables and property names from browser globals.
+It checks loop, catch and destructuring bindings and distinguishes numeric
+search results from strings used as property keys. The vendored
 module and [MIT license](./vendor/acorn.LICENSE) are the unmodified
 `dist/acorn.mjs` and `LICENSE` from `acorn@8.15.0`. No runtime install is needed.
 Manual proposals stay unexecuted. The Tasks worker also runs a smoke

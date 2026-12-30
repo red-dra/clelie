@@ -11,7 +11,10 @@ export function manualSource() {
     latest: () => 'rebased',
     select(area, base) {
       const snapshot = selectArea(area)
-      const mark = (text) => text.replace('  sky() {', '  sky() {\n    // ' + base)
+      const mark = (text) => {
+        const tagged = text.replace('  sky() {', '  sky() {\n    // ' + base)
+        return base === 'conflict' ? tagged.replace('0xf0bdca', '0x776655') : tagged
+      }
       return { ...snapshot, base, source: mark(snapshot.source), code: mark(snapshot.code) }
     },
   }
