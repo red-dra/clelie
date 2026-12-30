@@ -124,15 +124,151 @@ export class Evolution {
     const i = j.site.id,
       c = this.state,
       d = c.designs[i]
-    const destination = route[(route.indexOf(i) + 1) % 4]
+    const stopOf = (id) => {
+      const pos = route.indexOf(id)
+      return pos === -1 ? '' : ` (stop ${pos + 1}/${route.length})`
+    }
+    const hasText = (text, part) => {
+      if (!part) return true
+      const lower = text.toLowerCase()
+      return lower.includes(part.toLowerCase()) || lower.includes(esc(part).toLowerCase())
+    }
+    const sameText = (a, b) => {
+      if (!a || !b) return false
+      const left = a.toLowerCase()
+      return left === b.toLowerCase() || left === esc(b).toLowerCase()
+    }
+    const safeLabel = (id) => {
+      const raw = label(id) == null ? '' : String(label(id)).trim()
+      return /[<>]/.test(raw) ? esc(raw) : raw
+    }
+    const actionField = (obj) => {
+      if (!obj || typeof obj !== 'object') return ''
+      for (const key of ['action', 'visit', 'verb', 'use', 'cta', 'button']) {
+        if (typeof obj[key] === 'string' && obj[key].trim()) return obj[key].trim()
+      }
+      return ''
+    }
+    const samePlan = (a, b) =>
+      Boolean(
+        a &&
+          b &&
+          (a === b ||
+            (a.id != null && a.id === b.id) ||
+            (typeof a.name === 'string' &&
+              typeof b.name === 'string' &&
+              a.name.trim() &&
+              a.name.trim().toLowerCase() === b.name.trim().toLowerCase())),
+      )
+    const currentReady = !(typeof j.phase === 'number' && j.phase < 4)
+    const initialVisitText =
+      currentReady && $('visit') && typeof $('visit').textContent === 'string'
+        ? $('visit').textContent.trim()
+        : ''
+    const namesOf = (id) => {
+      const site = sites && sites[id]
+      const job = id === i ? j : site && site.job
+      const design = c.designs && c.designs[id]
+      const designName = design && typeof design.name === 'string' ? design.name.trim() : ''
+      const planName =
+        job && job.plan && typeof job.plan.name === 'string' ? job.plan.name.trim() : ''
+      const rawPlot = site && typeof site.name === 'string' ? site.name.trim() : ''
+      const dupPlot = Boolean(
+        rawPlot &&
+          Array.isArray(sites) &&
+          sites.some(
+            (s, idx) =>
+              idx !== id &&
+              s &&
+              typeof s.name === 'string' &&
+              s.name.trim().toLowerCase() === rawPlot.toLowerCase(),
+          ),
+      )
+      const plot = rawPlot ? (dupPlot ? `${rawPlot} #${id + 1}` : rawPlot) : `Island ${id + 1}`
+      return { site, job, design, designName, planName, rawPlot, dupPlot, plot }
+    }
+    const placeOf = (id) => {
+      const { designName, planName, rawPlot, dupPlot, plot } = namesOf(id)
+      const base = safeLabel(id)
+      if (!base) return esc(plot)
+      const isJustBuilding =
+        (sameText(base, designName) || sameText(base, planName)) && !sameText(base, plot)
+      const hasPlot = !dupPlot && Boolean(rawPlot) && hasText(base, plot) && !isJustBuilding
+      return hasPlot ? base : `${esc(plot)} — ${base}`
+    }
+    const targetInfo = (id) => {
+      const { site, job, design, designName, planName, plot } = namesOf(id)
+      const place = placeOf(id)
+      const base = safeLabel(id)
+      const onlyPlot = !base || sameText(base, plot)
+      const extras = []
+      if (designName && (onlyPlot || !hasText(base, designName))) extras.push(esc(designName))
+      if (
+        planName &&
+        (!designName || !hasText(designName, planName)) &&
+        (onlyPlot || !hasText(base, planName))
+      )
+        extras.push(esc(planName))
+      const name = extras.length ? ` (${extras.join(' · ')})` : ''
+      const designAction = design && typeof design.action === 'string' ? design.action.trim() : ''
+      const planAction = actionField(job && job.plan) || actionField(job)
+      const sharedVisit =
+        id === i ||
+        (Boolean(job && samePlan(job.plan, j.plan)) &&
+          !(d && typeof d.action === 'string' && initialVisitText === d.action.trim()))
+      const visitText = sharedVisit ? initialVisitText : ''
+      const rawAction = designAction || planAction || visitText
+      const underConstruction = Boolean(job && typeof job.phase === 'number' && job.phase < 4)
+      let action
+      if (site && !job) {
+        action = rawAction ? `build first, then ${esc(rawAction)}` : 'build a structure first'
+      } else if (underConstruction) {
+        action = rawAction ? `finish building, then ${esc(rawAction)}` : 'finish building first'
+      } else {
+        action = rawAction ? esc(rawAction) : 'Visit building'
+      }
+      return {
+        label: `${place}${stopOf(id)}${name}`,
+        action,
+      }
+    }
+    const destination = route[(route.indexOf(i) + 1) % route.length]
+    const currentTarget = targetInfo(i)
+    const nextTarget = targetInfo(destination)
+    const chainNext = c.chain && route.includes(c.next) ? c.next : null
+    const requiredTarget = chainNext == null ? null : targetInfo(chainNext)
+    const nextLine = requiredTarget
+      ? `Required next island: ${requiredTarget.label} · action: ${requiredTarget.action}${c.next === i ? ' (this island)' : ''}`
+      : `Next island after ${currentTarget.label}: ${nextTarget.label} · action: ${nextTarget.action}`
+    const followLine =
+      requiredTarget && chainNext === i
+        ? c.chain >= route.length - 1
+          ? `\n      <div>Then: completes the aurora circuit.</div>`
+          : `\n      <div>Then: ${nextTarget.label} · action: ${nextTarget.action}</div>`
+        : ''
+    const progress = c.chain ? ` · chain ${c.chain}/${route.length}` : ''
+    const effectText =
+      d && typeof d.effect === 'string' && Object.hasOwn(links, d.effect)
+        ? links[d.effect]
+        : ''
     const text = d
-      ? `<b>${esc(d.name)}</b> · by ${esc(d.author)}<br>Powers ${label(d.link)}. ${links[d.effect]}`
+      ? `<b>${esc(d.name)}</b> · by ${esc(d.author)}<br>Powers ${placeOf(d.link)}${stopOf(d.link)}. ${esc(effectText)}`
       : ''
+    const prevRelay = $('visit').previousElementSibling
+    if (
+      prevRelay &&
+      prevRelay.classList &&
+      typeof prevRelay.classList.contains === 'function' &&
+      prevRelay.classList.contains('relay') &&
+      typeof prevRelay.remove === 'function'
+    )
+      prevRelay.remove()
     $('visit').insertAdjacentHTML(
       'beforebegin',
       `<div class="relay">${text}
-      <div>${label(i)} · ${c.charge[i]} energy → ${label(destination)}</div>
-      ${c.chain && c.next !== i ? 'Using this site starts a new sequence.' : ''}</div>`,
+      <div>Circuit: ${placeOf(i)}${stopOf(i)} · ${c.charge[i]} energy → ${placeOf(destination)}${stopOf(destination)}${progress}</div>
+      <div class="next-circuit">${nextLine}</div>${followLine}
+      ${requiredTarget && chainNext !== i && currentReady ? `<div class="circuit-reset">Using this site starts a new sequence (resets ${c.chain}/${route.length} progress). To continue, go to ${requiredTarget.label} instead.</div>` : ''}</div>`,
     )
     if (d && j.phase === 4) {
       $('visit').textContent = d.action
