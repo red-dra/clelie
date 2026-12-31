@@ -129,6 +129,11 @@ impl OpenAiCompatProvider {
             "messages": messages,
             "stream": stream
         });
+        // Thinking-mode tool calls require replaying the provider's reasoning.
+        // Clelie only replays text and tool calls in conversation history.
+        if crate::discovery::is_deepseek_api(&self.base_url) {
+            body["thinking"] = json!({ "type": "disabled" });
+        }
         if Self::uses_max_completion_tokens(&self.base_url, &request.model) {
             body["max_completion_tokens"] = json!(request.max_tokens);
         } else {
@@ -451,6 +456,7 @@ impl ModelProvider for OpenAiCompatProvider {
                         if let Some(args) =
                             call.pointer("/function/arguments").and_then(|v| v.as_str())
                         {
+                            if !args.is_empty() { crate::idle::progress(); }
                             entry.raw_args.push_str(args);
                         }
                     }
@@ -480,5 +486,68 @@ impl ModelProvider for OpenAiCompatProvider {
             usage,
             truncated_by_max_tokens,
         })
+    }
+}
+
+#[cfg(test)]
+mod deepseek_tests {
+    use super::*;
+    use crate::discovery::{
+        is_card_ready_with_env, provider_label, synthesize_card, DEEPSEEK_MODELS,
+    };
+    use clelie_core::message::Message;
+
+    #[test]
+    fn deepseek_cards_use_only_their_own_credentials() {
+        for model in DEEPSEEK_MODELS {
+            let card = synthesize_card(&format!("deepseek/{model}")).unwrap();
+            assert_eq!(card.model_name, *model);
+            assert_eq!(provider_label(&card), "DeepSeek");
+            assert_eq!(card.base_url.as_deref(), Some("https://api.deepseek.com"));
+            let key = |name: &str| {
+                assert_eq!(name, "DEEPSEEK_API_KEY");
+                Some("fixture".to_owned())
+            };
+            assert!(!is_card_ready_with_env(&card, None, "", |_| Some(
+                " ".into()
+            )));
+            assert!(is_card_ready_with_env(&card, None, "", key));
+            assert!(crate::build_provider_with_env(&card, key).is_ok());
+            assert!(matches!(
+                crate::build_provider_with_env(&card, |_| None),
+                Err(ProviderError::MissingApiKey { env_var }) if env_var == "DEEPSEEK_API_KEY"
+            ));
+        }
+    }
+
+    #[test]
+    fn deepseek_chat_and_streaming_keep_compatible_servers_unchanged() {
+        let req = CompletionRequest {
+            model: "deepseek-flash".into(),
+            system_prefix: "Test".into(),
+            dynamic_suffix: String::new(),
+            messages: vec![Message::user("hello")],
+            tools: vec![],
+            max_tokens: 128,
+        };
+        for stream in [false, true] {
+            let build = |base: &str| {
+                OpenAiCompatProvider::new(base.into(), Some("fixture-secret".into()))
+                    .build_request_body(&req, stream)
+            };
+            let body = build("https://api.deepseek.com");
+            assert_eq!(body["model"], "deepseek-flash");
+            assert_eq!(body["messages"][1]["content"], "hello");
+            assert_eq!(body["max_tokens"], 128);
+            assert_eq!(body["thinking"]["type"], "disabled");
+            assert_eq!(body["stream"], stream);
+            assert!(!body.to_string().contains("fixture-secret"));
+            for base in [
+                "http://localhost:11434/v1",
+                "https://api.deepseek.com.example/v1",
+            ] {
+                assert!(build(base).get("thinking").is_none());
+            }
+        }
     }
 }

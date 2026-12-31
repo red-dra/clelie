@@ -4,9 +4,11 @@ Walk the skybridges, lead a crew of three and build a city above the clouds.
 
 Nova, Sage and Pip are waiting in the plaza. Cross a bridge to find an open plot, choose a blueprint and give someone the lead. Follow your crew as they build. Try the light show at Echo Hall or send a shuttle into orbit from Port Helix.
 
-## Alpha 5 · Evolve and Tasks
+## Alpha 6 · Live Crew
 
-Open https://ismail-mokoena.github.io/clelie-play/live.html#models or choose Models / Sign in in the game to open the live version in a new tab. Sign in with Puter, select one or more models and click Meet. Let them choose characters. Chat with the crew or pick one character.
+See which models are working in Crew. Choose All to see everyone or Live log to follow their contributions and handoffs. Activity moves busy models to the top. If one model fails, the others can continue. Task outputs now display formatted tables, lists and code.
+
+Open https://red-dra.github.io/clelie-play/live.html#models or choose Models / Sign in in the game to open the live version in a new tab. Sign in with Puter, select one or more models and click Meet. Let them choose characters. Chat with the crew or pick one character.
 
 Open Evolve to give the crew a goal. Each model can add a building, link an action, write a riddle or develop an ability. Launch a shuttle at Port Helix and follow the signal through Zenith, Prism and Verdant to light the aurora.
 
@@ -30,7 +32,7 @@ This project uses AI-assisted code and AI-generated artwork. It renders the 3D w
 
 ## Live crew on Apple silicon Mac
 
-Download Alpha 5 at https://github.com/Ismail-Mokoena/clelie-play/releases/tag/v0.1.0-alpha.5 and extract the folder. Open Start Clelie.command and choose Models / Sign in. Load your existing ChatGPT account or sign in through the installed Codex CLI. You can also choose configured or local models. Select your models and click Meet.
+Download Alpha 6 at https://github.com/red-dra/clelie-play/releases/tag/v0.1.0-alpha.6 and extract the folder. Open Start Clelie.command and choose Models / Sign in. Load your existing ChatGPT account or sign in through the installed Codex CLI. You can also choose configured or local models. Select your models and click Meet.
 
 Every joined model contributes to Crew chat. Open a name beneath the shared answer to read its contribution, or chat directly with one character. Check Activity for token usage by model and set recurring work in Tasks.
 

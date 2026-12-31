@@ -126,6 +126,7 @@ export class BrowserUsage {
     this.since = performance.now()
     this.request = period()
     this.running = 1
+    this.render()
     const timer = setInterval(() => this.render(), 1000)
     try {
       return await action()

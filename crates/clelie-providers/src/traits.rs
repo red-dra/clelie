@@ -6,6 +6,8 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum ProviderError {
+    #[error("Model made no progress for {0} seconds.")]
+    Idle(u64),
     #[error("missing API key in environment variable '{env_var}'")]
     MissingApiKey { env_var: String },
     #[error("HTTP request failed: {0}")]

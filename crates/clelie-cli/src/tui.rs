@@ -231,6 +231,7 @@ enum HitTarget {
     Models,
     TownSquare,
     ToggleUsage,
+    ToggleCrew,
     ModeSolo,
     ModeRelay,
     ToggleShell,
@@ -343,6 +344,7 @@ struct CockpitState {
     active_task: Option<(JoinHandle<()>, Arc<AtomicBool>)>,
     output: Transcript,
     trace: TracePane,
+    show_roster: bool,
     constellation_scroll: usize,
     constellation_area: Rect,
     input_area: Rect,
@@ -496,6 +498,12 @@ impl CockpitState {
                 .collect(),
             None => self.participants.clone(),
         }
+    }
+
+    fn toggle_crew(&mut self) {
+        self.clear_selection();
+        self.show_roster = !self.show_roster;
+        self.constellation_scroll = 0;
     }
 
     fn toggle_trace(&mut self) {
@@ -702,6 +710,7 @@ pub async fn run_mycelium_cockpit(
         active_task: None,
         output: Transcript::default(),
         trace: TracePane::default(),
+        show_roster: false,
         constellation_scroll: 0,
         constellation_area: Rect::default(),
         input_area: Rect::default(),
@@ -720,7 +729,7 @@ pub async fn run_mycelium_cockpit(
     state.trace.log.push(
         "·",
         LineTone::Muted,
-        "F2 Models · F6 Town Square · Groups call every selected model · Click a name for solo",
+        "F2 Models · F6 Town Square · Groups call every selected model · F5 Crew roster",
     );
     for (pair, author) in state.session.messages.chunks_exact(2).zip(start.authors) {
         state.output.prompt(&pair[0].text_summary());
@@ -982,6 +991,7 @@ pub async fn run_mycelium_cockpit(
                                     KeyCode::F(2) => state.open_picker(),
                                     KeyCode::F(3) => state.activity.toggle(),
                                     KeyCode::F(4) => state.toggle_trace(),
+                                    KeyCode::F(5) => state.toggle_crew(),
                                     KeyCode::Up | KeyCode::Down if !state.trace.expanded && key.modifiers.is_empty() => {
                                         state.history.recall(&state.output, &mut state.input, key.code == KeyCode::Up);
                                     }
@@ -1085,6 +1095,7 @@ async fn handle_mouse_click(
         HitTarget::Models => state.open_picker(),
         HitTarget::ToggleTrace => state.toggle_trace(),
         HitTarget::ToggleUsage => state.activity.toggle(),
+        HitTarget::ToggleCrew => state.toggle_crew(),
         HitTarget::SelectModel(id) => state.choose_card(id, false, effects),
         HitTarget::ToggleParticipant(id) => state.choose_card(id, true, effects),
         HitTarget::ModeSolo => {
@@ -1136,6 +1147,7 @@ fn handle_trace_event(
             ..
         } => {
             state.live_grammar = edit_grammar;
+            if !state.show_roster { state.constellation_scroll = 0; }
             state.trace.start_turn(turn, card_id, edit_grammar);
         }
         TraceEvent::ModelTurn { card_id, tool_calls, content, .. } => {
@@ -1155,9 +1167,7 @@ fn handle_trace_event(
             if action == "unavailable" {
                 state.trace.draft.clear();
                 state.trace.log.push("!", LineTone::Magenta, format!("{from_card} · {message}"));
-            } else if action == "contribution" {
-                state.trace.commit_note(&from_card);
-            } else if action == "reply" {
+            } else if action == "contribution" || action == "reply" {
                 state.trace.commit_note(&format!("{from_card} → {to_card}"));
             } else {
                 let detail = if message.is_empty() { String::new() } else { format!(" · {message}") };
@@ -1268,7 +1278,7 @@ async fn handle_submit(
             "/help" => {
                 state.trace.log.push("✦", LineTone::Cyan, "F1 or /quests  session quests");
                 state.trace.log.push("·", LineTone::Bone, "F3  session / request usage   Shift+↑↓  scroll activity");
-                state.trace.log.push("·", LineTone::Bone, "F4  expand trace   Shift+PgUp/PgDn  scroll trace");
+                state.trace.log.push("·", LineTone::Bone, "F4  expand trace   Shift+PgUp/PgDn  scroll trace   F5  live crew / roster");
                 state.trace.log.push("·", LineTone::Bone, "F6 or /world  open Town Square   Esc  return to chat");
                 state.trace.log.push("·", LineTone::Bone, "↑↓  prompt history   PgUp/PgDn  scroll output");
                 state.trace.log.push("·", LineTone::Bone, "Mouse    drag to select and copy • click models/pills");
@@ -1880,13 +1890,55 @@ fn draw_right_sidebar(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut Co
     // 1) Models pane
     state.constellation_area = chunks[0];
     let const_area = chunks[0];
+    let inner = panel_inner(const_area);
+    state.hit_boxes.push((Rect { height: 1, ..const_area }, HitTarget::ToggleCrew));
+    let (roster_title, model_lines) = if state.show_roster {
+        let title = if inner.width < 24 { " Crew · F5 live ".into() }
+            else { format!(" Crew · {} selected · F5 live ", active_ids.len()) };
+        (title, roster_lines(inner, state, &active_ids))
+    } else {
+        let mut lines = state.activity.crew_lines();
+        let count = lines.len();
+        if count == 0 {
+            lines.push(Line::styled(if state.busy { " Between turns" } else { " No models working" },
+                Style::default().fg(GHOST_MUTED)));
+        }
+        lines.extend(state.trace.crew_preview(usize::from(inner.width)));
+        if lines.len() == 1 && !state.busy {
+            lines.push(Line::styled(format!(" {} selected · F2 Models", active_ids.len()),
+                Style::default().fg(SUB_TEAL)));
+        }
+        let max = lines.len().saturating_sub(usize::from(inner.height));
+        state.constellation_scroll = state.constellation_scroll.min(max);
+        let arrow = if max > state.constellation_scroll { " ↓" } else if max > 0 { " ↑" } else { "" };
+        let title = format!(" Crew · {count} live · F5 all{arrow} ");
+        let rows = lines.into_iter().skip(state.constellation_scroll).collect();
+        state.hit_boxes.push((inner, HitTarget::ToggleTrace));
+        (title, rows)
+    };
+    let models_block = Block::default()
+        .title(Span::styled(roster_title, Style::default().fg(LAVENDER)))
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(BORDER_TEAL))
+        .style(Style::default().bg(PANEL_BG));
+    frame.render_widget(Paragraph::new(model_lines).block(models_block), const_area);
+
+    state.trace.draw(frame, chunks[2], &mut state.hit_boxes);
+    state.activity.draw(frame, chunks[1], state.verification.label(), state.shell, &active_ids);
+    state.hit_boxes.push((
+        Rect { height: 1, ..chunks[1] },
+        HitTarget::ToggleUsage,
+    ));
+}
+
+fn roster_lines(inner: Rect, state: &mut CockpitState, active_ids: &[String]) -> Vec<Line<'static>> {
     let ordered = ordered_cards(
         &state.disc.registry,
         &state.disc.live_ollama_models,
         &state.disc.ollama_host,
     );
 
-    let inner = panel_inner(const_area);
     let visible_slots = usize::from(inner.height);
     let max_const_scroll = ordered.len().saturating_sub(visible_slots);
     state.constellation_scroll = state.constellation_scroll.min(max_const_scroll);
@@ -1976,22 +2028,7 @@ fn draw_right_sidebar(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut Co
         ]));
     }
 
-    let roster_title = if inner.width < 24 { " Crew ".into() }
-        else { format!(" ✦ Crew · {} selected ", active_ids.len()) };
-    let models_block = Block::default()
-        .title(Span::styled(roster_title, Style::default().fg(LAVENDER)))
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(BORDER_TEAL))
-        .style(Style::default().bg(PANEL_BG));
-    frame.render_widget(Paragraph::new(model_lines).block(models_block), const_area);
-
-    state.trace.draw(frame, chunks[2], &mut state.hit_boxes);
-    state.activity.draw(frame, chunks[1], state.verification.label(), state.shell, &active_ids);
-    state.hit_boxes.push((
-        Rect { height: 1, ..chunks[1] },
-        HitTarget::ToggleUsage,
-    ));
+    model_lines
 }
 
 fn draw_input_bar(frame: &mut ratatui::Frame<'_>, area: Rect, state: &mut CockpitState) {

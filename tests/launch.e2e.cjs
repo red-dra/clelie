@@ -68,7 +68,7 @@ async function verify() {
     await game.click('#models')
     assert.equal(
       await game.locator('#openLive').getAttribute('href'),
-      'https://ismail-mokoena.github.io/clelie-play/live.html#models',
+      'https://red-dra.github.io/clelie-play/live.html#models',
     )
     assert.equal(await game.locator('#login').count(), 0)
     assert(await game.locator('#usagePanel').isVisible())
@@ -76,8 +76,26 @@ async function verify() {
     await game.locator('#view').click()
     const initial = await game.evaluate(() => you.y)
     await page.keyboard.down('w')
-    await game.waitForFunction((y) => you.y !== y, initial)
+    await game.waitForFunction((y) => {
+      const pilot = window.isles.evolution.controller.view.player
+      return you.y !== y && pilot.weight > 0.8 && pilot.run === 0
+    }, initial)
+    await page.keyboard.down('Shift')
+    await game.waitForFunction(() => {
+      const pilot = window.isles.evolution.controller.view.player
+      return pilot.run > 0.8 && pilot.limbs.some(({ knee }) => knee.rotation.x > 1.4)
+    })
+    await page.keyboard.up('Shift')
     await page.keyboard.up('w')
+    await game.waitForFunction(() => {
+      const pilot = window.isles.evolution.controller.view.player
+      return (
+        pilot.weight < 0.01 &&
+        pilot.limbs.every(
+          ({ knee, boot }) => Math.abs(knee.rotation.x) < 0.02 && Math.abs(boot.rotation.x) < 0.02,
+        )
+      )
+    })
     assert.equal(await game.locator('#share, #to option[value=models]').count(), 0)
     await game.click('#build')
     await game.click('#commit')
@@ -88,7 +106,7 @@ async function verify() {
     assert(await game.locator('#boardButton').isVisible())
     assert.equal(
       await game.locator('#openLive').getAttribute('href'),
-      'https://ismail-mokoena.github.io/clelie-play/live.html#tasks',
+      'https://red-dra.github.io/clelie-play/live.html#tasks',
     )
     await game.click('#previewDistricts')
     await game.locator('#content [data-site="0"]').waitFor()

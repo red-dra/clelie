@@ -168,9 +168,10 @@ impl<'a> Discussion<'a> {
     pub fn alternate(&mut self, current: &HarnessCard) -> Option<&'a HarnessCard> {
         let peer = self.invited.iter().copied().find(|card|
             card.security.privilege_tier == current.security.privilege_tier
+                && !self.owners.contains(&card.id)
                 && self.public.iter().any(|note| note.card == card.id)
         )?;
-        self.owners = HashSet::from([peer.id.clone()]);
+        self.owners.insert(peer.id.clone());
         Some(peer)
     }
 

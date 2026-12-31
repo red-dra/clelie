@@ -333,6 +333,7 @@ dependencies = [
  "clelie-sensors",
  "clelie-trace",
  "clelie-world",
+ "futures-util",
  "http-body-util",
  "hyper",
  "hyper-util",

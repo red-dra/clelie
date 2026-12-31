@@ -333,8 +333,19 @@ impl Picker {
             let y = HEADER_ROWS + FIELD_ROWS * i as u16;
             let fg = if form.focus == i { SPORE_CYAN } else { GHOST_MUTED };
             frame.render_widget(Paragraph::new(*label).style(Style::default().fg(fg)), row(y));
-            input_line(frame, row(y+1), &form.fields[i], hint, i == form.focus);
-            self.buttons.push((Rect { height: FIELD_ROWS, ..row(y) }, Action::Field(i)));
+            let hint = if form.provider.name == "deepseek" {
+                "deepseek-flash or deepseek-v4-pro"
+            } else {
+                hint
+            };
+            input_line(frame, row(y + 1), &form.fields[i], hint, i == form.focus);
+            self.buttons.push((
+                Rect {
+                    height: FIELD_ROWS,
+                    ..row(y)
+                },
+                Action::Field(i),
+            ));
         }
         let y = area.height - NOTE_ROWS - 2; // Gap and action row
         let help = if self.note.is_empty() { "Never paste a secret. Tab changes fields." } else { &self.note };
@@ -481,7 +492,12 @@ impl Picker {
         let mut px = x;
         let mut py = providers_y;
         for (i, provider) in PROVIDERS.iter().enumerate() {
-            let name = match provider.name { "openai" => "OpenAI", "agy" => "Antigravity", name => name };
+            let name = match provider.name {
+                "openai" => "OpenAI",
+                "agy" => "Antigravity",
+                "deepseek" => "DeepSeek",
+                name => name,
+            };
             let len = name.len() as u16 + 2;
             if px + len > x+width {
                 px = x;
@@ -493,7 +509,8 @@ impl Picker {
                 format!(" {name} ")
             };
             self.button(frame, Rect::new(px, py, len, 1), Action::Provider(provider), &label);
-            px += len + 1;
+            // At the minimum width the buttons' own padding separates them.
+            px += len + u16::from(width >= 45);
         }
         input_line(frame, row(input_y), &self.input, "Choose a provider above or enter list numbers", self.provider_focus.is_none());
         let hint = if !self.note.is_empty() {

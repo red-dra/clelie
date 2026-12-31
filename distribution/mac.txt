@@ -1,4 +1,4 @@
-Clelie · Aether Isles  |  Apple silicon Mac preview · Alpha 5
+Clelie · Aether Isles  |  Apple silicon Mac preview · Alpha 6
 
 Unzip the whole folder. Start Clelie.command opens the local world in your
 default browser and keeps Terminal open as its host. The equivalent command
@@ -18,6 +18,9 @@ profiles and local models detected at launch. Select one or more and click
 Meet, then let them choose characters. These choices apply to this host.
 The terminal path is ./clelie, then F2 for models and F6 for Walk 3D.
 Crew asks every joined model. Each provider may charge for its calls.
+Crew shows the models working now. Choose All to see everyone. Live log
+shows public replies, plans and handoffs. Activity puts busy models first.
+In terminal chat, press F5 to toggle the full roster.
 Expand a name below the shared answer to read a contribution. Activity
 shows token usage for the session or latest request. In Terminal, F4 opens
 Trace with provider-supplied thinking expanded. Without selected models,

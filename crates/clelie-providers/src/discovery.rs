@@ -91,6 +91,9 @@ pub fn provider_label(card: &HarnessCard) -> &'static str {
         ProviderKind::Chatgpt => "ChatGPT via Codex",
         ProviderKind::Agy => "Google Antigravity via agy",
         ProviderKind::OpenaiCompat if local => "local",
+        ProviderKind::OpenaiCompat if card.base_url.as_deref().is_some_and(is_deepseek_api) => {
+            "DeepSeek"
+        }
         ProviderKind::OpenaiCompat => "OpenAI compatible",
         ProviderKind::Anthropic => "Anthropic",
         ProviderKind::Gemini => "Gemini",
@@ -308,6 +311,21 @@ const COMPATIBLE: ProviderPreset = ProviderPreset {
     ..OLLAMA
 };
 
+pub const DEEPSEEK_API: &str = "https://api.deepseek.com";
+pub const DEEPSEEK_MODELS: &[&str] = &["deepseek-flash", "deepseek-v4-pro"];
+
+pub(crate) fn is_deepseek_api(base: &str) -> bool {
+    base.trim_end_matches('/') == DEEPSEEK_API
+}
+
+pub const DEEPSEEK: ProviderPreset = ProviderPreset {
+    name: "deepseek",
+    endpoint: Endpoint::Fixed(Some(DEEPSEEK_API)),
+    key_env: Some("DEEPSEEK_API_KEY"),
+    budget: 80_000,
+    ..COMPATIBLE
+};
+
 pub const PROVIDERS: &[ProviderPreset] = &[
     OLLAMA,
     ProviderPreset {
@@ -346,6 +364,7 @@ pub const PROVIDERS: &[ProviderPreset] = &[
         grammar: EditGrammar::Hashline,
         budget: 120_000,
     },
+    DEEPSEEK,
     ProviderPreset {
         name: "openrouter",
         endpoint: Endpoint::Fixed(Some("https://openrouter.ai/api/v1")),

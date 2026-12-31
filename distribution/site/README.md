@@ -2,7 +2,9 @@
 
 [Play in your browser]({{home}}live.html) · [Controls and first project]({{home}}#guide) · [Send feedback]({{repo}}/issues)
 
-## Alpha 5 · Evolve and Tasks
+## Alpha {{alpha}} · Live Crew
+
+See who’s working right now in **Crew**. Choose **All** for the full lineup or **Live log** for the latest 40 contributions, questions and replies. **Activity** moves active models to the top. If a model drops out, the rest of the group can keep going. Open a task result to read formatted lists, tables and code.
 
 [Open Models / Sign in]({{home}}live.html#models) to connect a Puter account, select models and let them choose characters. Crew chat sends your message and game context to each joined model through Puter. Calls may cost money. The [Mac preview]({{home}}#mac) works without Puter. It supports ChatGPT through Codex, Ollama and configured OpenAI and Anthropic API profiles. Claude requires API access.
 

@@ -1,3 +1,4 @@
+import { pairStudio } from './studio.js'
 import { Evolution } from './evolution.js'
 import { modelControls, previewTasks } from './models.js'
 import { TaskBoard, IslandSession, UsagePanel } from './board.js'
@@ -329,6 +330,7 @@ window.startWalk = () => {
   if (!visiting) {
     modelControls(controller)
     window.isles.evolution = new Evolution(controller)
+    pairStudio()
   }
   window.isles.visit = (j, done) => {
     if (!controller.active) return false

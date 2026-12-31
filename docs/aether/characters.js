@@ -4,7 +4,7 @@ import { request } from './board.js'
 const looks = { comet: 1, fox: 2, crystal: 3 }
 
 export class Characters {
-  constructor(send = request) {
+  constructor(send = (command, signal) => request(command, 'board', signal)) {
     this.send = send
   }
 
@@ -59,6 +59,7 @@ export class Characters {
     if (this.controller) {
       layout()
       this.label()
+      this.controller.board.activity.usage.crew.render()
       window.isles.remember()
     }
   }
@@ -73,6 +74,7 @@ export class Characters {
       return
     }
     this.controller = controller
+    controller.board.activity.usage.startCrew(() => controller.board.sync())
     $('characters').onclick = () => this.show()
     $('msg').maxLength = 500
     $('dock').insertAdjacentHTML(
@@ -80,10 +82,12 @@ export class Characters {
       `
       <div id="crewReply" class="glass" hidden>
         <div role="status" aria-live="polite"><strong></strong><small></small><div></div></div>
+        <button id="stopReply" type="button" hidden>Stop reply</button>
         <button type="button" aria-label="Dismiss crew reply">${icon('x')}</button>
       </div>`,
     )
-    $('crewReply').querySelector('button').onclick = () => {
+    $('stopReply').onclick = () => this.replyController?.abort()
+    $('crewReply').querySelector('[aria-label="Dismiss crew reply"]').onclick = () => {
       $('crewReply').hidden = true
     }
     this.label()
@@ -110,7 +114,13 @@ export class Characters {
 
   get turnBusy() {
     // The Mac host can chat with joined characters while another is casting.
-    return this.talking || window.isles.evolution?.running || !!window.aetherOnline?.tasks.active
+    return (
+      this.talking ||
+      this.controller?.board?.data?.studio ||
+      window.isles.studio?.running ||
+      window.isles.evolution?.running ||
+      !!window.aetherOnline?.tasks.active
+    )
   }
 
   label() {
@@ -130,13 +140,16 @@ export class Characters {
       'Your characters',
       `
       <p id="draftNotice" hidden></p>
+      <button class="ghost" id="addModels">+ Add models</button>
       <p>${window.aetherOnline ? 'Crew chat sends your message to all joined models through Puter. They answer in turn and see earlier contributions in this round. Chat includes your island and up to four recent exchanges in that conversation. Reselect these models in this tab to resume their characters.' : 'Crew chat asks all joined models. They take turns presenting the answer and can consult each other or hand off. Read individual contributions in Trace. Chat includes your current map and up to four recent exchanges in that conversation.'}</p>
       <p>Each model picks its own name, look, color and personality. Choosing and chatting use your configured providers and may incur charges. Auto-build is simulated.</p>
       <button class="primary" id="chooseAll"></button>
+      <button class="ghost" id="skipChoice" hidden>Skip this model</button>
       <button class="ghost" id="stopChoosing" hidden>Stop after current model</button>
       <p id="choiceStatus"  role="status"></p>
       <div id="cast"></div>`,
     )
+    $('addModels').onclick = () => $('models').click()
     if (notice) {
       $('draftNotice').textContent = notice
       $('draftNotice').hidden = false
@@ -187,12 +200,16 @@ export class Characters {
       $('cast').append(card)
     })
     for (const b of document.querySelectorAll('#cast button,#chooseAll')) b.disabled = !!this.busy
+    $('skipChoice').hidden = !this.casting || !!window.aetherOnline
+    $('skipChoice').onclick = () => this.choiceController?.abort()
     $('stopChoosing').hidden = !this.choosing
     $('stopChoosing').onclick = () => {
       this.stopping = true
       $('stopChoosing').hidden = true
     }
-    $('choiceStatus').textContent = this.message || ''
+    $('choiceStatus').textContent = this.controller?.board?.data?.studio
+      ? 'Auto-improve has reserved the crew. Wait for this run to finish.'
+      : this.message || ''
   }
 
   async choose(slots, resume) {
@@ -201,26 +218,39 @@ export class Characters {
     this.choosing = slots.length > 1
     this.stopping = false
     const errors = []
+    let skipped = 0
     for (const slot of slots) {
       if (this.stopping) break
       const m = this.roster.members[slot]
+      this.choiceController = new AbortController()
       this.message = (resume ? 'Transferring to ' : 'Choosing · ') + m.model + '…'
       this.render()
       try {
-        this.apply(await this.send({ op: 'character', slot, expected: m.id || null, resume }))
+        this.apply(
+          await this.send(
+            { op: 'character', slot, expected: m.id || null, resume },
+            this.choiceController.signal,
+          ),
+        )
       } catch (e) {
-        errors.push(m.model + ' · ' + e.message)
+        if (e.name === 'AbortError') skipped++
+        else {
+          errors.push(m.model + ' · ' + e.message)
+          if (e.cancellationLost) break
+        }
       }
     }
     this.casting = false
     this.choosing = false
     this.message =
       errors.join('\n') ||
-      (this.stopping
-        ? 'Stopped. Completed choices are saved.'
-        : window.aetherOnline
-          ? 'Characters ready in this tab.'
-          : 'Character choices saved.')
+      (skipped
+        ? 'Skipped ' + skipped + '. Completed choices are saved.'
+        : this.stopping
+          ? 'Stopped. Completed choices are saved.'
+          : window.aetherOnline
+            ? 'Characters ready in this tab.'
+            : 'Character choices saved.')
     this.render()
     this.controller.board.sync()
     if (!dlg.open) toast(this.message)
@@ -249,7 +279,10 @@ export class Characters {
   }
 
   async chat(id, text) {
-    if (this.turnBusy || (this.casting && window.aetherOnline)) return toast('Wait for the current turn.')
+    if (this.controller?.board?.data?.studio)
+      return toast('Auto-improve has reserved the crew. Your message is still here.')
+    if (this.turnBusy || (this.casting && window.aetherOnline))
+      return toast('Wait for the current turn.')
     const { members } = this.roster
     const member = members[id - 1]
     const joined = members.filter((m) => m.id)
@@ -262,6 +295,8 @@ export class Characters {
       return
     }
     this.talking = true
+    this.replyController = new AbortController()
+    $('stopReply').hidden = !!window.aetherOnline
     $('send').disabled = true
     $('msg').value = ''
     speak(you, text, id ? people[id] : null, 4)
@@ -273,13 +308,16 @@ export class Characters {
     this.feedback(who, waiting)
     log(who, waiting)
     try {
-      const result = await this.send({
-        op: 'talk',
-        slot: id ? id - 1 : null,
-        expected: member?.id || null,
-        world: this.worldView(),
-        text,
-      })
+      const result = await this.send(
+        {
+          op: 'talk',
+          slot: id ? id - 1 : null,
+          expected: member?.id || null,
+          world: this.worldView(),
+          text,
+        },
+        this.replyController.signal,
+      )
       for (const { from, to, action, message } of result.exchanges) {
         const source = this.actor(from)
         const dest = this.actor(to)
@@ -327,14 +365,17 @@ export class Characters {
       $('trace').click()
     } catch (e) {
       if (!$('msg').value && $('to').value === String(id)) $('msg').value = text
-      const reason =
-        e instanceof TypeError
+      const reason = this.replyController.signal.aborted
+        ? 'Stopped. Your message is back in the input box.'
+        : e instanceof TypeError
           ? 'Lost contact with Clelie. Open Walk 3D again from Town Square.'
           : e.message
       this.feedback(who + ' · No reply', reason)
       log(who, reason)
     } finally {
       this.talking = false
+      this.replyController = null
+      $('stopReply').hidden = true
       this.controller.board.sync()
       $('send').disabled = false
       this.render()

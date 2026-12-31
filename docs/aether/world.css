@@ -136,6 +136,76 @@
   font-size: 13px;
   margin: 7px 0;
 }
+#libraryPanel { margin: 10px 0; padding-bottom: 10px; border-bottom: 1px solid var(--stroke); }
+#libraryPanel label, #librarySources, #taskLog { font-size: 13px; color: var(--soft); }
+#taskAccess {
+  display: block; color: #d4fff8; background: #141e32; border: 1px solid #4e7782;
+  border-radius: 10px; padding: 10px; width: 100%; margin: 5px 0; font-size: 14px;
+}
+#librarySources summary, #taskLog summary { cursor: pointer; color: var(--mint); }
+#librarySources a, .taskPR { color: #a0fff0; text-underline-offset: 3px; }
+.taskPR {
+  display: inline-block; margin: 5px 6px 8px 0; padding: 5px 10px;
+  border-radius: 16px; background: #113e46; font-size: 13px; text-decoration: none;
+}
+#taskLog { margin: 12px 0; }
+#contributions {margin: 10px 0; font-size: 13px; overflow-wrap: anywhere; color: var(--soft)}
+#contributions summary {cursor: pointer; color: var(--mint)}
+#contributions ol {padding-left: 22px; line-height: 1.6; color: white}
+#contributions section {max-height: 25dvh; overflow: auto}
+#reviewStatus {color:#ffcf99;line-height:1.5}
+#taskLayout .prFeedback {
+  margin: 0 0 10px; padding: 4px 10px; border-left: 2px solid #ffcf99;
+  max-height: 11rem; overflow: auto; overflow-wrap: anywhere;
+  color: #ffdfb7; font-size: 13px; line-height: 1.55; background: #111c30;
+}
+#contributions .prFeedback {max-height:none}
+#taskLog ol { max-height: 185px; overflow: auto; padding: 0 8px 0 20px; overflow-wrap: anywhere; }
+#taskLog li { margin-bottom: 7px; line-height: 1.45; }
+#taskLog li:first-child { color: white; }
+#assignRun { width: 100%; margin: 4px 0; }
+#budgetNote { color: var(--soft); font-size: 12px; }
+#taskLayout div { min-width: 0; }
+.reviewOption, #briefCost, .briefState {font-size:13px;line-height:1.45;color:var(--soft)}
+.reviewOption {cursor:pointer}
+.reviewOption input {margin:0 5px 2px 0}
+.reviewOption:has(:checked), .briefState {color:var(--mint)}
+#tasks button[data-workspace=review] {color:#0e2631; background:var(--mint);font-weight:700}
+#dlg:has(#taskWork) {width:min(720px,96vw);max-height:90dvh;overflow:auto;scrollbar-width:thin}
+#taskWork {overflow-wrap:anywhere;font-size:14px;line-height:1.55}
+#taskWork small, #taskWork p, #taskWork label {font-size:13px;color:var(--soft)}
+#taskWork h3 {font-size:17px;margin:16px 0 6px}
+#taskWork #workNote {color:var(--mint)}
+#briefText, #workPass {background:#0f182c;color:#eafcff;border:1px solid #57788c;border-radius:10px;padding:10px;font:inherit}
+#briefText {box-sizing:border-box;width:100%;resize:vertical;margin:6px 0 12px;line-height:1.5;font-family:ui-monospace,monospace}
+.briefHeader, #workDelivery {display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px}
+.briefHeader {justify-content:space-between}
+#taskWork #editBrief {width:auto;margin:0;padding:7px 11px;font-size:13px}
+#workDelivery a {color:var(--mint);font-weight:650;padding:8px 0}
+#workDelivery p {margin:0}
+#replan {width:100%;margin:8px 0 0}
+#fileSteps {display:flex;gap:5px;flex-wrap:wrap}
+#fileSteps button {font-size:13px;margin:0;border-radius:9px;background:#273554;padding:8px 12px;transition:none}
+#fileBody, #briefPreview {padding:14px 16px;margin:12px 0;background:#0d162a;border:1px solid var(--stroke);border-radius:12px}
+#fileBody pre {white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.6 ui-monospace,monospace;color:#d0f1ff}
+#taskWork .markdown p {color:inherit;font-size:inherit}
+#taskWork #toTasks {width:auto;margin:6px 0;padding:7px 11px;font-size:13px}
+#taskWork #fileSteps [aria-pressed=true] {background:#80efdf;color:#0a2030;transition:none}
+#fileBody .callRecord, #fileBody .revision {padding:12px 0;border-bottom:1px solid var(--stroke)}
+#fileBody .callRecord small {float:right;margin-left:10px}
+#fileBody .revision strong {display:block;font-size:17px;margin-top:6px}
+#fileBody .revision p, #fileBody .callRecord p {margin:5px 0;color:inherit;line-height:1.55}
+#fileBody .accepted, #fileBody summary {color:var(--mint)}
+#fileBody summary {cursor:pointer;font-size:13px;margin-top:12px}
+#fileBody .objection {color:#ffbd90}
+.editPair {margin:14px 0 8px;min-width:0;font-size:13px}
+.editPair strong {color:#d6e1ff}
+.editPair > div {border-left:3px solid currentColor;margin:6px 0;padding:9px 12px;border-radius:4px 8px 8px 4px}
+.editPair b {font-size:11px;text-transform:uppercase;letter-spacing:.08em}
+.editPair .removedLine {background:#471c2c66;color:#ffb5c5}
+.editPair .addedLine {background:#17443f66;color:#9ef2ce}
+#dlg .editPair pre {white-space:pre-wrap;overflow-wrap:anywhere;color:inherit;tab-size:2;font:12px/1.6 ui-monospace,monospace;margin:4px 0 0}
+#taskLog:has(.editPair) ol {max-height:40dvh}
 #runState,
 #feedback {
   color: var(--mint);
@@ -576,6 +646,10 @@ aside:has(#usagePanel) #crew {max-height: min(22dvh,215px)}
 #models {color:var(--mint); background:#183644; border:1px solid #5df8dd40; font-size:13px; gap:5px; flex-shrink:0}
 #models:hover {background:#1c4853}
 .modelSetup {margin-top:12px}
+#deepseekPanel {margin:10px 0;padding:14px;border:1px solid var(--stroke);border-radius:12px;background:#102236}
+#deepseekForm, #joinNote {font-size:13px;line-height:1.5}
+#deepseekKey {display:block;width:100%;box-sizing:border-box;margin:5px 0 10px}
+#deepseekSetup {overflow-wrap:anywhere}
 .ownModels {padding:14px; margin:0 0 16px; border:1px solid #6fdce33d; border-radius:14px; background:#65f6de08}
 .ownModels p, .ownModels a {font-size:13px; line-height:1.45}
 .modelSetup .primary {margin:3px 0 8px; display:flex; justify-content:center; border-radius:12px; font-weight:700; text-decoration:none}
@@ -620,7 +694,7 @@ aside:has(#usagePanel) #crew {max-height: min(22dvh,215px)}
 .gift span {flex:1}
 .gift:disabled {cursor:default;opacity:.7}
 .workBody {border-top:1px solid var(--stroke);margin:15px 0 8px}
-#goal {resize:vertical;min-height:62px;width:100%;font:inherit;color:#eff2fc;background:#10172b;border:1px solid #53627d;padding:10px 12px;border-radius:10px}
+#goal, #taskContext {resize:vertical;min-height:62px;width:100%;font:inherit;color:#eff2fc;background:#10172b;border:1px solid #53627d;padding:10px 12px;border-radius:10px}
 #rounds {width:68px;padding:6px 10px}
 #workshop .primary {margin:0}
 #workLog {font-size:12px;line-height:1.4;color:#d8d7f7;max-height:140px;overflow:auto}
@@ -659,3 +733,46 @@ aside:has(#usagePanel) #crew {max-height: min(22dvh,215px)}
 #usageDetail .usageName b {white-space:normal;overflow-wrap:anywhere}
 @media (max-width:660px) { #usagePeek{right:9px; top:65px; padding:6px 9px;font-size:11px} }
 @media (max-width:420px) {#usageDetail .usageBars {display:grid;gap:4px}}
+
+#studio {background:#422b63;color:#efdfff;font-size:13px}
+#studioBody {margin-top:16px}
+#studioSource {max-height:25dvh;overflow:auto;white-space:pre-wrap;font-size:12px}
+#studioBody summary {cursor:pointer;color:var(--mint)}
+#draftProgress {white-space:pre-wrap;line-height:1.6;color:#b5dedf;font-size:13px;margin-top:10px}
+@media(max-width:850px) {header:has(#studio) .brand,header:has(#studio) .speed,header:has(#studio) #models .signin{display:none}}
+
+/* Live models share the same portraits, selection and chat as the full roster. */
+#crewTools {display:flex; align-items:center; gap:6px; margin:0 0 4px; color:var(--soft);font-size:12px}
+#crewState {flex:1}
+#crewTools button {background:#ffffff09; font-size:12px; color:#cbd6f9; border-radius:8px; padding:6px 8px}
+#crewTools button:hover, #crewLatest:hover {background:#ffffff15}
+#crewTools #crewLog, #crew .working .crewPhase, #crewCurrent {color:var(--mint)}
+#crew[data-view=working] .person:not(.working), #crew[data-view] .status {display:none}
+#crew[data-view] .person {width:100%; padding:5px; gap:9px}
+#crew[data-view] .person.working {background:linear-gradient(90deg,#5df8dd10,transparent)}
+#crew[data-view] .face {width:39px; height:39px; border-radius:11px}
+#crew[data-view] .person b, #crew[data-view] .person small, #crew .crewPhase, #crewLatest b {
+  display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+}
+#crew[data-view] .person b {font-size:14px}
+#crew[data-view] .person small {background:none; border:0; padding:0; margin:2px 0; font-weight:400}
+#crew .crewPhase {font-size:12px; font-weight:500; color:var(--soft)}
+#crewLatest {
+  display:block; width:100%; margin-top:7px; padding:8px 10px; text-align:left;
+  border-left:2px solid #9e93ed; border-radius:4px 10px 10px 4px; color:#d4d9ed;
+  background:#958af012; font-size:12px; line-height:1.4; font-weight:450
+}
+#crewLatest b {font-weight:600; color:#d0c6ff}
+#crew .crewDraft:empty, #crewNotes details[open] summary span {display:none}
+#crew .crewDraft, #crewNotes summary span {font-size:12px; font-weight:450; line-height:1.4; margin-top:4px; color:#cbd6f9}
+#crewLatest span, #crew .crewDraft, #crewNotes summary span {display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere}
+#crewCurrent {font-size:14px; line-height:1.6; white-space:pre-line; overflow-wrap:anywhere}
+dialog:has(#crewNotes) {width:min(650px,94vw)}
+#crewNotes {margin-top:12px; max-height:56dvh; overflow:auto; scrollbar-width:thin; scrollbar-gutter:stable}
+#crewCurrent {max-height:14dvh; overflow:auto; scrollbar-width:thin}
+#crewNotes:empty::after {content:"Crew replies, plans and handoffs will appear here."; color:var(--soft); font-size:14px}
+#crewNotes details {border-top:1px solid var(--stroke); padding:10px 0; overflow-wrap:anywhere}
+#crewNotes summary {cursor:pointer; font-size:14px; color:#d6e1ff}
+#crewNotes .editProposal summary span {color:var(--mint)}
+#crewNotes small {display:block; margin-top:4px; color:var(--soft)}
+#crewNotes .markdown {font-size:14px; margin:12px 0}

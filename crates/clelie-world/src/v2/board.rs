@@ -22,24 +22,45 @@ pub enum Control {
 
 #[derive(Debug, Serialize)]
 pub struct Item {
+    pub guided: bool,
+    pub revision: u64,
+    pub brief: Option<workspace::Brief>,
+    pub pulls: Vec<u64>,
+    pub delivery: Option<workspace::Delivery>,
     pub id: u64,
     pub mode: Mode,
     pub text: String,
     pub status: &'static str,
     pub passes: u64,
     pub result: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub discussion: Option<String>,
     pub author: Option<String>,
     pub peers: Vec<String>,
     pub last_pass: Option<u64>,
 }
 
 impl Task {
+    // A PR receipt replaces the displayed result, not the discussion that
+    // informed it. The journal already contains both, even on older boards.
+    fn prior_discussion(&self, events: &[Event]) -> Option<String> {
+        let id = self.discussion.filter(|id| Some(*id) != self.last_pass)?;
+        let Event::ModelReply { text, .. } = events.get(id as usize)? else {
+            return None;
+        };
+        let offset = text.char_indices().rev().nth(799).map_or(0, |(i, _)| i);
+        Some(text[offset..].to_owned())
+    }
+
     pub(super) fn status(&self) -> &'static str {
         if self.archived {
             return "archived";
         }
         if self.paused {
             return "paused";
+        }
+        if self.brief.as_ref().is_some_and(|b| !b.approved) {
+            return "review";
         }
         match self.mode {
             Mode::Local => phase_name(self.phase),
@@ -68,15 +89,93 @@ impl State {
     fn next(&self, allow_permanent: bool) -> Option<(u64, &Task)> {
         self.tasks
             .iter()
-            .filter(|(_, t)| !t.archived && !t.paused)
-            .filter(|(_, t)| match t.mode {
-                Mode::Local => false,
-                Mode::Once => t.passes == 0,
-                Mode::Permanent => allow_permanent,
-            })
+            .filter(|(_, t)| t.status() == "queued" || (allow_permanent && t.status() == "permanent"))
             .min_by_key(|(id, t)| (t.mode == Mode::Permanent, t.last_pass, **id))
             .map(|(&id, t)| (id, t))
     }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Decision {
+    #[default]
+    Pending,
+    Open,
+    Approved,
+    ChangesRequested,
+    Closed,
+    Merged,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Review {
+    pub decision: Decision,
+    #[serde(default)]
+    pub updated: String,
+    pub note: String,
+}
+
+#[derive(Default, Clone, Serialize)]
+pub struct Contribution {
+    pub authors: Vec<String>,
+    pub reviewers: Vec<String>,
+    pub review: Review,
+}
+
+fn cached_review(dir: &Path, number: u64) -> Review {
+    workspace::read(dir, &format!("pull-{number}.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+// Keep external observations out of the append-only task journal. A slower
+// owner window may finish a stale request after another has seen the merge.
+pub fn record_review(dir: &Path, number: u64, review: Review) -> Result<Review> {
+    secure_dir(dir)?;
+    let _lock = open_locked(dir, false, true)?.context("Missing task journal")?;
+    let old = cached_review(dir, number);
+    if old.decision == Decision::Merged || old == review {
+        return Ok(old);
+    }
+    workspace::write(
+        dir,
+        &format!("pull-{number}.json"),
+        &serde_json::to_string(&review)?,
+    )?;
+    Ok(review)
+}
+
+// Include archived tasks and earlier passes. Only a publisher receipt binds
+// a PR to a reply. Text, links and the current roster are never attribution.
+pub fn contributions(dir: &Path) -> Result<BTreeMap<u64, Contribution>> {
+    let state = read_only(dir)?;
+    let mut pulls = BTreeMap::new();
+    for delivery in state.tasks.values().flat_map(|task| &task.deliveries) {
+        let Some(number) = delivery.pull else {
+            continue;
+        };
+        let Event::ModelReply { model, peers, .. } = &state.events[delivery.reply as usize] else {
+            continue;
+        };
+        // Review::delivery appends the independent reviewer after coauthors.
+        let Some((reviewer, others)) = peers.split_last() else {
+            continue;
+        };
+        let entry = pulls.entry(number).or_insert_with(|| Contribution {
+            review: cached_review(dir, number),
+            ..Default::default()
+        });
+        for id in std::iter::once(model).chain(others) {
+            if id != reviewer && !entry.authors.contains(id) {
+                entry.authors.push(id.clone());
+            }
+        }
+        if !entry.reviewers.contains(reviewer) {
+            entry.reviewers.push(reviewer.clone());
+        }
+    }
+    Ok(pulls)
 }
 
 pub fn list(dir: &Path) -> Result<Vec<Item>> {
@@ -96,12 +195,18 @@ pub fn list(dir: &Path) -> Result<Vec<Item>> {
                 _ => (None, vec![]),
             };
             Item {
+                guided: t.guided,
+                revision: t.revision,
+                brief: t.brief.clone(),
+                discussion: t.prior_discussion(&state.events),
                 author,
                 peers,
                 last_pass: t.last_pass,
                 id,
                 mode: t.mode,
                 status: t.status(),
+                pulls: t.pulls,
+                delivery: t.deliveries.last().cloned(),
                 text: t.text,
                 passes: t.passes,
                 result: t.result,
@@ -111,6 +216,10 @@ pub fn list(dir: &Path) -> Result<Vec<Item>> {
 }
 
 pub fn add(dir: &Path, text: String, mode: Mode) -> Result<u64> {
+    add_task(dir, text, mode, false)
+}
+
+pub fn add_task(dir: &Path, text: String, mode: Mode, guided: bool) -> Result<u64> {
     let text = text.trim().to_owned();
     validate_text(&text)?;
     let mut journal = Journal::open(dir)?;
@@ -120,6 +229,7 @@ pub fn add(dir: &Path, text: String, mode: Mode) -> Result<u64> {
         task,
         text,
         mode,
+        guided,
     })
 }
 
@@ -216,15 +326,37 @@ impl Worker {
         Ok(())
     }
 
+    /// Studio works on one explicitly selected standing task. Recheck the
+    /// revision after each model turn, even if a pause was already undone.
+    pub fn permanent(&self, id: u64, revision: Option<u64>) -> Result<(u64, Question)> {
+        let state = read_only(&self.dir)?;
+        let task = state.tasks.get(&id).context("Task no longer exists.")?;
+        ensure!(!task.guided, "Use the Tasks board for work with a review checkpoint.");
+        ensure!(
+            task.status() == "permanent" && revision.is_none_or(|rev| rev == task.revision),
+            "The standing task changed. Start a new run."
+        );
+        ensure!(state.next(false).is_none(), "Complete queued one-time tasks first.");
+        Ok((task.revision, task_question(&state, id, task)?))
+    }
+
     pub fn claim(&self, allow_permanent: bool) -> Result<Option<Pass>> {
         let state = read_only(&self.dir)?;
         let Some((id, task)) = state.next(allow_permanent) else {
             return Ok(None);
         };
-        let question = task_question(&state, id, task)?;
+        let mut question = task_question(&state, id, task)?;
+        let planning = task.guided && task.brief.is_none();
+        question.planning = planning;
         self.set_active(Some(id))?;
         Ok(Some(Pass {
+            planning,
+            brief: task.brief.as_ref().map(|b| workspace::approved(&self.dir,id,b)).transpose()?,
             id,
+            text: task.text.clone(),
+            previous: task.result.clone(),
+            discussion: task.prior_discussion(&state.events),
+            passes: task.passes,
             permanent: task.mode == Mode::Permanent,
             question,
             _lease: self.lock.try_clone()?,
@@ -233,10 +365,41 @@ impl Worker {
 }
 
 pub struct Pass {
+    pub planning: bool,
+    pub brief: Option<String>,
     pub id: u64,
+    pub text: String,
+    pub previous: Option<String>,
+    pub discussion: Option<String>,
+    pub passes: u64,
     pub permanent: bool,
     pub question: Question,
     _lease: File,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Interruption {
+    Changed,
+    Priority,
+}
+
+impl Pass {
+    /// Check the exact task again before a model call or external write. A
+    /// permanent task yields if priority work arrived during research.
+    pub fn current(&self, dir: &Path) -> Result<bool> {
+        Ok(self.interruption(dir)?.is_none())
+    }
+
+    // Distinguish preemption from a stale pass using one journal snapshot.
+    pub fn interruption(&self, dir: &Path) -> Result<Option<Interruption>> {
+        let state = read_only(dir)?;
+        if !state.tasks.get(&self.id).is_some_and(|t| {
+            self.question.reservation == Some((self.id, t.revision))
+        }) {
+            return Ok(Some(Interruption::Changed));
+        }
+        Ok((self.permanent && state.next(false).is_some()).then_some(Interruption::Priority))
+    }
 }
 
 pub fn claim(dir: &Path, allow_permanent: bool) -> Result<Option<Pass>> {
@@ -327,6 +490,61 @@ mod tests {
         assert_eq!(items[2].status, "done");
         assert_eq!(items[0].author.as_deref(), Some("a"));
         assert_eq!(items[0].peers, ["b"]);
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn library_reservations_and_receipts_survive_later_discussion() -> Result<()> {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        add(&dir, "keep improving".into(), Mode::Permanent)?;
+        let worker = Worker::acquire(&dir, 44001)?;
+        let standing = worker.claim(true)?.unwrap();
+        assert!(standing.current(&dir)?);
+        add(&dir, "urgent change".into(), Mode::Once)?;
+        assert_eq!(standing.interruption(&dir)?, Some(Interruption::Priority));
+        let once = worker.claim(true)?.unwrap();
+        assert!(once.current(&dir)?);
+        control(&dir, once.id, Control::Pause)?;
+        control(&dir, once.id, Control::Resume)?;
+        assert_eq!(once.interruption(&dir)?, Some(Interruption::Changed));
+        let write = |pass: Pass, number| {
+            pass.question.with_pull(number).publish(&dir, "a".into(), vec!["b".into()], "PR ready")
+        };
+        write(worker.claim(true)?.unwrap(), 44)?;
+        worker.claim(true)?.unwrap().question.publish(&dir, "a".into(), vec![], "Improve contrast")?;
+        write(worker.claim(true)?.unwrap(), 45)?;
+        let next = worker.claim(true)?.unwrap();
+        assert_eq!(next.previous.as_deref(), Some("PR ready"));
+        assert_eq!(next.discussion.as_deref(), Some("Improve contrast"));
+        assert_eq!(list(&dir)?[0].discussion, next.discussion);
+        worker.claim(true)?.unwrap().question.publish(&dir, "a".into(), vec![],
+            "Untrusted claim https://github.com/red-dra/clelie/pull/99")?;
+        let items = list(&dir)?;
+        assert_eq!(items[0].pulls, [45]);
+        assert_eq!(items[1].pulls, [44]);
+        assert_eq!(items[1].status, "done");
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn studio_rechecks_priority_and_the_exact_task_revision() -> Result<()> {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        add(&dir, "improve the islands".into(), Mode::Permanent)?;
+        let owner = Worker::acquire(&dir, 41001)?;
+        let (before, question) = owner.permanent(1, None)?;
+        let current = question.publish(&dir, "Crew Studio".into(), vec![], "verified PR")?;
+        assert!(owner.permanent(1, Some(before)).is_err());
+        owner.permanent(1, Some(current))?;
+        control(&dir, 1, Control::Pause)?;
+        assert!(owner.permanent(1, None).is_err());
+        control(&dir, 1, Control::Resume)?;
+        assert!(owner.permanent(1, Some(current)).is_err());
+        owner.permanent(1, None)?;
+        add(&dir, "priority work".into(), Mode::Once)?;
+        assert!(owner.permanent(1, None).is_err());
+        assert!(owner.permanent(2, None).is_err());
         fs::remove_dir_all(dir)?;
         Ok(())
     }

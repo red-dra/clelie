@@ -1,7 +1,10 @@
 // Hosted game only. The Mac host uses the Town Square journal. Neither the
 // worker nor its budget is ever restored from storage.
 const key = 'clelie.tasks.v1'
-const ready = (item) => (item.mode === 'once' ? 'queued' : 'permanent')
+const ready = (item) =>
+  item.brief && !item.brief.approved ? 'review' : item.mode === 'once' ? 'queued' : 'permanent'
+const validBrief = (text) =>
+  typeof text === 'string' && text.trim() && new TextEncoder().encode(text).length <= 6000
 
 export function nextTask(items, now) {
   return (
@@ -30,6 +33,23 @@ export class BrowserTasks {
               Number.isSafeInteger(t?.id) &&
               typeof t.text === 'string' &&
               ['once', 'permanent'].includes(t.mode) &&
+              (!t.history ||
+                (Array.isArray(t.history) &&
+                  t.history.length <= 5 &&
+                  t.history.every(
+                    (h) =>
+                      Number.isSafeInteger(h?.pass) &&
+                      h.pass >= 1 &&
+                      h.pass <= t.passes &&
+                      (typeof h.text === 'string' || h.pass === t.passes) &&
+                      (!h.brief || validBrief(h.brief)),
+                  ))) &&
+              (!t.brief ||
+                (t.guided &&
+                  validBrief(t.brief.text) &&
+                  typeof t.brief.author === 'string' &&
+                  Array.isArray(t.brief.peers) &&
+                  typeof t.brief.approved === 'boolean')) &&
               [ready(t), 'done', 'paused'].includes(t.status) &&
               Number.isSafeInteger(t.passes) &&
               Number.isSafeInteger(t.last_pass) &&
@@ -99,9 +119,27 @@ export class BrowserTasks {
   }
 
   async command(cmd) {
+    if (['draft', 'files'].includes(cmd.op)) {
+      this.checkRevision()
+      const item = this.state.items.find((t) => t.id === cmd.task)
+      if (!item) throw Error('Task unavailable.')
+      if (cmd.op === 'draft') {
+        if (item.status !== 'review' || item.revision !== cmd.revision)
+          throw Error('Brief changed. Reopen it.')
+        return { text: item.brief.text }
+      }
+      const saved = item.history?.find((h) => h.pass === cmd.pass)
+      if (!saved) throw Error('This pass predates saved work files.')
+      return {
+        files: [
+          ...(saved.brief ? [{ stage: '01-brief', name: 'approved.md', text: saved.brief }] : []),
+          { stage: '05-delivery', name: 'result.md', text: saved.text ?? item.result },
+        ],
+      }
+    }
     if (cmd.op === 'start') await this.start(cmd.limit)
     if (cmd.op === 'stop') this.stop('Stopped')
-    if (cmd.op === 'add' || cmd.op === 'control') {
+    if (['add', 'control', 'decide'].includes(cmd.op)) {
       const next = structuredClone(this.state)
       if (cmd.op === 'add') {
         if (!cmd.text.trim() || cmd.text.length > 1000 || !['once', 'permanent'].includes(cmd.mode))
@@ -110,6 +148,7 @@ export class BrowserTasks {
           id: ++next.serial,
           text: cmd.text,
           mode: cmd.mode,
+          guided: cmd.guided === true,
           passes: 0,
           last_pass: 0,
           available: 0,
@@ -119,8 +158,32 @@ export class BrowserTasks {
       } else {
         const task = next.items.find((i) => i.id === cmd.task)
         if (!task) throw new Error('Task unavailable.')
-        if (cmd.action === 'archive') next.items = next.items.filter((i) => i !== task)
+        if (cmd.op === 'decide') {
+          if (this.active === task.id)
+            throw Error('Wait for this task to stop before revising its brief.')
+          if (
+            !task.guided ||
+            task.revision !== cmd.revision ||
+            !task.brief ||
+            ['paused', 'done'].includes(task.status)
+          )
+            throw Error('Task changed. Reopen the brief.')
+          if (cmd.text == null) task.brief = null
+          else {
+            if (cmd.original !== task.brief.text || !validBrief(cmd.text))
+              throw Error('Check the brief and try again.')
+            task.brief = {
+              ...task.brief,
+              text: cmd.text.trim(),
+              approved: true,
+              reuse: task.mode === 'permanent' && cmd.reuse === true,
+            }
+          }
+          task.status = ready(task)
+          task.available = 0
+        } else if (cmd.action === 'archive') next.items = next.items.filter((i) => i !== task)
         else task.status = cmd.action === 'pause' ? 'paused' : ready(task)
+        task.revision = ++next.serial
         if (this.active === task.id) this.cancelled = true
       }
       this.save(next)
@@ -160,7 +223,7 @@ export class BrowserTasks {
     this.message = 'Working on #' + task.id
     this.cancelled = false
     if (this.remaining != null) this.remaining--
-    this.progress = 'Asking your crew'
+    this.progress = task.guided && !task.brief ? 'Drafting a brief' : 'Asking your crew'
     this.pass(task)
   }
 
@@ -170,11 +233,31 @@ export class BrowserTasks {
       if (!this.running || this.cancelled) return
       const next = structuredClone(this.state)
       const item = next.items.find((i) => i.id === task.id)
+      const author = this.provider.members[reply.slot].model
+      item.revision = ++next.serial
+      if (item.guided && !item.brief) {
+        if (!validBrief(reply.text)) throw Error('Expected a brief up to 6,000 bytes.')
+        item.brief = { text: reply.text, author, peers: reply.peers, approved: false, reuse: false }
+        item.status = 'review'
+        this.save(next)
+        this.message = 'Brief ready · Review task #' + item.id
+        if (!next.items.some((t) => ['queued', 'permanent'].includes(t.status)))
+          this.stop(this.message)
+        return
+      }
+      // The newest output already lives in result. Only copy it when it
+      // becomes history, keeping the browser save small for one-time tasks.
+      if (item.history?.length) item.history.at(-1).text = item.result
+      item.history = [
+        ...(item.history || []),
+        { pass: item.passes + 1, brief: item.brief?.text },
+      ].slice(-5)
+      if (item.mode === 'permanent' && !item.brief?.reuse) item.brief = null
       Object.assign(item, {
         result: reply.text,
-        author: this.provider.members[reply.slot].model,
+        author,
         peers: reply.peers,
-        last_pass: ++next.serial,
+        last_pass: item.revision,
         passes: item.passes + 1,
         available: Date.now() + 60000,
         status: item.mode === 'once' ? 'done' : 'permanent',

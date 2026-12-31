@@ -4,7 +4,7 @@ const { chromium } = require('playwright')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const dir = 'target/launch/'
-const url = 'https://ismail-mokoena.github.io/clelie-play/live.html'
+const url = 'https://red-dra.github.io/clelie-play/live.html'
 const popup = process.argv.includes('--popup')
 const sdk = `
 let connected=false
@@ -22,6 +22,7 @@ window.puter={
     chat:async(messages,{model})=>{
       const text=messages.at(-1).content
       calls.push({model,messages})
+      if(window.waitForModel === model)await new Promise(resolve=>window.releaseModel=resolve)
       if(window.waitForDesign)await new Promise(resolve=>window.releaseDesign=resolve)
       const content=text.includes('one design turn')?design(['one','two','three','four'].indexOf(model)):text.includes('fictional character')
         ? JSON.stringify({name:'Star '+model,look:'fox',color:'#5ef0da',bio:'hello <b>sky</b>'})
@@ -32,6 +33,14 @@ window.puter={
   }
 }`
 async function test() {
+  const { playableCopy } = await import('../docs/aether/copy.js')
+  const html = process.argv.includes('--source')
+    ? await playableCopy(
+        async (file) => fs.readFileSync('docs/aether/' + (file || 'index.html'), 'utf8'),
+        undefined,
+        true,
+      )
+    : fs.readFileSync(dir + 'public/live.html', 'utf8')
   const browser = await chromium.launch({
     channel: 'chrome',
     args: ['--enable-unsafe-swiftshader'],
@@ -47,7 +56,7 @@ async function test() {
     await page.route('**/*', (route) => {
       const link = new URL(route.request().url())
       if (link.href.split('#')[0] === url)
-        return route.fulfill({ path: dir + 'public/live.html', contentType: 'text/html' })
+        return route.fulfill({ body: html, contentType: 'text/html' })
       if (popup) return route.continue()
       if (link.href === 'https://js.puter.com/v2/')
         return route.fulfill({ body: sdk, contentType: 'text/javascript' })
@@ -96,7 +105,24 @@ async function test() {
     assert.equal(await page.textContent('#to option[value=models]'), 'Models')
     assert.equal(await page.textContent('#to option[value="1"]'), 'Star one')
     await send(1, 'private-turn')
-    await send(0, 'Review this world')
+    assert(await page.locator('#crewLatest').isHidden())
+    await page.evaluate(() => (window.waitForModel = 'three'))
+    const pending = send(0, 'Review this world')
+    await page.waitForFunction(() => !!window.releaseModel)
+    assert.equal(await page.locator('#crew .person:visible').count(), 1)
+    assert.equal(await page.innerText('#crew .working b'), 'Star three')
+    assert.match(await page.textContent('#crewLatest'), /two responded/)
+    assert.match(await page.textContent('.usageModel:first-child'), /Star three/)
+    await page.evaluate(() => {
+      window.waitForModel = null
+      window.releaseModel()
+    })
+    await pending
+    assert.equal(await page.locator('#crew .person:visible').count(), 0)
+    await page.click('#crewLatest')
+    assert.equal(await page.locator('#crewNotes details').count(), 4)
+    assert.equal(await page.locator('#crewNotes i').count(), 0)
+    await page.click('#close')
     assert.deepEqual(await page.evaluate(() => calls.slice(-4).map((c) => c.model)), [
       'two',
       'three',
@@ -224,6 +250,41 @@ async function test() {
     assert.match(await page.textContent('#roster summary'), /4 of 4 models joined/)
     assert.equal(await page.evaluate(() => calls.length), 0)
     assert.equal(await page.evaluate(() => window.aetherOnline.tasks.running), false)
+    await page.check('#reviewFirst')
+    await addTask('once', 'Design a garden view')
+    await page.click('[data-limit="1"]')
+    await page.click('[data-workspace=review]')
+    await page.waitForSelector('#approveBrief:visible')
+    assert.equal(await page.evaluate(() => calls.length), 4)
+    assert(
+      await page.evaluate(() =>
+        calls.every((c) => c.messages.at(-1).content.includes('Crew brief')),
+      ),
+    )
+    await page.waitForSelector('#briefPreview.markdown')
+    await page.click('#editBrief')
+    await page.fill('#briefText', 'Keep the **garden entrance** visible')
+    await page.click('#editBrief')
+    assert.equal(await page.innerText('#briefPreview strong'), 'garden entrance')
+    await page.click('#approveBrief')
+    await page.click('[data-limit="1"]')
+    await page
+      .locator('#tasks article')
+      .filter({ hasText: 'Design a garden view' })
+      .locator('[data-workspace=files]')
+      .click()
+    await page.waitForSelector('#fileBody .markdown')
+    assert.equal(await page.locator('#publishReport,#saveFile').count(), 0)
+    await page.click('#fileSteps button:text-is("Brief")')
+    assert.match(await page.innerText('#fileBody'), /garden entrance/)
+    assert.equal(await page.evaluate(() => calls.length), 8)
+    assert(
+      await page.evaluate(() =>
+        calls.slice(4).every((c) => c.messages.at(-1).content.includes('garden entrance')),
+      ),
+    )
+    await page.click('#toTasks')
+    console.log('PASS hosted brief review and scoped delivery with four selected models')
     await page.evaluate(() => {
       window.puter.ai.chat = async () => {
         throw { code: 'quota_exceeded' }

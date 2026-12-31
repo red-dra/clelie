@@ -19,7 +19,7 @@ const review = [
   '### Acceptance criteria',
   '- Reuse the previous answer.\n- Review `this revision`.',
   '---',
-  '[Reference](https://github.com/Ismail-Mokoena/clelie) [unsafe](javascript:alert) ![image](https://example.org/img.png)',
+  '[Reference](https://github.com/red-dra/clelie) [unsafe](javascript:alert) ![image](https://example.org/img.png)',
   '<img src=x onerror=alert(1)>',
 ].join('\n\n')
 
@@ -27,6 +27,10 @@ async function main() {
   const requests = [],
     errors = []
   let rejectFirst = true
+  let releasePreview
+  const holdPreview = new Promise((resolve) => {
+    releasePreview = resolve
+  })
   let releaseChoice
   const holdChoice = new Promise((resolve) => {
     releaseChoice = resolve
@@ -39,6 +43,31 @@ async function main() {
     if (data.includes('delayed-job')) await new Promise((resolve) => setTimeout(resolve, 7000))
     const { model, messages } = JSON.parse(data)
     const input = messages.findLast((m) => m.role === 'user')?.content || ''
+    if (
+      (model === 'test2' && input.includes('idle-fixture')) ||
+      (model === 'test5' && data.includes('Create your own original character') && skipFixture)
+    ) {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      res.write(': open\n\n')
+      const pulse = setInterval(() => res.write(': heartbeat\n\n'), 120)
+      res.on('close', () => clearInterval(pulse))
+      return
+    }
+    const taskPlan = input.includes('Choose how to complete the assigned task')
+    const libraryGoal = taskPlan ? JSON.parse(input.split('\n').at(-1)).goal : ''
+    if (libraryGoal.startsWith('Skip the silent planner') && model === 'test2') return
+    if (input.includes('Improve the sky once') && input.includes('Adversarially review'))
+      await holdPreview
+    if (input.includes('Focus: Improve visibility')) {
+      if (model === 'test2' && input.includes('Propose a JavaScript')) {
+        // A silent editor must be interruptible without stopping the run.
+        return
+      }
+      if (model === 'test3' && input.includes('Adversarially review')) {
+        res.writeHead(503).end('Unavailable')
+        return
+      }
+    }
     const askPeer =
       model === 'test3' &&
       input.includes('Player: fixture peer check') &&
@@ -51,20 +80,30 @@ async function main() {
       rejectFirst = false
       await holdChoice
     }
-    const text = input.includes('one design turn')
-      ? require('./evolution.cjs').design(['test', 'test2', 'test3', 'test4'].indexOf(model))
-      : invalid
-        ? 'bad response'
-        : character
-          ? JSON.stringify({
-              name: 'Star ' + model,
-              look: 'fox',
-              color: '#50ecdb',
-              bio: 'Hello <b>isles</b>',
-            })
-          : data.includes('Aether Isles design')
-            ? 'A pavilion for the plaza.\nBlueprint 3'
-            : 'Checkpoint ' + n + ' <b>plain text</b>'
+    const text = taskPlan
+      ? JSON.stringify(require('./library.cjs').plan(libraryGoal))
+      : input.includes('Choose one Aether Isles improvement')
+        ? JSON.stringify({ area: 'sky', focus: 'Improve visibility by adjusting dawn fog.' })
+        : input.includes('Adversarially review the complete')
+          ? JSON.stringify({ approve: input.includes('0x00aabb'), finding: 'Checked fog color' })
+          : input.includes('Propose a JavaScript source change')
+            ? JSON.stringify({ edits: [{ find: '0xf0bdca', replace: '0x00aabb' }] })
+            : input.includes('one design turn')
+              ? require('./evolution.cjs').design(
+                  ['test', 'test2', 'test3', 'test4'].indexOf(model),
+                )
+              : invalid
+                ? 'bad response'
+                : character
+                  ? JSON.stringify({
+                      name: 'Star ' + model,
+                      look: 'fox',
+                      color: '#50ecdb',
+                      bio: 'Hello <b>isles</b>',
+                    })
+                  : data.includes('Aether Isles design')
+                    ? 'A pavilion for the plaza.\nBlueprint 3'
+                    : 'Checkpoint ' + n + ' <b>plain text</b>'
     const delta = askPeer
       ? {
           tool_calls: [
@@ -90,7 +129,42 @@ async function main() {
               ? text + '\n\n' + '```' + 'python\nprint("Hello")\n' + '```'
               : text,
         }
+    if (!taskPlan && input.includes('Explain release and player inputs'))
+      delta.content = 'Research\rRelease\r\nPlayer\u0000 inputs\u001b\u007f\u0081'
+    if (input.includes('Improve the sky once') && input.includes('Propose a JavaScript'))
+      delta.content = JSON.stringify({
+        edits: [
+          { find: '0xf0bdca', replace: '0x00aabb', notes: 'discarded field' },
+          { find: '0.0145', replace: '0.013 /* <em>fog</em> */' },
+        ],
+      })
+    if (input.includes('Write the requested Markdown report'))
+      delta.content = JSON.stringify({
+        markdown:
+          '# Movement study\r\n\r\nVerified controls for ' +
+          JSON.parse(input.split('\n').at(-1)).goal,
+      })
+    if (input.includes('Adversarially review the complete Markdown report'))
+      delta.content = JSON.stringify({
+        approve: input.includes('Verified controls') && input.includes('**World library**'),
+        finding: 'Checked movement evidence',
+      })
     res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    if (input.endsWith('Player: chat during setup')) {
+      res.write(
+        'data: ' +
+          JSON.stringify({
+            choices: [{ index: 0, delta: { reasoning_content: 'fixture-private' } }],
+          }) +
+          '\n\n',
+      )
+      res.write(
+        'data: ' +
+          JSON.stringify({ choices: [{ index: 0, delta: { content: 'Public preview ' } }] }) +
+          '\n\n',
+      )
+      await holdPreview
+    }
     res.end(
       'data: ' +
         JSON.stringify({
@@ -134,7 +208,8 @@ require('node:readline').createInterface({input:process.stdin}).on('line', (line
 `,
     { mode: 0o700 },
   )
-  const host = (models, dir) =>
+  let skipFixture = false
+  const host = (models, dir, library = false, idle, deepseek = false) =>
     spawn(
       process.env.CLELIE_BIN || 'target/debug/clelie',
       [
@@ -151,8 +226,12 @@ require('node:readline').createInterface({input:process.stdin}).on('line', (line
       {
         env: {
           HOME: d,
+          ...(idle ? { CLELIE_MODEL_IDLE_SECS: String(idle) } : {}),
+          // Ordinary game fixtures have no trusted checkout or GitHub access.
+          ...(library ? {} : { CLELIE_LIBRARY_ROOT: '' }),
           PATH: d + ':' + process.env.PATH,
           OPENAI_API_KEY: 'dummy',
+          ...(deepseek ? { DEEPSEEK_API_KEY: 'never-share-deepseek' } : {}),
           OLLAMA_HOST: 'http://127.0.0.1:1',
         },
       },
@@ -181,11 +260,22 @@ require('node:readline').createInterface({input:process.stdin}).on('line', (line
       if (process.env.AETHER_SHOTS)
         await page.screenshot({ path: path.join(process.env.AETHER_SHOTS, name + '.png') })
     }
+    if (process.env.JOIN_ONLY)
+      return await verifyJoin(browser, host, d, requests)
     if (process.env.CREW_ONLY)
-      return await verifyCharacters(browser, host, d, requests, releaseChoice)
+      return await verifyCharacters(browser, host, d, requests, releaseChoice, releasePreview)
+    if (process.env.LIBRARY_ONLY)
+      return await require('./library.cjs').verify(browser, host, d, requests, releasePreview)
+    if (process.env.IDLE_ONLY) {
+      skipFixture = true
+      return await verifyIdle(browser, host, d + '/idle', requests)
+    }
     await page.goto(url)
     await page.locator('#view').waitFor()
     await page.waitForFunction(() => window.isles.ready)
+    await page.click('#boardButton')
+    assert.equal(await page.isVisible('#libraryPanel'), false)
+    await page.click('#close')
     await snap('start')
     await require('./room.e2e.cjs')(browser, page, snap, d)
     await page.click('#build')
@@ -313,7 +403,10 @@ require('node:readline').createInterface({input:process.stdin}).on('line', (line
     )
     await page.close()
     await verifyWorkerOwnership(browser, host, d + '/workers', requests)
-    await verifyCharacters(browser, host, d, requests, releaseChoice)
+    await verifyCharacters(browser, host, d, requests, releaseChoice, releasePreview)
+    await verifyJoin(browser, host, d, requests)
+    skipFixture = true
+    await verifyIdle(browser, host, d + '/idle', requests)
   } finally {
     await browser?.close()
     server.kill()
@@ -325,6 +418,120 @@ main().catch((error) => {
   console.error(error)
   process.exitCode = 1
 })
+
+async function verifyJoin(browser, host, d, requests) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+  page.setDefaultTimeout(16000)
+  const server = host('test', d + '/join')
+  try {
+    const url = String((await once(server.stdout, 'data'))[0]).match(/http:\S+/)[0]
+    const command = async (op, data = {}) => (await page.request.post(url + 'board', {
+      headers: { Origin: new URL(url).origin }, data: { op, ...data },
+    })).json()
+    await page.goto(url)
+    await page.waitForFunction(() => window.isles.ready)
+    await page.click('#characters')
+    await page.click('#addModels')
+    await page.click('#deepseek')
+    await page.fill('#deepseekKey', 'bad-test-secret')
+    await page.click('#deepseekForm button')
+    await page.locator('#modelNotice').filter({ hasText: 'Enter a DeepSeek API key' }).waitFor()
+    assert.equal(await page.inputValue('#deepseekKey'), '')
+    assert(!(await page.innerText('#dlg')).includes('bad-test-secret'))
+    assert(await page.locator('#dlg').evaluate((d) => d.scrollWidth <= d.clientWidth + 1))
+    await page.click('#close')
+    const before = requests.length
+    await command('add', { mode: 'once', text: 'delayed-job onboarding' })
+    await command('add', { mode: 'once', text: 'next round after onboarding' })
+    assert.equal((await command('start', { limit: 2 })).running, true)
+    await page.click('#characters')
+    await page.click('#addModels')
+    assert(await page.isChecked('#profiles input[value=test]'))
+    await page.check('#profiles input[value=test2]')
+    await page.locator('#joinNote').waitFor()
+    await page.click('#applyModels')
+    await page.locator('#chooseAll').waitFor()
+    assert.equal(await page.locator('#cast article').count(), 2)
+    const current = await command('read')
+    assert.equal(current.active, 1)
+    assert.deepEqual(current.models, ['test', 'test2'])
+    assert.match((await command('select_models', { ids: ['test2'] })).error, /removing/)
+    assert.match((await command('select_models', { ids: ['test'], previous: ['test'] })).error, /another tab/)
+    await page.click('#close')
+    await page.click('#boardButton')
+    await page.locator('#tasks article').filter({ hasText: 'next round' })
+      .locator('small').filter({ hasText: 'done' }).waitFor()
+    const turns = requests.slice(before)
+    assert.deepEqual(turns.map((v) => JSON.parse(v).model), ['test', 'test', 'test2'])
+    assert.match(turns[0], /delayed-job onboarding/)
+    assert(turns.slice(1).every((v) => v.includes('next round after onboarding')))
+    assert.equal((await command('read')).running, false)
+    console.log('PASS mobile DeepSeek setup and Manage crew additions between uninterrupted passes')
+  } finally {
+    server.kill()
+    await page.close()
+  }
+}
+
+async function verifyIdle(browser, host, dir, requests) {
+  const servers = []
+  const page = await browser.newPage()
+  page.setDefaultTimeout(12000)
+  const open = async (models, idle = 1) => {
+    const server = host(models, dir, false, idle)
+    servers.push(server)
+    return String((await once(server.stdout, 'data'))[0]).match(/http:\S+/)[0]
+  }
+  const run = async (url) => {
+    const post = async (data) =>
+      (
+        await page.request.post(url + 'board', { headers: { Origin: new URL(url).origin }, data })
+      ).json()
+    if (!(await post({ op: 'read' })).items.length)
+      await post({ op: 'add', text: 'idle-fixture', mode: 'once' })
+    let state = await post({ op: 'start', limit: 1 })
+    assert(!state.error, state.error)
+    for (let count = 0; state.running && count < 90; count++) {
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      state = await post({ op: 'read' })
+    }
+    assert.equal(state.running, false, state.message)
+    return state
+  }
+  try {
+    const failed = await run(await open('test2'))
+    assert.equal(failed.items[0].status, 'queued')
+    assert.match(failed.message, /Stopped/)
+    // The first host remains alive. A second one must acquire the same lock.
+    const before = requests.length
+    const completed = await run(await open('test,test2'))
+    assert.equal(completed.items[0].status, 'done')
+    assert.match(completed.items[0].result, /Checkpoint/)
+    assert(
+      requests
+        .slice(before)
+        .some((r) => JSON.parse(r).model === 'test2' && r.includes('public contribution')),
+    )
+    console.log(
+      'PASS idle heartbeat releases worker lock and a healthy crew finishes without a stalled peer',
+    )
+    await page.goto(await open('test5,test3', 60))
+    await page.click('#characters')
+    const started = page.waitForRequest((r) => r.postData()?.includes('"op":"character"'))
+    await page.click('#chooseAll')
+    await started
+    const cancelled = page.waitForRequest((r) => r.postData()?.includes('"op":"cancel_call"'))
+    await page.click('#skipChoice')
+    await cancelled
+    await page.waitForFunction(() => !window.isles.characters.busy)
+    assert.match(await page.textContent('#choiceStatus'), /Skipped 1/)
+    assert.match(await page.textContent('#cast'), /Star test3/)
+    console.log('PASS skipping a stalled character immediately allows the next character to join')
+  } finally {
+    await page.close()
+    for (const server of servers) server.kill()
+  }
+}
 
 async function verifyWorkerOwnership(browser, host, dir, requests) {
   const servers = []
@@ -395,7 +602,7 @@ async function verifyWorkerOwnership(browser, host, dir, requests) {
   }
 }
 
-async function verifyCharacters(browser, host, d, requests, releaseChoice) {
+async function verifyCharacters(browser, host, d, requests, releaseChoice, releasePreview) {
   const errors = []
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
   page.setDefaultTimeout(15000)
@@ -405,9 +612,9 @@ async function verifyCharacters(browser, host, d, requests, releaseChoice) {
   })
   const dir = d + '/characters'
   let server
-  const start = async (models) => {
+  const start = async (models, deepseek = false) => {
     server?.kill()
-    server = host(models, dir)
+    server = host(models, dir, false, undefined, deepseek)
     server.stderr.pipe(process.stderr)
     const url = await new Promise((resolve, reject) => {
       server.stdout.on('data', (b) => resolve(String(b).match(/http:\S+/)[0]))
@@ -429,11 +636,26 @@ async function verifyCharacters(browser, host, d, requests, releaseChoice) {
   }
   const before = requests.length
   try {
+    await start(null, true)
+    await page.click('#models')
+    await page.click('#deepseek')
+    assert.equal(await page.locator('#profiles input:enabled').count(), 2)
+    assert.equal(await page.locator('#deepseekSetup').isVisible(), false)
+    assert(!(await page.innerText('#content')).includes('never-share-deepseek'))
+    await page.locator('#profiles label').filter({ hasText: 'deepseek-flash' }).click()
+    await page.click('#applyModels')
+    await page.locator('#chooseAll').waitFor()
+    assert.equal(requests.length, before)
     await start(null)
     assert.equal(await page.locator('#crew .person').count(), 3)
     assert.equal(await page.textContent('#characters'), 'Connect your models')
     await page.click('#models')
     await page.locator('#profiles input[value=test]').waitFor()
+    await page.click('#deepseek')
+    assert.equal(await page.locator('#profiles input:disabled').count(), 2)
+    assert.match(await page.innerText('#profiles'), /deepseek-v4-pro/)
+    assert.match(await page.innerText('#deepseekSetup'), /DEEPSEEK_API_KEY/)
+    console.log('PASS DeepSeek profiles, private key setup and selection without inference')
     await page.click('#account')
     await page.locator('#profiles label').filter({ hasText: 'fixture-available' }).waitFor()
     assert(!(await page.textContent('#content')).includes('never-share'))
@@ -466,10 +688,25 @@ async function verifyCharacters(browser, host, d, requests, releaseChoice) {
     await pendingChoice
     await page.click('#close')
     try {
-      await chat(0, 'chat during setup')
+      await page.locator('#crew .working').filter({ hasText: 'Choosing character' }).waitFor()
+      assert.equal(await page.locator('#crew .person:visible').count(), 1)
+      assert.match(await page.textContent('.usageModel:first-child'), /test2/)
+      const reply = chat(0, 'chat during setup')
+      await page.locator('#crew .crewDraft').filter({ hasText: 'Public preview' }).waitFor()
+      assert.equal(await page.locator('#crew .person:visible').count(), 2)
+      assert(!(await page.textContent('#crew')).includes('fixture-private'))
+      releasePreview()
+      await reply
+      await page.waitForFunction(
+        () => document.querySelectorAll('.usageModel[data-active=true]').length === 1,
+      )
+      assert.match(await page.textContent('.usageModel:first-child'), /test2/)
+      if (process.env.AETHER_SHOTS)
+        await page.screenshot({ path: path.join(process.env.AETHER_SHOTS, 'crew-working.png') })
       assert.equal(JSON.parse(requests.at(-1)).model, 'test')
       assert(!requests.at(-1).includes('test2'))
     } finally {
+      releasePreview()
       releaseChoice()
     }
     await page.waitForFunction(() => !window.isles.characters.busy)
@@ -514,6 +751,15 @@ async function verifyCharacters(browser, host, d, requests, releaseChoice) {
     assert.equal(await page.locator('.usageBar').count(), 6)
     assert.match(await page.textContent('#usageModels'), /33%/)
     assert.match(await page.textContent('#usageModels'), /120 tok/)
+    await page.locator('#crewLatest').filter({ hasText: 'Answer' }).waitFor()
+    assert.equal(await page.locator('#crew .person:visible').count(), 0)
+    await page.click('#crewMode')
+    assert.equal(await page.locator('#crew .person:visible').count(), 4)
+    await page.click('#crewMode')
+    await page.click('#crewLog')
+    assert.equal(await page.locator('#crewNotes details').count(), 3)
+    assert.match(await page.innerText('#crewNotes'), /Star test4 → Star test3/)
+    await page.click('#close')
     await page.click('#crewReply [aria-label="Dismiss crew reply"]')
     assert(await page.locator('#crewReply').isHidden())
     await start('test,test2,test3,test4')
@@ -578,6 +824,21 @@ async function verifyCharacters(browser, host, d, requests, releaseChoice) {
     if (process.env.AETHER_SHOTS)
       await page.screenshot({ path: path.join(process.env.AETHER_SHOTS, 'group.png') })
     assert(!prompt().includes('private again'))
+    await page
+      .locator('#crewLatest')
+      .filter({ hasText: 'Checkpoint ' + requests.length })
+      .waitFor()
+    await page.click('#crewLatest')
+    assert.match(await page.innerText('#crewNotes'), /Star test3 → Star test2 · Question/)
+    assert.match(await page.innerText('#crewNotes'), /Star test2 → Star test3 · Reply/)
+    await page.locator('#crewNotes summary').filter({ hasText: 'Question' }).click()
+    await page.locator('#crewNotes .markdown').filter({ hasText: 'Check plot occupancy' }).waitFor()
+    if (process.env.AETHER_SHOTS)
+      await page.screenshot({ path: path.join(process.env.AETHER_SHOTS, 'crew-log.png') })
+    await page.click('#close')
+    console.log(
+      'PASS active crew, overlapping requests, current model first and live communication',
+    )
     console.log(
       'PASS grounded game context, separate group history, code formatting and real peer exchange routing',
     )
@@ -614,7 +875,9 @@ async function verifyCharacters(browser, host, d, requests, releaseChoice) {
     assert((await api('talk')).error)
     assert((await api('design')).error)
     assert((await api('profiles')).error)
+    assert((await api('crew_activity')).error)
     assert((await api('chatgpt')).error)
+    assert((await api('disconnect_deepseek')).error)
     const select = await page.request.post(new URL('board', page.url()).href, {
       headers: { Origin: new URL(page.url()).origin },
       data: { op: 'select_models', ids: ['test'] },
@@ -644,6 +907,133 @@ async function verifyCharacters(browser, host, d, requests, releaseChoice) {
     await chat(1, 'do you remember')
     assert(requests.at(-1).includes('private-tangerine'))
     assert.equal(JSON.parse(requests.at(-1)).model, 'test5')
+    await start('test5,test2')
+    const { launch } = await import('../distribution/studio/server.mjs')
+    const proposals = []
+    const studio = await launch(
+      (proposal) => {
+        proposals.push(proposal)
+        return 'https://github.com/red-dra/clelie/pull/88'
+      },
+      page.url(),
+      async () => ['sky'],
+    )
+    const desk = await browser.newPage()
+    try {
+      await desk.goto(studio.url)
+      const opened = desk.waitForEvent('popup')
+      await desk.getByRole('button', { name: 'Open local game' }).click()
+      const paired = await opened
+      await paired.waitForSelector('#studioBody')
+      await paired.click('#close')
+      await paired.click('#boardButton')
+      await paired.fill('#taskText', 'Give the fog a new color')
+      await paired.selectOption('#kind', 'permanent')
+      await paired.click('#boardForm button')
+      await paired.click('[data-limit="1"]')
+      await paired.click('#tasks [data-result]')
+      await paired.click('#studioOutput')
+      assert.equal(await paired.inputValue('#studioBody #goal'), 'Give the fog a new color')
+      const turnStart = requests.length
+      await paired.click('#writeCode')
+      await paired.click('#reviewCode')
+      await desk.waitForSelector('#review:visible')
+      assert.match(await desk.textContent('#diff'), /0x00aabb/)
+      const turns = requests.slice(turnStart)
+      assert.deepEqual(
+        turns.map((r) => JSON.parse(r).model),
+        ['test5', 'test2'],
+      )
+      assert(turns.every((r) => !r.includes('private-tangerine')))
+      assert(turns[1].includes('0x00aabb'))
+      assert.equal(proposals.length, 0)
+      await paired.close()
+      const post = async (data) =>
+        (
+          await page.request.post(new URL('board', page.url()).href, {
+            headers: { Origin: new URL(page.url()).origin },
+            data,
+          })
+        ).json()
+      const task = (await post({ op: 'read' })).items.find(
+        (t) => t.text === 'Give the fog a new color',
+      )
+      const { token } = await post({ op: 'studio_begin', task: task.id })
+      assert(token)
+      const world = await page.evaluate(() => window.isles.characters.worldView())
+      const expected = (await post({ op: 'crew' })).members[0].id
+      assert.match((await post({ op: 'character', slot: 0, expected })).error, /reserved/)
+      assert.match((await post({ op: 'talk', text: 'During review', world })).error, /reserved/)
+      assert.deepEqual(await post({ op: 'studio_step', token, end: true }), {})
+      console.log(
+        'PASS Studio retains the crew between turns and blocks competing chat and casting',
+      )
+      await desk.click('#refresh')
+      await desk
+        .locator('#task option')
+        .filter({ hasText: 'Give the fog a new color' })
+        .waitFor({ state: 'attached' })
+      assert.match(await desk.textContent('#budget'), /5 model calls/)
+      const autoStart = requests.length
+      await desk.click('#start')
+      await desk.waitForSelector('#links a')
+      await desk.locator('#start:visible').waitFor()
+      assert.equal(proposals.length, 1)
+      assert.match(proposals[0].test, /movement/)
+      assert.match(proposals[0].content, /0x00aabb/)
+      assert.equal(requests.length - autoStart, 3)
+      assert(requests.slice(autoStart).every((r) => !r.includes('private-tangerine')))
+      const board = await (
+        await page.request.post(new URL('board', page.url()).href, {
+          headers: { Origin: new URL(page.url()).origin },
+          data: { op: 'read' },
+        })
+      ).json()
+      assert.equal(board.running, false)
+      const item = board.items.find((t) => t.text === 'Give the fog a new color')
+      assert.equal(item.passes, 2)
+      assert.match(item.result, /clelie\/pull\/88/)
+      if (process.env.AETHER_SHOTS)
+        await desk.screenshot({
+          path: path.join(process.env.AETHER_SHOTS, 'autonomy.png'),
+          fullPage: true,
+        })
+      console.log(
+        'PASS private Mac Studio, independent review, autonomous tests, ready PR and saved task checkpoint',
+      )
+      const selection = await page.request.post(new URL('board', page.url()).href, {
+        headers: { Origin: new URL(page.url()).origin },
+        data: { op: 'select_models', ids: ['test5', 'test2', 'test3', 'test'] },
+      })
+      assert.deepEqual(await selection.json(), {})
+      await desk.click('#refresh')
+      await desk.locator('#budget').filter({ hasText: '7 model calls' }).waitFor()
+      const failoverStart = requests.length
+      await desk.click('#start')
+      await desk.locator('#activity').filter({ hasText: 'Star test2 · drafting' }).waitFor()
+      assert.match(await desk.textContent('#working'), /Star test2 · drafting.*test2/)
+      await page.locator('#crew .working').filter({ hasText: 'drafting' }).waitFor()
+      assert.match(await page.textContent('.usageModel:first-child'), /test2/)
+      await page.locator('#liveActivity').filter({ hasText: 'drafting' }).waitFor()
+      if (process.env.AETHER_SHOTS)
+        await page.screenshot({ path: path.join(process.env.AETHER_SHOTS, 'crew-studio.png') })
+      await desk.click('#skip')
+      await desk.locator('#start:visible').waitFor({ timeout: 15000 })
+      assert.equal(await desk.textContent('#failure'), '', await desk.textContent('#activity'))
+      assert.equal(proposals.length, 2)
+      assert.deepEqual(
+        requests.slice(failoverStart).map((r) => JSON.parse(r).model),
+        ['test', 'test5', 'test2', 'test3', 'test'],
+      )
+      assert.match(await desk.textContent('#activity'), /HTTP 503/)
+      assert.match(proposals[1].content, /0x00aabb/)
+      console.log(
+        'PASS skipped a silent editor and replaced an offline reviewer without losing the patch',
+      )
+    } finally {
+      studio.server.close()
+      await desk.close()
+    }
     assert.deepEqual(errors, [])
     console.log(
       'PASS four characters, retry, private and group chat, guest redaction, build ownership, reorder and explicit transfer',

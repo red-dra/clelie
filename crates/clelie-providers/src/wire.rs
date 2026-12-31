@@ -5,11 +5,11 @@ use clelie_core::message::ContentBlock;
 use serde_json::{json, Value};
 use std::time::Duration;
 
-const HTTP_REQUEST_TIMEOUT: Duration = Duration::from_secs(300);
-
 pub(crate) fn build_http_client() -> reqwest::Client {
     reqwest::Client::builder()
-        .timeout(HTTP_REQUEST_TIMEOUT)
+        .connect_timeout(Duration::from_secs(30))
+        .read_timeout(crate::idle::limit())
+        .tcp_keepalive(Duration::from_secs(60))
         .build()
         .unwrap_or_else(|_| reqwest::Client::new())
 }

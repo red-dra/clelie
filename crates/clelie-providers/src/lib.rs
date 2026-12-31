@@ -8,6 +8,7 @@ pub mod anthropic;
 pub mod chatgpt;
 pub mod discovery;
 pub mod gemini;
+pub mod idle;
 pub mod mock;
 pub mod openai_compat;
 pub mod traits;

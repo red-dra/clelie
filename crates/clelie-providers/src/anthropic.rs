@@ -314,6 +314,7 @@ impl ModelProvider for AnthropicProvider {
                                 val.pointer("/delta/partial_json").and_then(|v| v.as_str())
                             {
                                 if let Some(entry) = tool_acc.get_mut(&idx) {
+                                    if !pj.is_empty() { crate::idle::progress(); }
                                     entry.2.push_str(pj);
                                 }
                             }

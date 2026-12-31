@@ -177,7 +177,7 @@ impl App {
                 .reply(
                     &self.models[slot..=slot],
                     &prompt,
-                    live_world::Progress::default().track(&self.usage),
+                    live_world::Progress::default().track(&self.usage, live_world::Work::Character),
                 )
                 .await?;
             Cast::choose(&self.dir, key, expected, Persona::parse(&text)?)?;
@@ -191,18 +191,19 @@ impl App {
         prompt: &str,
         progress: Arc<live_world::Progress>,
     ) -> Result<(String, Vec<String>, String)> {
-        let engine = live_world::engine(self.registry.clone(), &self.dir, &self.traces);
-        tokio::time::timeout(
-            std::time::Duration::from_secs(120),
-            live_world::discuss(engine, models, prompt, progress),
-        )
-        .await
-        .context("The model took longer than two minutes. Try again.")?
+        let engine = self.engine();
+        live_world::discuss(engine, models, prompt, progress).await
     }
 
     // A design turn uses one joined model with the shared game brief only.
     // Keep direct and group history out of the shared design context.
-    pub(super) async fn design(&self, slot: usize, expected: Uuid, brief: String) -> Result<Value> {
+    pub(super) async fn design(
+        &self,
+        slot: usize,
+        expected: Uuid,
+        brief: String,
+        stage: String,
+    ) -> Result<Value> {
         let _turn = self
             .conversation
             .try_lock()
@@ -226,7 +227,7 @@ impl App {
             .reply(
                 &self.models[slot..=slot],
                 &brief,
-                live_world::Progress::default().track(&self.usage),
+                live_world::Progress::default().track(&self.usage, live_world::Work::Design(stage)),
             )
             .await?;
         Ok(json!({"text":text}))
@@ -291,12 +292,27 @@ impl App {
             "{CHAT}\nContext: {context}\ncurrent_world: {}\nPlayer: {text}",
             json!(world)
         );
+        let allow_sync = {
+            let runner = self.runner.lock().await;
+            !runner.enabled || runner.access != super::library::Access::Answers
+        };
+        if allow_sync {
+            self.prepare_reviews().await;
+        }
+        let prompt = self.with_reviews(&models, &prompt);
         let progress = if slot.is_some() {
             live_world::Progress::default()
         } else {
             live_world::Progress::for_chat(&mut conversation.round)
         }
-        .track(&self.usage);
+        .track(
+            &self.usage,
+            if slot.is_some() {
+                live_world::Work::Direct
+            } else {
+                live_world::Work::Group
+            },
+        );
         let (author, peers, answer) = self.reply(&models, &prompt, progress.clone()).await?;
         let index = self
             .models

@@ -87,6 +87,7 @@ impl Activity {
         self.session.observe(event);
         match event {
             TraceEvent::ThinkingStarted { card_id, .. } => {
+                self.scroll = 0;
                 self.phase = "Thinking";
                 self.owner.clone_from(card_id);
             }
@@ -116,11 +117,19 @@ impl Activity {
     }
 
     pub(super) fn active(&self, id: &str) -> bool {
-        self.started.is_some() && if self.request.waiting.is_empty() {
-            self.owner == id
-        } else {
-            self.request.waiting.contains(id)
-        }
+        self.started.is_some() && (self.request.waiting.contains(id)
+            || (!self.pending.is_empty() && self.owner == id))
+    }
+
+    pub(super) fn crew_lines(&self) -> Vec<Line<'static>> {
+        self.request.agents.keys().filter(|id| self.active(id)).map(|id| {
+            let phase = match self.pending.front() {
+                Some(tool) => format!("Running {tool}"),
+                None if self.owner == *id && self.phase == "Replying" => "Writing".into(),
+                None => "Thinking".into(),
+            };
+            Line::styled(format!(" {} {id} · {phase}", self.spinner()), Style::default().fg(SPORE_CYAN))
+        }).collect()
     }
 
     fn lines(&mut self, width: usize, height: usize) -> Vec<Line<'static>> {
@@ -172,7 +181,9 @@ impl Activity {
         };
         let share_total = if show_share { meter.total_tokens() } else { 0 };
         let spinner = self.spinner();
-        for (id, agent) in &summary.agents {
+        let mut agents: Vec<_> = summary.agents.iter().collect();
+        agents.sort_by_key(|(id, _)| !self.active(id));
+        for &(id, agent) in &agents {
             let active = self.active(id);
             let count = agent.count(agent.total_tokens());
             let stats = format!("{}t {} tok", agent.turns, count);
@@ -197,7 +208,7 @@ impl Activity {
         }
         if meter.calls > 0 {
             lines.push(row("Tool calls by agent".into(), SPORE_CYAN));
-            for (id, agent) in &summary.agents {
+            for (id, agent) in agents {
                 lines.push(row(format!("  {} · {id}", agent.calls), BONE_WHITE));
             }
         }
@@ -241,5 +252,37 @@ impl Activity {
             let h = (inner.height-2).min(5);
             sky::crew(frame, Rect { y: inner.y + (inner.height-h)/2, height: h, ..inner }, crew);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crew_only_shows_working_models_and_usage_follows_them() {
+        let mut panel = Activity::default();
+        panel.begin();
+        panel.session.agents.insert("alpha".into(), Meter::default());
+        panel.observe(&TraceEvent::ThinkingStarted {
+            turn: 1,
+            card_id: "zeta".into(),
+            model: "test".into(),
+            edit_grammar: EditGrammar::Hashline,
+            estimated_context_tokens: 23,
+            offered_peers: vec![],
+            compaction_threshold_tokens: 123,
+        });
+        let crew = panel.crew_lines();
+        assert_eq!(crew.len(), 1);
+        assert!(crew[0].to_string().contains("zeta · Thinking"));
+        let rows = panel.lines(34, 24);
+        let agent = |id: &str| rows.iter().position(|l| {
+            let line = l.to_string();
+            line.contains(id) && line.contains("tok")
+        }).unwrap();
+        assert!(agent("zeta") < agent("alpha"));
+        panel.finish("Stopped");
+        assert!(panel.crew_lines().is_empty());
     }
 }

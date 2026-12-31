@@ -2,7 +2,6 @@
 //! receives their public observations, then ordinary discussion rules apply.
 use super::*;
 use clelie_providers::traits::CompletionResponse;
-use std::time::Duration;
 use tokio::task::JoinSet;
 
 impl PolymorphicInnerLoop {
@@ -17,6 +16,10 @@ impl PolymorphicInnerLoop {
         let sink = self.event_sink.clone().filter(|_| stream);
         let id = card.id.clone();
         let on_delta = move |delta: StreamDelta| {
+            let (StreamDelta::Thinking(text) | StreamDelta::Text(text)) = &delta;
+            if !text.is_empty() {
+                clelie_providers::idle::progress();
+            }
             if let Some(sink) = &sink {
                 match delta {
                     StreamDelta::Thinking(t) => sink.on_stream_delta(&id, &t, true),
@@ -30,7 +33,8 @@ impl PolymorphicInnerLoop {
                 Err(RouterError::SecurityPolicy("run cancelled by user".into()))
             }
             result = async {
-                self.resolve_provider(card)?.complete_stream(req, &on_delta)
+                let provider = self.resolve_provider(card)?;
+                clelie_providers::idle::guard(provider.complete_stream(req, &on_delta))
                     .await.map_err(RouterError::Provider)
             } => result,
         }
@@ -95,12 +99,8 @@ impl PolymorphicInnerLoop {
             };
             let engine = self.clone();
             jobs.spawn(async move {
-                let result = tokio::time::timeout(
-                    Duration::from_secs(60),
-                    engine.request_turn(&speaker.card, &request, false),
-                )
-                .await;
-                (turn, result.ok().and_then(Result::ok))
+                let result = engine.request_turn(&speaker.card, &request, false).await;
+                (turn, result.ok())
             });
         }
         while let Some(job) = jobs.join_next().await {
