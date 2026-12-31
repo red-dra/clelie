@@ -25,7 +25,7 @@ try {
   const result = Object.hasOwn(job, 'report')
     ? await publishReport(job.report, undefined, guard)
     : await runTask(job, {
-        send: ({ slot, brief }) => request({ op: 'model', slot, brief }),
+        send: ({ slot, brief, planning }) => request({ op: 'model', slot, brief, planning }),
         guard,
         status: (message, _person, _action, edits) => emit({ op: 'stage', message, edits }),
       })

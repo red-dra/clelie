@@ -46,8 +46,8 @@ export async function playableCopy(asset, layout, online = false) {
       imports[name] = 'data:text/javascript;base64,' + btoa(encoded)
     }),
   )
-  const [html, css, license] = await Promise.all(
-    ['', 'world.css', 'vendor/THREE-LICENSE'].map(asset),
+  const [html, css, license, projectLicense] = await Promise.all(
+    ['', 'world.css', 'vendor/THREE-LICENSE', 'LICENSE'].map(asset),
   )
   const contracts = online
     ? {
@@ -59,6 +59,7 @@ export async function playableCopy(asset, layout, online = false) {
     .replace('<link rel="stylesheet" href="world.css">', () => '<style>' + css + '</style>')
     .replace('<script type="module" src="world.js"></script>', () =>
       [
+        '<!-- ' + projectLicense + ' -->',
         '<!-- ' + license + ' -->',
         online
           ? `<meta http-equiv="Content-Security-Policy" content="connect-src https://*.puter.com wss://*.puter.com https://puter.com; object-src 'none'; base-uri 'none'">`

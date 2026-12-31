@@ -57,6 +57,14 @@ function displayFile(content, file) {
       }
       if (data.base) content.append(node('small', 'Base commit · ' + data.base))
       for (const excerpt of data.excerpts || []) {
+        if (excerpt.results) {
+          for (const result of excerpt.results) {
+            const detail = node('details', '')
+            detail.append(node('summary', result.title), node('pre', result.excerpt))
+            content.append(detail)
+          }
+          continue
+        }
         const detail = node('details', '')
         const label = excerpt.path ? excerpt.path + ' · line ' + excerpt.line : excerpt.key
         detail.append(

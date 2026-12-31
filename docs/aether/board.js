@@ -423,6 +423,10 @@ const pending = (item) => item.status === 'queued' || item.status === 'permanent
 function taskStatus(item, board) {
   if (item.id === board.other_worker?.active) return 'running in another window'
   if (item.id === board.active) return board.running ? 'running' : 'stopping'
+  if (board.library && item.status === 'done') {
+    if (item.pulls?.length) return 'PR opened'
+    return 'answered · no PR'
+  }
   if (!pending(item)) return item.status
   if (board.other_worker) return 'queued in another window'
   if (!board.models.length) return 'needs models'
@@ -734,23 +738,25 @@ export class TaskBoard {
                 <div id="libraryPanel" hidden>
                   <label for="taskAccess">Crew access for this run</label>
                   <select id="taskAccess">
-                    <option value="research">Research · Read only</option>
+                    <option value="research">Research · Web &amp; project</option>
                     <option value="public_auto">Auto · Research &amp; open public PRs</option>
                     <option value="auto" disabled hidden>Auto · Private PRs only</option>
-                    <option value="answers">Answers · No GitHub</option>
+                    <option value="answers">Answers · No lookups</option>
                   </select>
                   <p id="accessNote"></p>
                   <details id="librarySources">
-                    <summary>World library · 2 repositories</summary>
+                    <summary>Web &amp; project sources</summary>
                     <p><a href="https://github.com/red-dra/clelie" target="_blank" rel="noopener noreferrer">clelie ↗</a> · Game source, tests and reviewed PRs</p>
                     <p><a href="https://github.com/red-dra/clelie-play" target="_blank" rel="noopener noreferrer">clelie-play ↗</a> · Release guide and site, read only</p>
-                    <p>Research searches selected files on the main branch of these two repositories. Your models receive matching excerpts. There is no general web search. You approve, merge and release changes.</p>
+                    <p>The crew can search the web and read public pages. Exa receives search terms and page URLs. Keep private details out of searches.</p>
+                    <p>Clelie reads selected files from GitHub automatically. Each model can inspect and test a temporary copy of committed code. Changes there disappear after the request.</p>
+                    <p>Refer to earlier work by number, for example “Continue Tasks 7 and 8”. The crew receives the goals, briefs, results and PR records. Choose Auto before starting a run that should open reviewed PRs.</p>
                   </details>
                 </div>
                 <div id="runState" role="status"></div>
                 <details id="roster"><summary></summary><p></p></details>
                 <button id="boardJoin" class="ghost">Models / Sign in</button>
-                <p id="budgetNote">${this.local ? 'Each pass sends the task, last answer and island details to your joined Puter models and may cost money. Closing or reloading stops future calls.' : 'Selected models receive the task, prior work and island snapshot. Calls may cost money. Work continues if you close this tab.'}</p>
+                <p id="budgetNote">${this.local ? 'Each pass sends the task, last answer and island details to your joined Puter models and may cost money. Closing or reloading stops future calls.' : 'Selected models receive the task, referenced task records and island snapshot. Tool use may add paid model calls. Work continues if you close this tab.'}</p>
                 <button type="submit" form="boardForm" class="primary" id="assignRun" hidden></button>
                 <div class="between" id="runOptions" hidden>
                   <button data-limit="1">Run 1 pass</button>
@@ -818,7 +824,16 @@ export class TaskBoard {
     for (const btn of $('runOptions').querySelectorAll('button')) {
       btn.onclick = () => this.run(Number(btn.dataset.limit) || null)
     }
-    $('workToggle').onclick = () => this.sync({ op: 'stop' })
+    $('workToggle').onclick = async () => {
+      // A control click while Stop is posting would otherwise be dropped.
+      const controls = $('tasks').querySelectorAll('[data-action]')
+      for (const button of controls) button.disabled = true
+      try {
+        await this.sync({ op: 'stop' })
+      } finally {
+        for (const button of controls) button.disabled = false
+      }
+    }
     $('tasks').onclick = (e) => {
       const btn = e.target.closest('[data-action]')
       if (!btn) return
@@ -858,16 +873,21 @@ export class TaskBoard {
     $('taskAccess').disabled = on
     const note = $('accessNote')
     if (access === 'answers') {
-      note.textContent = 'Answer tasks without reading or changing repositories.'
+      note.textContent = 'Answer using task context only. No web, files or commands.'
     } else if (!b.public_prs_supported) {
       note.textContent = 'This host supports research. Restart the updated host to enable public PRs.'
     } else if (access === 'research') {
-      note.textContent = 'Read merged code and release notes. Read only. Reports stay in this world.'
+      note.textContent = 'Search the web via Exa and read project files. No PRs. ' +
+        (b.crew_commands_supported
+          ? 'Run commands and tests in a temporary copy.'
+          : b.crew_commands_supported === undefined
+            ? 'Relaunch the updated host when ready to enable sandboxed commands.'
+            : 'Sandboxed commands are unavailable on this host.')
     } else if (access === 'auto') {
       note.textContent = 'This run can only publish to a private repository.'
     } else {
       note.textContent =
-        'Reviewed changes and reports can become public on GitHub for any task in this run. ' +
+        'The crew can use Exa for public searches. Reviewed changes and reports can become public on GitHub for any task in this run. ' +
         (b.models.length < 2
           ? 'Select at least two models to write and independently review PRs.'
           : 'The crew can open one PR per pass. You decide what to merge.')
@@ -966,6 +986,24 @@ export class TaskBoard {
         openResult.dataset.result = item.id
         openResult.textContent = 'View output'
         row.append(openResult)
+        if (b.library && b.task_references_supported && item.status === 'done') {
+          const follow = document.createElement('button')
+          follow.textContent = 'Follow up'
+          follow.onclick = () => {
+            const field = $('taskText')
+            const reference = 'Task #' + item.id
+            if (field.value.trim()) {
+              field.setRangeText(reference, field.selectionStart, field.selectionEnd, 'end')
+            } else {
+              field.value = 'Continue ' + reference + '. Check the prior result and finish the outstanding work.'
+              $('kind').value = 'once'
+            }
+            this.refresh()
+            field.focus()
+            $('feedback').textContent = 'Review the task before assigning. Only Auto can publish a reviewed PR.'
+          }
+          row.append(follow)
+        }
       }
       const controls = item.status === 'done' ? [] : [item.status === 'paused' ? 'resume' : 'pause']
       for (const action of [...controls, 'archive']) {

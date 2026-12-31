@@ -1,0 +1,27 @@
+;; The command sees the disposable checkout and system tools, with no
+;; account files, world journal, credentials, IPC services or networking.
+(version 1)
+(deny default)
+(import "dyld-support.sb")
+(allow process-fork)
+(allow signal (target self))
+(allow sysctl-read)
+(allow file-read* file-map-executable
+    (subpath "/System/Library") (subpath "/usr/lib")
+    (subpath "/usr/share") (subpath "/bin") (subpath "/usr/bin")
+    (subpath "/opt/homebrew/Cellar") (subpath "/opt/homebrew/opt")
+    (literal "/opt/homebrew/bin/node") (literal "/dev/urandom")
+    (literal "/private/var/select/sh")
+    (regex #"^/opt/homebrew/etc/openssl(@[0-9]+)?/openssl.cnf$")
+    (literal "/dev/random") (literal "/dev/null") (literal "/dev/zero")
+    (literal "/private/etc/localtime"))
+(allow file-read-metadata (literal "/") (literal "/private") (literal "/private/tmp"))
+(allow file-read* file-write* (subpath (param "ROOT")))
+(allow file-write-data (literal "/dev/null"))
+(allow process-exec
+    (literal "/bin/sh") (literal "/bin/bash") (literal "/bin/dash")
+    (literal "/bin/ls") (literal "/bin/cat") (literal "/bin/pwd")
+    (literal "/bin/echo") (literal "/bin/date") (literal "/bin/mkdir")
+    (literal "/bin/cp") (literal "/bin/mv")
+    (regex #"^/usr/bin/(grep|head|tail|wc|sort|uniq|diff|find|cut|awk|sed|tr|xargs|printf|basename|dirname|which|env|true|false|tee|nl|paste|comm|file|cksum|od|du|stat)$")
+    (regex #"^/opt/homebrew/Cellar/(node(@[0-9]+)?|ripgrep|jq)/[^/]+/bin/(node|rg|jq)$"))

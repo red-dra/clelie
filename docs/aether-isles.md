@@ -2,8 +2,8 @@
 
 [Quick start](../README.md#quick-start) · [Connect a model](guide.md#add-a-model) · [Walk 3D and Tasks](#walk-aether-isles-and-manage-recurring-tasks) · [Sharing](#share-aether-isles)
 
-The local world uses a separate session from terminal chat. Turning on the
-terminal shell does not give characters or the task worker a command prompt.
+The local world uses a separate session from terminal chat. Its tools are
+independent of the terminal shell setting.
 
 ## Town Square
 
@@ -110,19 +110,39 @@ Select **Models** in the chat menu to draft work for the selected models. Activi
 progress. Open **Outputs** or select the messenger at the task hall to read
 the latest model answer with its author and collaborators.
 
-In the Mac checkout, **Tasks** defaults to **Research · Read only**.
+In a linked checkout, **Tasks** defaults to **Research · Web & project**.
+For example, ask the crew to compare two public libraries using their official
+documentation and cite each source. The planner can search the web and read
+public HTTPS pages. [Exa](https://exa.ai/mcp) receives search terms and page
+URLs. Leave private details out of lookups. Crew chat has these tools too.
+
+The crew can inspect and edit a temporary copy of committed project sources.
+On a supported Mac each contributor can run sandboxed commands there, including
+Node tests. The copy has no Git credentials, network access or uncommitted
+work. It disappears when the request ends.
+
+To refer to an earlier task, choose **Follow up** on a one-time result or
+write “Continue Tasks 7 and 8” in the task or a private crew message. The host
+shares matching records with participating models. Only the current task and
+up to eight named, unarchived tasks are available to the task lookup tool.
+It can return the goal, brief, latest result, pass count, status, PR numbers
+and delivery receipt. A one-time answer without a PR is labeled **answered ·
+no PR**. Follow up prepares an editable request and leaves your access choice
+alone.
+
 Choose **Auto · Research & open public PRs** to allow the crew to publish
 to GitHub for the whole run. Keep sensitive tasks out of that run.
 Assign a one-time or permanent task to at least two models. The crew decides
 whether to answer, investigate, implement a game change or write a report.
 After independent model review, the worker automatically commits the change
 and opens up to one ready PR per pass. Game changes also need passing checks.
-**Research** restricts the run to reading and answering.
-**Answers** skips GitHub access. The setting applies to the whole run,
+**Research** keeps the answer in the world and opens no PR.
+**Answers** skips web searches, GitHub, workspace files and commands. The setting applies to the whole run,
 including tasks added while it runs.
 
 The [world library](../distribution/studio/README.md) reads merged game source
-and published release material. Each pass pins its sources and links them
+and published release material automatically. You do not approve individual reads.
+Each pass pins GitHub sources to commits and links them
 in the output. After a merge the next pass reads the updated main branch.
 Verified PR links stay on the task across passes. Approval, merging and
 release stay with you.

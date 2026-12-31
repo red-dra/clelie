@@ -83,14 +83,41 @@ discards late output locally. The provider may still charge for work sent.
 
 ## Research and publication
 
-A rotating planner can request up to three focused excerpts from a fixed
-catalog in `library.mjs`. The local helper resolves main once per repository
+A rotating planner can request up to three searches, public HTTPS pages or
+project excerpts per pass. [Exa](https://exa.ai/mcp) receives the search terms
+or page URLs. This public service requires no player sign-in and may rate
+limit requests. Keep private data out of searches. The task workspace shows
+the retrieved excerpts and links. If a lookup fails, the crew receives an
+unavailable result and that pass skips publication.
+
+For project excerpts, the host automatically checks requested files against
+the catalog in `library.mjs`. There is no per-file approval step.
+The local helper resolves main once per repository
 per pass and pins reads to those commits. The first read after a merge can
 fetch missing Git objects without updating the worktree. Models receive
 task context, selected excerpts and the section they are editing. This can
 send source and local task details to the providers selected for the run.
 
-The library has no general web search or browser. If a literal lookup misses
+On a linked host, crew chat, brief writers, planners, authors, reviewers and
+answer contributors have project and public lookup tools in Research and Auto.
+Parallel contributors can take up to six turns each and share the discussion's
+three public lookups. Models use separate scratch copies of selected committed
+files from local HEAD. These can differ from the pinned main branch. On Macs
+with `sandbox-exec`, each copy allows six commands of up to 12 seconds each.
+The shell supports file utilities and Homebrew Node tests. It has no network
+or access to the original checkout. Temporary edits disappear after the request.
+An explicit `team` consultation remains read-only in the caller's workspace.
+Only the reviewed workflow can deliver changes. **Answers** skips tools.
+
+Choose **Follow up** or name earlier tasks in the owner's goal or approved
+brief. The host includes summaries of up to eight referenced board records
+and offers `read_task` for the current and named tasks. Models can inspect
+goals, briefs, statuses, previous results and PR receipts without access to
+the world directory. PR links and retrieved web text cannot grant access.
+These records are shared with participating providers. Avoid private details
+in material intended for publication.
+
+If a literal lookup misses
 in a gameplay file, the helper checks the other island, controls, signals and
 circuit files at the same commit. The citation identifies the actual match.
 Embedded image data is excluded from excerpts.
@@ -110,7 +137,8 @@ selected model. If only the designated reviewer can plan, the crew can
 still research or answer. Editing requires a separate author. The host
 normalizes the plan's focus before editing and saving the PR receipt.
 Each library pass has up to three more planning, editing
-and review calls than the selected model count. An ordinary answer or
+and review requests than the selected model count. Tool use can add
+model calls within each request. An ordinary answer or
 research summary can also invoke the full discussion crew. The host checks
 the board reservation before calls and publication. Stale tasks, unresolved
 reviews and failed checks cannot issue a PR. Later passes retain the latest
@@ -164,6 +192,7 @@ simulated providers and a local publisher.
 cargo build --locked -p clelie-cli
 cc -Wall -Werror -framework JavaScriptCore distribution/studio/check.c -o target/debug/clelie-studio-check
 node --test tests/*.test.mjs
+node tests/crew-tools.e2e.cjs
 node tests/studio.e2e.cjs
 IDLE_ONLY=1 node tests/aether.e2e.cjs
 LIBRARY_ONLY=1 node tests/aether.e2e.cjs

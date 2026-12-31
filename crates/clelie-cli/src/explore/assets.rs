@@ -50,6 +50,13 @@ pub(super) fn live_directory() -> Result<PathBuf> {
 }
 
 pub(super) async fn get(path: &str, live: Option<&Path>) -> Option<Reply> {
+    if path == "LICENSE" {
+        return Some(response(
+            StatusCode::OK,
+            "text/plain; charset=utf-8",
+            Bytes::from_static(include_bytes!("../../../../LICENSE")),
+        ));
+    }
     let name = match path {
         "" => "index.html",
         "index.html" => return None,
@@ -92,6 +99,10 @@ mod tests {
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir(&dir).unwrap();
         let dir = dir.canonicalize().unwrap();
+        assert_eq!(
+            body(get("LICENSE", Some(&dir)).await.unwrap()).await,
+            &include_bytes!("../../../../LICENSE")[..]
+        );
         for text in ["first", "edited"] {
             std::fs::write(dir.join("scene.js"), text).unwrap();
             let reply = get("scene.js", Some(&dir)).await.unwrap();

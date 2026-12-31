@@ -126,6 +126,7 @@ export class ProposalRound {
       slot: person.id - 1,
       expected: person.characterId,
       brief,
+      ...(this.workspace ? { planning: stage === '02-research' } : {}),
     })
     if (this.cancelled()) throw Error('Stopped.')
     return JSON.parse(reply.text.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi, ''))

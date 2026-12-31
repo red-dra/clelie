@@ -12,6 +12,8 @@ const read = (file) => fs.readFileSync(file, 'utf8')
 async function verify() {
   fs.mkdirSync(media, { recursive: true })
   const demo = read(site + 'play.html')
+  assert(demo.includes(read('LICENSE')))
+  assert(read(site + 'live.html').includes(read('LICENSE')))
   assert.equal(read(dir + 'release/Aether-Isles.html'), demo)
   assert.equal(
     execFileSync('unzip', ['-Z1', dir + 'Aether-Isles.zip'], { encoding: 'utf8' }),

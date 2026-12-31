@@ -407,7 +407,7 @@ pub fn claim(dir: &Path, allow_permanent: bool) -> Result<Option<Pass>> {
 }
 
 fn task_question(state: &State, id: u64, task: &Task) -> Result<Question> {
-    let mut question = thread_question(state, Some(task.event))?;
+    let mut question = thread_question(state, Some(task.event), "Work on the assigned Clelie task. Use the tools offered in this turn.")?;
     question.reservation = Some((id, task.revision));
     if task.mode == Mode::Permanent {
         let previous = task.result.as_deref().unwrap_or("");

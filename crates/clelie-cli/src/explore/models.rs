@@ -114,7 +114,14 @@ struct Catalog {
 
 impl App {
     pub(super) fn engine(&self) -> clelie_router::engine::PolymorphicInnerLoop {
-        let mut engine = live_world::engine(self.registry.clone(), &self.dir, &self.traces);
+        self.engine_at(&self.dir)
+    }
+
+    pub(super) fn engine_at(
+        &self,
+        root: &std::path::Path,
+    ) -> clelie_router::engine::PolymorphicInnerLoop {
+        let mut engine = live_world::engine(self.registry.clone(), root, &self.traces);
         if let Some(session) = &self.deepseek {
             for id in &session.ids {
                 engine.register_provider(id, session.provider.clone());
