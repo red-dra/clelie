@@ -144,7 +144,7 @@ async fn refresh(tracker: Arc<Mutex<Tracker>>, dir: PathBuf, root: PathBuf, pend
 
 async fn fetch(root: &std::path::Path, batch: &[u64]) -> Result<Value> {
     let mut query = String::from(
-        r#"query { repository(owner:"red-dra",name:"clelie") { databaseId isPrivate nameWithOwner "#,
+        r#"query { repository(owner:"red-dra",name:"clelie") { databaseId nameWithOwner "#,
     );
     for n in batch {
         query.push_str(&format!("p{n}:pullRequest(number:{n})"));
@@ -165,9 +165,7 @@ async fn fetch(root: &std::path::Path, batch: &[u64]) -> Result<Value> {
     let mut response: Value = serde_json::from_slice(&output.stdout)?;
     let repo = response["data"]["repository"].take();
     ensure!(
-        repo["databaseId"] == REPO
-            && repo["nameWithOwner"] == "red-dra/clelie"
-            && repo["isPrivate"] == true,
+        repo["databaseId"] == REPO && repo["nameWithOwner"] == "red-dra/clelie",
         "Unexpected repository"
     );
     Ok(repo)

@@ -44,11 +44,13 @@ exports.verify = async (browser, host, d, requests, releaseReview) => {
     await page.waitForFunction(() => window.isles.ready)
     await page.click('#boardButton')
     await page.waitForSelector('#libraryPanel')
+    assert.equal(await page.inputValue('#taskAccess'), 'research')
+    await page.selectOption('#taskAccess', 'public_auto')
+    assert.match(await page.innerText('#accessNote'), /public on GitHub/)
   }
   try {
     await open()
     assert.equal(await page.locator('#studio').count(), 0)
-    assert.equal(await page.inputValue('#taskAccess'), 'auto')
     await page.fill('#taskText', 'Improve the sky once')
     await page.click('#assignRun')
     const checkEdits = async (selector) => {
@@ -136,7 +138,7 @@ exports.verify = async (browser, host, d, requests, releaseReview) => {
         .split('\n').length,
       3,
     )
-    await page.selectOption('#taskAccess', 'auto')
+    await page.selectOption('#taskAccess', 'public_auto')
     await page.fill('#taskText', 'Skip the silent planner')
     await page.click('#assignRun')
     await page.waitForSelector('#skipTaskModel')
@@ -394,7 +396,7 @@ function fixture() {
   if (target === 'graphql') {
     const query = process.argv[7]
     if (!query.startsWith('query=query { repository(')) process.exit(1)
-    const repository = { databaseId: 1503745311, nameWithOwner: 'red-dra/clelie', isPrivate: true }
+    const repository = { databaseId: 1503745311, nameWithOwner: 'red-dra/clelie' }
     for (const [, n] of query.matchAll(/pullRequest\(number:(\d+)\)/g)) {
       repository['p' + n] = {
         number: Number(n),
@@ -418,7 +420,7 @@ function fixture() {
   const repo = {
     id: 1503745311,
     full_name: 'red-dra/clelie',
-    private: true,
+    private: false,
     permissions: { push: true },
   }
   const output = (data) => process.stdout.write(JSON.stringify(data))

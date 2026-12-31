@@ -100,11 +100,18 @@ export function review(snapshot, changes) {
 }
 
 // Check before spending model quota, and again just before writing a branch.
-export async function sourceHead(call = api, write = false) {
+export async function sourceHead(
+  call = api,
+  write = false,
+  publicPRs = process.env.CLELIE_PUBLIC_PRS === '1',
+) {
   const repo = await call('')
-  if (repo.id !== repositoryId || repo.full_name !== repository || repo.private !== true)
+  if (repo.id !== repositoryId || repo.full_name !== repository || typeof repo.private !== 'boolean')
     throw Error('Unexpected repository or visibility. No branch created.')
-  if (write && (repo.archived || repo.permissions?.push === false))
+  if (write && !repo.private && !publicPRs)
+    throw Error('Repository visibility is public. Enable public PRs before submitting.')
+  const push = repo.permissions?.push
+  if (write && (repo.archived || push === false || (!repo.private && push !== true)))
     throw Error('The signed-in account cannot push to this repository.')
   return (await call('git/ref/heads/main')).object.sha
 }
@@ -152,7 +159,7 @@ export async function submit(proposal, call = api, beforeWrite = () => {}) {
   return 'https://github.com/' + repository + '/pull/' + pull
 }
 
-// Reports use the same private repository, ready PR checks and single-file
+// Reports use the same repository, ready PR checks and single-file
 // publisher as game edits. The report path is derived from its contents.
 export async function publishReport(text, call = api, beforeWrite) {
   if (typeof text !== 'string' || !text.trim() || Buffer.byteLength(text) > 65536)

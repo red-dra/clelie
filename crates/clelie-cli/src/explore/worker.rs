@@ -275,7 +275,7 @@ async fn run(
                 runner.progress = Arc::default();
                 runner.stage(id, "Committing report and opening PR…".into(), None);
                 drop(runner);
-                let receipt = library::publish_report(&app.dir, id, number, reply).await;
+                let receipt = library::publish_report(&app.dir, id, number, reply, access).await;
                 runner = app.runner.lock().await;
                 let message = match receipt {
                     Ok(pull) => format!("Report PR #{pull} ready for review"),

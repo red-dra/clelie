@@ -184,7 +184,9 @@ Select **Models** in the chat menu to draft work for the selected models. Activi
 progress. Open **Outputs** or select the messenger at the task hall to read
 the latest model answer with its author and collaborators.
 
-In the private Mac checkout, **Tasks** defaults to **Auto · Research & open PRs**.
+In the Mac checkout, **Tasks** defaults to **Research · Read only**.
+Choose **Auto · Research & open public PRs** to allow the crew to publish
+to GitHub for the whole run. Keep sensitive tasks out of that run.
 Assign a one-time or permanent task to at least two models. The crew decides
 whether to answer, investigate, implement a game change or write a report.
 After independent model review, the worker automatically commits the change
@@ -206,7 +208,7 @@ verified game and report PRs from this world's task history, including
 archived tasks. The host saves decisions locally, so reloading or checking
 the same merge again leaves the score unchanged.
 
-The private checkout checks tracked PRs using `gh` about every two minutes
+The local checkout checks tracked PRs using `gh` about every two minutes
 while the board is connected or between library passes. New submissions
 can trigger an earlier check. The host skips checks during an Answers run.
 Authors and reviewers receive up to five recent outcomes, scores and short
@@ -221,7 +223,7 @@ the saved stages for each completed pass.
 
 For a written deliverable, try “Write a report on how the island movement
 controls work.” The crew can publish the reviewed Markdown and its source
-links to the private repository. **View output** and **Work files → Delivery**
+links to the public repository. **View output** and **Work files → Delivery**
 show the verified PR and commit. Keep sensitive assignments in a read-only
 run. Ordinary questions and blocked game edits do not become report PRs.
 See the [task workspace guide](docs/aether/workflow/CONTEXT.md)
@@ -286,7 +288,7 @@ clelie world tasks
 - When you start the local worker, it shares a snapshot of the Aether Isles
   map and circuit with the selected models. Restart the worker to refresh that
   snapshot. In a library run the selected providers may also see excerpts
-  of private code. The hosted game and ordinary player builds have no
+  of source code. The hosted game and ordinary player builds have no
   maintainer access. [Unreal Engine integration plan](docs/unreal-world.md).
 - **View output** displays Markdown, including tables, quotes and code. The
   game uses the vendored Marked 17.0.5 lexer with a limited DOM renderer.

@@ -91,7 +91,9 @@ pub fn provider_label(card: &HarnessCard) -> &'static str {
         ProviderKind::Chatgpt => "ChatGPT via Codex",
         ProviderKind::Agy => "Google Antigravity via agy",
         ProviderKind::OpenaiCompat if local => "local",
-        ProviderKind::OpenaiCompat if card.base_url.as_deref().is_some_and(is_deepseek_api) => "DeepSeek",
+        ProviderKind::OpenaiCompat if card.base_url.as_deref().is_some_and(is_deepseek_api) => {
+            "DeepSeek"
+        }
         ProviderKind::OpenaiCompat => "OpenAI compatible",
         ProviderKind::Anthropic => "Anthropic",
         ProviderKind::Gemini => "Gemini",

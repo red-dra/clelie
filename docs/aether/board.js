@@ -643,7 +643,7 @@ export class TaskBoard {
     this.button.onclick = () => this.show()
     this.activity = new ModelActivity(this)
     this.workspace = new TaskWorkspace(this)
-    this.access = 'auto'
+    this.access = 'research'
     this.sequence = 0
     this.sync()
     setInterval(() => this.sync(), 1800)
@@ -719,8 +719,9 @@ export class TaskBoard {
                 <div id="libraryPanel" hidden>
                   <label for="taskAccess">Crew access for this run</label>
                   <select id="taskAccess">
-                    <option value="auto">Auto · Research &amp; open PRs</option>
                     <option value="research">Research · Read only</option>
+                    <option value="public_auto">Auto · Research &amp; open public PRs</option>
+                    <option value="auto" disabled hidden>Auto · Private PRs only</option>
                     <option value="answers">Answers · No GitHub</option>
                   </select>
                   <p id="accessNote"></p>
@@ -834,17 +835,25 @@ export class TaskBoard {
         : 'Assign & repeat until stopped'
     if (!enabled) return
     const access = b.running ? b.access : this.access
+    $('taskAccess').querySelector('[value="public_auto"]').disabled = !b.public_prs_supported
     $('taskAccess').value = access
     $('taskAccess').disabled = on
-    $('accessNote').textContent =
-      access === 'answers'
-        ? 'Answer tasks without reading or changing repositories.'
-        : access === 'research' || b.models.length < 2
-          ? 'Read merged code and release notes. ' +
-            (access === 'auto'
-              ? 'Select at least two models to write and independently review PRs.'
-              : 'Read only. Reports stay in this world.')
-          : 'The crew automatically commits reviewed game changes or reports and opens one ready PR per pass when appropriate. You decide what to merge. Questions stay local.'
+    const note = $('accessNote')
+    if (access === 'answers') {
+      note.textContent = 'Answer tasks without reading or changing repositories.'
+    } else if (!b.public_prs_supported) {
+      note.textContent = 'This host supports research. Restart the updated host to enable public PRs.'
+    } else if (access === 'research') {
+      note.textContent = 'Read merged code and release notes. Read only. Reports stay in this world.'
+    } else if (access === 'auto') {
+      note.textContent = 'This run can only publish to a private repository.'
+    } else {
+      note.textContent =
+        'Reviewed changes and reports can become public on GitHub for any task in this run. ' +
+        (b.models.length < 2
+          ? 'Select at least two models to write and independently review PRs.'
+          : 'The crew can open one PR per pass. You decide what to merge.')
+    }
     const log = b.log || []
     $('taskLog').hidden = !log.length
     const list = $('taskLog').querySelector('ol')

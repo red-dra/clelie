@@ -335,9 +335,17 @@ impl Picker {
             frame.render_widget(Paragraph::new(*label).style(Style::default().fg(fg)), row(y));
             let hint = if form.provider.name == "deepseek" {
                 "deepseek-flash or deepseek-v4-pro"
-            } else { hint };
-            input_line(frame, row(y+1), &form.fields[i], hint, i == form.focus);
-            self.buttons.push((Rect { height: FIELD_ROWS, ..row(y) }, Action::Field(i)));
+            } else {
+                hint
+            };
+            input_line(frame, row(y + 1), &form.fields[i], hint, i == form.focus);
+            self.buttons.push((
+                Rect {
+                    height: FIELD_ROWS,
+                    ..row(y)
+                },
+                Action::Field(i),
+            ));
         }
         let y = area.height - NOTE_ROWS - 2; // Gap and action row
         let help = if self.note.is_empty() { "Never paste a secret. Tab changes fields." } else { &self.note };
@@ -485,7 +493,10 @@ impl Picker {
         let mut py = providers_y;
         for (i, provider) in PROVIDERS.iter().enumerate() {
             let name = match provider.name {
-                "openai" => "OpenAI", "agy" => "Antigravity", "deepseek" => "DeepSeek", name => name,
+                "openai" => "OpenAI",
+                "agy" => "Antigravity",
+                "deepseek" => "DeepSeek",
+                name => name,
             };
             let len = name.len() as u16 + 2;
             if px + len > x+width {

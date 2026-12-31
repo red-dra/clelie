@@ -18,6 +18,13 @@ pub(super) enum Access {
     Answers,
     Research,
     Auto,
+    PublicAuto,
+}
+
+impl Access {
+    fn automatic(self) -> bool {
+        matches!(self, Self::Auto | Self::PublicAuto)
+    }
 }
 
 // Never discover executable code via a player's working directory, a browser
@@ -103,7 +110,7 @@ impl Review {
         text: String,
     ) -> Result<live_world::Answer> {
         ensure!(
-            access == Access::Auto
+            access.automatic()
                 && self.authors.iter().all(|author| models.contains(author))
                 && models.contains(&self.reviewer)
                 && !self.authors.contains(&self.reviewer),
@@ -126,9 +133,18 @@ async fn send(pipe: &mut tokio::process::ChildStdin, value: Value) -> Result<()>
     Ok(())
 }
 
-fn helper(root: &Path) -> Result<tokio::process::Child> {
+fn helper(root: &Path, access: Access) -> Result<tokio::process::Child> {
     tokio::process::Command::new("node")
         .arg("distribution/studio/task.mjs")
+        // The host's per-run choice takes precedence over any inherited Studio setting.
+        .env(
+            "CLELIE_PUBLIC_PRS",
+            if access == Access::PublicAuto {
+                "1"
+            } else {
+                "0"
+            },
+        )
         .current_dir(root)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -140,10 +156,17 @@ fn helper(root: &Path) -> Result<tokio::process::Child> {
 
 // Only a reviewed report from this Auto pass can enter the publisher.
 // Save first, then recheck the exact delivery at the remote write boundary.
-pub(super) async fn publish_report(dir: &Path, task: u64, pass: u64, reply: u64) -> Result<u64> {
+pub(super) async fn publish_report(
+    dir: &Path,
+    task: u64,
+    pass: u64,
+    reply: u64,
+    access: Access,
+) -> Result<u64> {
+    ensure!(access.automatic(), "This run cannot publish reports.");
     let root = checkout().context("World library unavailable.")?;
     let report = workspace::report(dir, task, pass, reply)?;
-    let mut child = helper(&root)?;
+    let mut child = helper(&root, access)?;
     let mut input = child.stdin.take().context("Library input unavailable")?;
     let mut lines =
         BufReader::new(child.stdout.take().context("Library output unavailable")?).lines();
@@ -190,7 +213,7 @@ async fn consult(
     access: Access,
     world: Option<&characters::WorldView>,
 ) -> Result<ControlFlow<board::Interruption, Outcome>> {
-    let mut child = helper(root)?;
+    let mut child = helper(root, access)?;
     let mut input = child.stdin.take().context("Library input unavailable")?;
     let mut lines =
         BufReader::new(child.stdout.take().context("Library output unavailable")?).lines();
@@ -199,8 +222,8 @@ async fn consult(
         json!({
             "text":pass.text, "passes":pass.passes, "previous":pass.previous,
             "discussion":pass.discussion, "brief":pass.brief,
-            "world":world, "access":access, "models":app.models,
-            "reports":access == Access::Auto && app.models.len() >= 2,
+            "world":world, "access":if access.automatic() { Access::Auto } else { access }, "models":app.models,
+            "reports":access.automatic() && app.models.len() >= 2,
         }),
     )
     .await?;
@@ -264,7 +287,7 @@ async fn consult(
             }
             Message::Guard => {
                 ensure!(
-                    access == Access::Auto && app.models.len() >= 2,
+                    access.automatic() && app.models.len() >= 2,
                     "Research is read-only."
                 );
                 send(&mut input, json!({"ok":true})).await?;

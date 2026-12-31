@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { areas, revise, sectionLimit, ProposalRound } from '../docs/aether/proposal.js'
-import { selectArea, review, submit, availableAreas } from '../distribution/studio/review.mjs'
+import { selectArea, review, submit, availableAreas, sourceHead } from '../distribution/studio/review.mjs'
 import { launch } from '../distribution/studio/server.mjs'
 import { manualSource } from './manual-source.mjs'
 import { hostCall } from '../docs/aether/calls.js'
@@ -14,6 +14,19 @@ const edits = [
   [{ find: '0xf0bdca', replace: '0xffaabb' }],
   [{ find: '0xffaabb', replace: '0xffbb88' }],
 ]
+test('public source reads preserve repository checks and writes require opt-in and push access', async () => {
+  const repo = { id: 1503745311, full_name: 'red-dra/clelie', private: false }
+  const call = (meta) => (path) => path ? { object: { sha: 'main' } } : meta
+  const allowed = { ...repo, permissions: { push: true } }
+  assert.equal(await sourceHead(call(repo)), 'main')
+  await assert.rejects(sourceHead(call({ ...repo, id: 3 })), /repository/)
+  await assert.rejects(sourceHead(call({ ...repo, private: null })), /visibility/)
+  await assert.rejects(sourceHead(call(allowed), true, false), /visibility/)
+  await assert.rejects(sourceHead(call(repo), true, true), /cannot push/)
+  await assert.rejects(sourceHead(call({ ...allowed, archived: true }), true, true), /cannot push/)
+  assert.equal(await sourceHead(call(allowed), true, true), 'main')
+})
+
 test('manual review limits edits to one section and checks syntax without execution', () => {
   for (const area of Object.keys(areas)) {
     const selected = selectArea(area)
@@ -163,7 +176,7 @@ test('the publisher detects stale main, uses fixed file and requires a ready PR'
   const pr = review(sky, edits)
   const repo = { id: 1503745311, full_name: 'red-dra/clelie', private: true }
   await assert.rejects(() => submit(pr, () => ({ ...repo, id: 3 })), /repository/)
-  await assert.rejects(() => submit(pr, () => ({ ...repo, private: false })), /visibility/)
+  await assert.rejects(() => submit(pr, () => ({ ...repo, private: false })), /visibility|cannot push/)
   await assert.rejects(
     () => submit(pr, (path) => (path ? { object: { sha: 'outdated' } } : repo)),
     /changed/,

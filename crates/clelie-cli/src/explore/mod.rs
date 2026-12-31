@@ -371,7 +371,7 @@ impl App {
             "studio":runner.in_studio(),
             "progress":progress, "library":library::checkout().is_some(),
             "current_call":runner.current_call(),
-            "access":runner.access, "log":runner.log,
+            "access":runner.access, "public_prs_supported":true, "log":runner.log,
             "running": runner.enabled, "active": runner.active,
             "remaining": runner.remaining, "message": runner.message,
         }))
@@ -616,7 +616,10 @@ impl Host {
         models: Vec<String>,
         options: &ServerOptions,
     ) -> Result<Self> {
-        let live = options.live_assets.then(assets::live_directory).transpose()?;
+        let live = options
+            .live_assets
+            .then(assets::live_directory)
+            .transpose()?;
         let listener = TcpListener::bind(("127.0.0.1", options.port))
             .await
             .with_context(|| format!("Could not start the local world on port {}", options.port))?;
@@ -692,7 +695,10 @@ pub async fn serve(
         host.url()
     );
     if let Some(dir) = &host.app.live_assets {
-        println!("Live game files from {}. Refresh this tab after edits.", dir.display());
+        println!(
+            "Live game files from {}. Refresh this tab after edits.",
+            dir.display()
+        );
     }
     if options.open {
         if let Err(error) = host.open_browser().await {

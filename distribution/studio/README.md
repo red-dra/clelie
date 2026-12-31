@@ -17,9 +17,10 @@ brief checkpoint is separate from independent code review and PR approval.
    needed for an author and a separate reviewer. Tasks can use selected models
    before they choose their characters.
 2. In **Tasks**, enter a goal, choose **One-time** or **Permanent** and check
-   the access setting. It applies to the entire run. **Auto** lets models
-   commit and open ready PRs for reviewed game changes and written reports.
-   **Research** allows library reads and keeps the results off GitHub.
+   the access setting. It applies to every task in the run. **Research** is
+   the default and keeps results off GitHub. Choose **Auto · Research &
+   open public PRs** to let models commit reviewed changes and reports.
+   Anyone can read these branches and PRs, even before a merge.
    **Answers** uses the ordinary discussion worker without GitHub access.
 3. Assign and run the task, or save it and choose a pass budget. The crew
    can open at most one PR per pass. Repeating until stopped can use paid
@@ -45,7 +46,7 @@ brief checkpoint is separate from independent code review and PR approval.
 ## Maintainer setup
 
 Use a trusted Mac checkout with Git, Cargo, Xcode command line tools, Node
-22.12 or newer and the GitHub CLI signed in with access to the private repo.
+22.12 or newer and the GitHub CLI signed in with push access to publish PRs.
 Run the checkout build directly or install the linked CLI from the root.
 
 ```sh
@@ -57,7 +58,10 @@ The path identifies trusted local publisher code. Never point it at an
 unreviewed checkout. The game starts the helper over pipes for one pass.
 It has no web listener. Guests, hosted sessions and standard downloads
 have no publisher. The optional legacy manual diff tool is available
-to maintainers through `node distribution/studio/server.mjs`.
+to maintainers through `node distribution/studio/server.mjs`. To allow public
+submissions from that tool, launch it with
+`CLELIE_PUBLIC_PRS=1 node distribution/studio/server.mjs`. The in-game
+worker always uses the setting chosen in Tasks.
 
 The paired game keeps edits until the review tab confirms receipt. You can
 reuse that pair for another proposal. Submit or discard the pending diff
@@ -84,7 +88,7 @@ catalog in `library.mjs`. The local helper resolves main once per repository
 per pass and pins reads to those commits. The first read after a merge can
 fetch missing Git objects without updating the worktree. Models receive
 task context, selected excerpts and the section they are editing. This can
-send private source to the providers selected for the run.
+send source and local task details to the providers selected for the run.
 
 The library has no general web search or browser. If a literal lookup misses
 in a gameplay file, the helper checks the other island, controls, signals and
@@ -92,13 +96,13 @@ circuit files at the same commit. The citation identifies the actual match.
 Embedded image data is excluded from excerpts.
 
 - **red-dra/clelie** supplies game source, tests and documentation. Ready
-  PRs target its private main branch. The editable sections cover sky,
+  PRs target its main branch. The editable sections cover sky,
   terrain, architecture, landmarks, movement, materials, gameplay rules and
   island prompts. Each PR changes one section. An area with an open crew
   PR stays unavailable until the PR is closed or merged.
 - **red-dra/clelie-play** supplies the public release guide, page and styles
   for comparison. It is a generated publication. Its files are read-only
-  here to keep private source out of the public release.
+  here so changes go through the source repository and release process.
 
 Editors build on each other's work. A non-author checks the exact revision,
 with one revision round if requested. A failed model can hand off to another
@@ -132,7 +136,7 @@ through dawn and night, and checks movement and camera transforms. The
 gameplay test completes a circuit and round-trips its save.
 
 Only the local publisher uses GitHub CLI credentials. It verifies the
-private repository ID and main revision, writes a fresh `crew/` branch and
+source repository ID and main revision, writes a fresh `crew/` branch and
 checks the resulting PR's open and ready state, repository, base, branch
 and commit. The signed-in GitHub account is the author.
 

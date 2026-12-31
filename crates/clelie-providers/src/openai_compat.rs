@@ -492,7 +492,9 @@ impl ModelProvider for OpenAiCompatProvider {
 #[cfg(test)]
 mod deepseek_tests {
     use super::*;
-    use crate::discovery::{is_card_ready_with_env, provider_label, synthesize_card, DEEPSEEK_MODELS};
+    use crate::discovery::{
+        is_card_ready_with_env, provider_label, synthesize_card, DEEPSEEK_MODELS,
+    };
     use clelie_core::message::Message;
 
     #[test]
@@ -506,7 +508,9 @@ mod deepseek_tests {
                 assert_eq!(name, "DEEPSEEK_API_KEY");
                 Some("fixture".to_owned())
             };
-            assert!(!is_card_ready_with_env(&card, None, "", |_| Some(" ".into())));
+            assert!(!is_card_ready_with_env(&card, None, "", |_| Some(
+                " ".into()
+            )));
             assert!(is_card_ready_with_env(&card, None, "", key));
             assert!(crate::build_provider_with_env(&card, key).is_ok());
             assert!(matches!(
@@ -538,7 +542,10 @@ mod deepseek_tests {
             assert_eq!(body["thinking"]["type"], "disabled");
             assert_eq!(body["stream"], stream);
             assert!(!body.to_string().contains("fixture-secret"));
-            for base in ["http://localhost:11434/v1", "https://api.deepseek.com.example/v1"] {
+            for base in [
+                "http://localhost:11434/v1",
+                "https://api.deepseek.com.example/v1",
+            ] {
                 assert!(build(base).get("thinking").is_none());
             }
         }

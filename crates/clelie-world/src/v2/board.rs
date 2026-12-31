@@ -138,7 +138,11 @@ pub fn record_review(dir: &Path, number: u64, review: Review) -> Result<Review> 
     if old.decision == Decision::Merged || old == review {
         return Ok(old);
     }
-    workspace::write(dir, &format!("pull-{number}.json"), &serde_json::to_string(&review)?)?;
+    workspace::write(
+        dir,
+        &format!("pull-{number}.json"),
+        &serde_json::to_string(&review)?,
+    )?;
     Ok(review)
 }
 
@@ -148,12 +152,16 @@ pub fn contributions(dir: &Path) -> Result<BTreeMap<u64, Contribution>> {
     let state = read_only(dir)?;
     let mut pulls = BTreeMap::new();
     for delivery in state.tasks.values().flat_map(|task| &task.deliveries) {
-        let Some(number) = delivery.pull else { continue };
+        let Some(number) = delivery.pull else {
+            continue;
+        };
         let Event::ModelReply { model, peers, .. } = &state.events[delivery.reply as usize] else {
             continue;
         };
         // Review::delivery appends the independent reviewer after coauthors.
-        let Some((reviewer, others)) = peers.split_last() else { continue };
+        let Some((reviewer, others)) = peers.split_last() else {
+            continue;
+        };
         let entry = pulls.entry(number).or_insert_with(|| Contribution {
             review: cached_review(dir, number),
             ..Default::default()
