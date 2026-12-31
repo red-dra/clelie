@@ -518,6 +518,8 @@ class City extends Forms {
         [0, 0.84, 0.5 * len],
       ])
       this.box(deck, cyan, side * 2.49, 0.041, 0, 0.09, 0.012, len)
+      for (let i = -5; i < 5; i++)
+        this.box(deck, cyan, side * 2.7, 0.085, ((i + 0.5) * len) / 10, 0.2, 0.1, 0.64)
       for (let i = -4; i <= 4; i++) {
         const post = this.group(deck, side * 2.95, 0, (i * len) / 10)
         this.lantern(post)
