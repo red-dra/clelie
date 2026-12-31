@@ -211,6 +211,11 @@ enum WorldCommand {
         #[arg(long)]
         state_dir: Option<PathBuf>,
     },
+    /// Refresh the local review cache for tracked crew PRs without starting model calls.
+    SyncReviews {
+        #[arg(long)]
+        state_dir: Option<PathBuf>,
+    },
     /// List shared memories without modifying Town Square state.
     Memory {
         #[arg(long)]
@@ -1086,6 +1091,7 @@ async fn run_cli(previous: Option<restart::Snapshot>) -> Result<()> {
                 | WorldCommand::Propose { state_dir, .. }
                 | WorldCommand::Step { state_dir }
                 | WorldCommand::Tasks { state_dir }
+                | WorldCommand::SyncReviews { state_dir }
                 | WorldCommand::Memory { state_dir }
                 | WorldCommand::Log { state_dir } => resolve_world_dir(state_dir.clone())?,
             };
@@ -1124,6 +1130,7 @@ async fn run_cli(previous: Option<restart::Snapshot>) -> Result<()> {
                 }
                 WorldCommand::Step { .. } => clelie_world::v2::step(&dir)?,
                 WorldCommand::Tasks { .. } => clelie_world::v2::tasks(&dir)?,
+                WorldCommand::SyncReviews { .. } => explore::sync_reviews(dir).await?,
                 WorldCommand::Memory { .. } => clelie_world::v2::memory(&dir)?,
                 WorldCommand::Log { .. } => clelie_world::v2::log(&dir)?,
             }

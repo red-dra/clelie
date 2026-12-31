@@ -3,6 +3,7 @@ mod assets;
 mod calls;
 mod characters;
 mod feedback;
+pub(crate) use feedback::sync_reviews;
 mod library;
 mod models;
 use models::Owner;
@@ -87,6 +88,7 @@ enum Command {
         world: Box<characters::WorldView>,
     },
     Read,
+    RefreshReviews,
     Share {
         reach: share::Reach,
         scene: room::Frame,
@@ -157,6 +159,7 @@ enum Command {
 
 impl App {
     async fn board(self: &Arc<Self>, cmd: Command) -> Result<serde_json::Value> {
+        let refresh_reviews = matches!(&cmd, Command::RefreshReviews);
         let _interaction = match &cmd {
             Command::Character { .. }
             | Command::Talk { .. }
@@ -281,7 +284,7 @@ impl App {
                     None => json!({"url":null}),
                 });
             }
-            Command::Read => {}
+            Command::Read | Command::RefreshReviews => {}
             Command::LoadIsles => return Ok(json!(isles::load(&self.dir)?)),
             Command::SaveIsles { revision, layout } => {
                 layout.check_roster(
@@ -361,7 +364,7 @@ impl App {
         });
         let items = board::list(&self.dir)?;
         if !runner.enabled || runner.access != library::Access::Answers {
-            self.check_reviews(&items);
+            self.check_reviews(&items, refresh_reviews);
         }
         Ok(json!({
             "usage": self.usage.snapshot(),

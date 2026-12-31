@@ -189,6 +189,15 @@ exports.verify = async (browser, host, d, requests, releaseReview) => {
     assert.match(await page.innerText('#contributions section'), /Check <b>contrast<\/b>/)
     assert.equal(await page.locator('#contributions b').count(), 0)
     assert.match(await page.innerText('#contributions summary'), /1 merged/)
+    const beforeRefresh = requests.length
+    fs.writeFileSync(d + '/maintainer-note', 'Please verify the rotated island hint.')
+    await page.click('#refreshReviews')
+    await page.locator('#tasks .prFeedback').filter({ hasText: 'rotated island hint' }).waitFor()
+    assert.match(await page.innerText('#contributions section'), /PR comment by @maintainer/)
+    assert.match(await page.innerText('#tasks'), /Open · Feedback/)
+    assert.equal(await page.locator('#tasks .prFeedback img').count(), 0)
+    assert.equal(requests.length, beforeRefresh)
+    assert.match(await page.innerText('#contributions summary'), /1 merged/)
     await page.click('#contributions summary')
     console.log('PASS merged author point, model feedback and escaped review requests')
     assert.equal(await page.locator('#tasks .taskPR').count(), 2)
@@ -219,6 +228,7 @@ exports.verify = async (browser, host, d, requests, releaseReview) => {
     assert(
       requests.slice(before).every((raw) => raw.includes('Crew brief') && !raw.includes('catalog')),
     )
+    assert(requests.slice(before).every((raw) => raw.includes('rotated island hint')))
     await open()
     await review.click()
     await page.waitForSelector('#approveBrief:visible')
@@ -255,6 +265,7 @@ exports.verify = async (browser, host, d, requests, releaseReview) => {
     assert.equal(writes(), 9)
     const delivery = requests.slice(before + 2)
     assert.equal(delivery.length, 3)
+    assert(delivery.every((r) => r.includes('rotated island hint')))
     assert(delivery.every((r) => r.includes(approved) && !r.includes(fromDisk)))
     assert(delivery[1].includes('evolution.js'))
     assert(!delivery[2].includes('evolution.js'))
@@ -397,6 +408,7 @@ function fixture() {
     const query = process.argv[7]
     if (!query.startsWith('query=query { repository(')) process.exit(1)
     const repository = { databaseId: 1503745311, nameWithOwner: 'red-dra/clelie' }
+    const note = process.env.HOME + '/maintainer-note'
     for (const [, n] of query.matchAll(/pullRequest\(number:(\d+)\)/g)) {
       repository['p' + n] = {
         number: Number(n),
@@ -409,6 +421,19 @@ function fixture() {
         latestOpinionatedReviews: {
           nodes: [{ state: 'CHANGES_REQUESTED', body: 'Check <b>contrast</b>' }],
         },
+      }
+      if (n === '79' && fs.existsSync(note) && query.includes('authorAssociation')) {
+        Object.assign(repository['p' + n], {
+          reviewDecision: 'REVIEW_REQUIRED',
+          latestOpinionatedReviews: { nodes: [] },
+          comments: {
+            nodes: [{
+              author: { login: 'maintainer' },
+              authorAssociation: 'MEMBER',
+              body: fs.readFileSync(note, 'utf8') + ' <img src=x onerror=alert(1)>',
+            }],
+          },
+        })
       }
     }
     return process.stdout.write(JSON.stringify({ data: { repository } }))

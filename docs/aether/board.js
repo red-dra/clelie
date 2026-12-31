@@ -597,19 +597,38 @@ function pullLink(number, review) {
   link.href = 'https://github.com/red-dra/clelie/pull/' + number
   link.target = '_blank'
   link.rel = 'noopener noreferrer'
-  const label = reviewLabels[review?.decision]
+  const label =
+    review?.decision === 'open' && review.note ? 'Open · Feedback' : reviewLabels[review?.decision]
   link.textContent = 'PR #' + number + (label ? ' · ' + label : '') + ' ↗'
   return link
 }
 
-function renderContributions({ pulls = {}, points = {}, offline } = {}) {
+function showFeedback(parent, review) {
+  if (!review?.note) return
+  const note = document.createElement('div')
+  note.className = 'prFeedback'
+  note.tabIndex = 0
+  renderMarkdown(note, review.note)
+  parent.append(note)
+}
+
+function renderContributions({ pulls = {}, points = {}, offline, checking } = {}, answersOnly) {
   const panel = $('contributions')
   const history = Object.entries(pulls).reverse()
   panel.hidden = !history.length
   if (panel.hidden) return
   const merged = history.filter(([, p]) => p.review.decision === 'merged').length
   panel.querySelector('summary').textContent =
-    'Author points · ' + merged + ' merged' + (offline ? ' · GitHub sync incomplete' : '')
+    'Author points & reviews · ' + merged + ' merged' +
+    (checking ? ' · Checking GitHub…' : offline ? ' · Showing cached reviews' : '')
+  const refresh = $('refreshReviews')
+  refresh.hidden = checking === undefined || answersOnly
+  refresh.disabled = !!checking
+  $('reviewStatus').textContent = offline
+    ? checking === undefined
+      ? 'This host needs an update for automatic public PR sync. Cached notes are available.'
+      : 'Sync incomplete. Check GitHub access and refresh reviews.'
+    : ''
   const name = (id) => window.isles.characters?.actor(id)?.name || id
   const scores = Object.entries(points).sort(([a, x], [b, y]) => y - x || name(a).localeCompare(name(b)))
   panel.querySelector('ol').replaceChildren(
@@ -624,11 +643,7 @@ function renderContributions({ pulls = {}, points = {}, offline } = {}) {
     ...history.map(([number, { authors, review }]) => {
       const row = document.createElement('div')
       row.append(pullLink(number, review), authors.map(name).join(', '))
-      if (review.note) {
-        const note = document.createElement('p')
-        note.textContent = review.note
-        row.append(note)
-      }
+      showFeedback(row, review)
       return row
     }),
   )
@@ -750,6 +765,8 @@ export class TaskBoard {
             </div><div id="queuePanel"><h3>Queue &amp; results</h3>
               <details id="contributions" hidden>
                 <summary></summary>
+                <button type="button" class="ghost" id="refreshReviews" hidden>Refresh reviews</button>
+                <div id="reviewStatus" role="status"></div>
                 <p>Each author earns one point per merged PR. Independent review earns no points.</p>
                 <ol></ol><section aria-label="Pull request history"></section>
               </details>
@@ -758,6 +775,7 @@ export class TaskBoard {
     )
     $('boardJoin').onclick = () =>
       $(this.local && window.isles.characters?.live ? 'characters' : 'models').click()
+    $('refreshReviews').onclick = () => this.sync({ op: 'refresh_reviews' })
     $('taskAccess').onchange = () => {
       this.access = $('taskAccess').value
       this.refresh()
@@ -908,7 +926,7 @@ export class TaskBoard {
     const signature = JSON.stringify([b.items, b.active, b.running, b.other_worker, count, b.contributions])
     if (signature === this.rendered) return
     this.rendered = signature
-    renderContributions(b.contributions)
+    renderContributions(b.contributions, b.running && b.access === 'answers')
     const expanded = new Set(
       [...$('tasks').querySelectorAll('details[open]')].map((el) => el.dataset.id),
     )
@@ -931,7 +949,9 @@ export class TaskBoard {
       row.append(summary, title)
       this.workspace.controls(row, item)
       for (const number of (item.pulls || []).slice().reverse()) {
-        row.append(pullLink(number, b.contributions?.pulls[number]?.review))
+        const review = b.contributions?.pulls[number]?.review
+        row.append(pullLink(number, review))
+        showFeedback(row, review)
       }
       if (item.result) {
         const detail = document.createElement('details')

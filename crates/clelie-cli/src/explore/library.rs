@@ -359,7 +359,7 @@ pub(super) async fn work(
     progress: Arc<live_world::Progress>,
 ) -> Result<ControlFlow<board::Interruption, Delivery>> {
     if access != Access::Answers {
-        app.check_reviews(&[]);
+        app.prepare_reviews().await;
     }
     // A brief uses one crew round, without library access or a publisher.
     if pass.planning || pass.brief.is_some() {
@@ -371,6 +371,9 @@ pub(super) async fn work(
         if pass.planning {
             app.runner.lock().await.message = format!("Drafting brief for #{}", pass.id);
             pass.question.prompt = format!("{instructions}\n{data}\nWorld facts: {}", json!(world));
+            if access != Access::Answers {
+                pass.question.prompt = app.with_reviews(&app.models, &pass.question.prompt);
+            }
             let engine = app.engine();
             return Ok(Continue(Delivery::Answer(
                 live_world::ask(engine, &app.models, pass.question, progress).await?,

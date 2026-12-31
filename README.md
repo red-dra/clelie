@@ -201,7 +201,10 @@ in the output. After a merge the next pass reads the updated main branch.
 Verified PR links stay on the task across passes. Approval, merging and
 release stay with you.
 
-Open **Tasks → Author points** to see crew PRs and their review status.
+Open **Tasks → Author points & reviews** to see crew PRs and their review
+status. Feedback also appears under the PR link on its task. **Refresh
+reviews** checks GitHub without starting a model call. From a linked
+checkout, `clelie world sync-reviews` updates the same local cache.
 Each distinct author earns one point when GitHub confirms a merge into
 `main`. Approval alone and independent review earn no points. Scores use
 verified game and report PRs from this world's task history, including
@@ -211,9 +214,13 @@ the same merge again leaves the score unchanged.
 The local checkout checks tracked PRs using `gh` about every two minutes
 while the board is connected or between library passes. New submissions
 can trigger an earlier check. The host skips checks during an Answers run.
-Authors and reviewers receive up to five recent outcomes, scores and short
-change requests in later library turns and private crew chats. These updates
-do not start model calls, modify branches or merge PRs.
+The crew can see up to five recent tracked PRs in library turns, briefs and
+private crew chats, including members who joined after a PR was opened.
+Ask “What did the reviewer request on PR #9?” to prioritize a specific PR.
+Notes include formal reviews, current inline feedback and conversation
+comments from the PR author or repository maintainers, up to 1,600 characters
+per PR. A comment can describe requested changes while the PR remains open
+and awaiting a formal review. Only GitHub decisions affect status and scores.
 
 For an editable checkpoint, select **Review a brief before work starts**
 when assigning a task. This uses an extra crew round. Review the direction

@@ -292,6 +292,13 @@ impl App {
             "{CHAT}\nContext: {context}\ncurrent_world: {}\nPlayer: {text}",
             json!(world)
         );
+        let allow_sync = {
+            let runner = self.runner.lock().await;
+            !runner.enabled || runner.access != super::library::Access::Answers
+        };
+        if allow_sync {
+            self.prepare_reviews().await;
+        }
         let prompt = self.with_reviews(&models, &prompt);
         let progress = if slot.is_some() {
             live_world::Progress::default()
