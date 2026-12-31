@@ -15,9 +15,39 @@ import {
   publishReport,
 } from '../distribution/studio/review.mjs'
 import { validate } from '../distribution/studio/validate.mjs'
-import { revise } from '../docs/aether/proposal.js'
+import { requestsPull, revise } from '../docs/aether/proposal.js'
 
 const main = mainRevision()
+
+test('only direct publication requests require Auto', () => {
+  for (const text of ['Review, revise and submit prs of solutions.', 'Open a PR.',
+    'Please create a new pull request', 'Improve lighting, then publish separate PRs'])
+    assert(requestsPull(text), text)
+  for (const text of ['Do not open a PR', "Please don't submit PRs", 'Review open PRs',
+    'How do I open a PR?', 'Please explain how to submit a pull request', 'Check PR #2'])
+    assert(!requestsPull(text), text)
+})
+
+test('a PR request blocks before any calls or stops on an answer-only plan', async () => {
+  const job = { models: ['one', 'two'], passes: 0, text: 'Revise and submit PRs.' }
+  const { library, log } = fixture()
+  let calls = 0
+  const options = {
+    library,
+    status() {},
+    send: async () => {
+      calls++
+      return { text: '{"action":"answer"}' }
+    },
+  }
+  await assert.rejects(runTask({ ...job, access: 'research' }, options), /Select Auto/)
+  await assert.rejects(runTask({ ...job, access: 'auto', models: ['one'] }, options), /two models/)
+  await assert.rejects(runTask({ ...job, text: 'Improve', brief: 'Open a PR.' }, options), /Select Auto/)
+  assert.equal(calls, 0)
+  assert.deepEqual(log, [])
+  await assert.rejects(runTask({ ...job, access: 'auto' }, options), /No PR opened/)
+  assert.equal(calls, 1)
+})
 
 test('stage contracts only select known inputs and reject partial instructions', () => {
   const rule =

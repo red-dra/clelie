@@ -4,6 +4,28 @@ use serde_json::Value;
 /// Shared approximation for message size and the history byte budget.
 pub const ESTIMATED_BYTES_PER_TOKEN: usize = 4;
 
+/// Some compatible endpoints leak DeepSeek's internal tool tags as ordinary
+/// assistant text. Only structured ToolUse blocks are executable.
+pub fn contains_raw_tool_call(text: &str) -> bool {
+    text.split('<').skip(1).any(|tag| {
+        let tag = tag.trim_start_matches(['/', ' ']);
+        let name = tag.trim_start_matches(['|', '｜']);
+        name.len() < tag.len()
+            && name.get(..4).is_some_and(|s| s.eq_ignore_ascii_case("DSML"))
+            && name[4..].starts_with(['|', '｜'])
+    })
+}
+
+#[test]
+fn detects_tool_tags_in_visible_text_only() {
+    for tag in ["<｜｜DSML｜｜ calls>", "before <｜DSML｜tool_calls>", "</||DSML||invoke>"] {
+        assert!(contains_raw_tool_call(tag));
+    }
+    for text in ["DSML tool calls", "<tool>ok</tool>", "a < b", "<|other|>"] {
+        assert!(!contains_raw_tool_call(text));
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {

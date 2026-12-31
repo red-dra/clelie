@@ -42,6 +42,8 @@ struct Active {
     work: String,
     phase: &'static str,
     draft: String,
+    #[serde(skip)]
+    invalid: bool,
 }
 
 // Keep only the literal replacement pair. The owner can inspect a proposed
@@ -122,6 +124,7 @@ impl CrewFeed {
                     work: work.label(),
                     phase: "Thinking",
                     draft: String::new(),
+                    invalid: false,
                 },
             );
             true
@@ -141,13 +144,18 @@ impl CrewFeed {
             };
             let changed = a.phase != phase;
             a.phase = phase;
-            if !public.is_empty() {
+            if !a.invalid && !public.is_empty() {
                 a.draft.push_str(public);
+                if clelie_core::message::contains_raw_tool_call(&a.draft) {
+                    a.invalid = true;
+                    a.draft.clear();
+                    return true;
+                }
                 if let Some((offset, _)) = a.draft.char_indices().rev().nth(319) {
                     a.draft = a.draft[offset..].to_owned();
                 }
             }
-            changed || !public.is_empty()
+            changed || (!a.invalid && !public.is_empty())
         });
     }
 

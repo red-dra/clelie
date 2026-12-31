@@ -48,6 +48,7 @@ impl Task {
         let Event::ModelReply { text, .. } = events.get(id as usize)? else {
             return None;
         };
+        let text = super::visible_reply(text);
         let offset = text.char_indices().rev().nth(799).map_or(0, |(i, _)| i);
         Some(text[offset..].to_owned())
     }
@@ -444,6 +445,30 @@ mod tests {
         state.apply(&record)?;
         assert_eq!(state.tasks[&1].status(), "open");
         assert!(state.next(true).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn tool_markup_cannot_complete_a_task_or_pollute_replayed_context() -> Result<()> {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        add(&dir, "Keep improving".into(), Mode::Permanent)?;
+        let raw = "<｜｜DSML｜｜tool_calls>do not replay";
+        {
+            let pass = claim(&dir, true)?.unwrap();
+            assert!(pass.question.publish(&dir, "crew".into(), vec![], raw).is_err());
+        }
+        assert_eq!(list(&dir)?[0].passes, 0);
+        // Simulate an old host which accepted the malformed answer.
+        Journal::open(&dir)?.append(Event::ModelReply {
+            parent: 0, model: "crew".into(), peers: vec![], text: raw.into(), pull: None,
+        })?;
+        let task = &list(&dir)?[0];
+        assert_eq!(task.passes, 1);
+        assert!(!task.result.as_ref().unwrap().contains("DSML"));
+        let pass = claim(&dir, true)?.unwrap();
+        assert!(!pass.question.prompt.contains("DSML"));
+        assert!(!pass.previous.unwrap().contains("DSML"));
+        fs::remove_dir_all(dir)?;
         Ok(())
     }
 

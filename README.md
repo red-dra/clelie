@@ -66,6 +66,8 @@ To continue earlier work, select **Follow up** or name tasks in a new assignment
 
 In a [linked maintainer checkout](distribution/studio/README.md#maintainer-setup), **Tasks** defaults to **Research · Web & project**. Clelie retrieves selected GitHub files automatically. [Exa](https://exa.ai/mcp) receives public search terms and page URLs. Scratch edits disappear when the request finishes. Choose **Auto · Research & open public PRs** to let the host publish reviewed reports and game edits to this repository. This applies to every task in that run. **Author points & reviews** shows feedback and gives each author one point per merged PR. See the [task workflow](docs/aether/workflow/CONTEXT.md).
 
+For a task like “Improve the lighting and submit a PR”, select at least two models, choose **Auto**, then **Run 1 pass**. The board flags direct PR requests before starting a read-only pass. Drafting a brief can still run in Research. If the crew cannot produce a reviewed change, the worker stops and shows the reason. A model that returns raw tool tags gets one retry without tools. Repeated malformed replies do not count as completed passes.
+
 ## Workspace architecture
 
 Clelie adapts one set of tools to different model APIs and edit formats. Rust types enforce [specific trust and permission checks](crates/clelie-core/src/proof.rs) at compile time.

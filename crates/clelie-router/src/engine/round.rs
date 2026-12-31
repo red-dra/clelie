@@ -5,6 +5,17 @@ use super::*;
 use clelie_providers::traits::CompletionResponse;
 use tokio::task::JoinSet;
 
+pub(super) fn needs_repair(response: &CompletionResponse, final_turn: bool) -> bool {
+    let text = response.text();
+    contains_raw_tool_call(&text)
+        || (final_turn
+            && (text.trim().is_empty()
+                || response
+                    .content
+                    .iter()
+                    .any(|b| matches!(b, ContentBlock::ToolUse { .. }))))
+}
+
 // Parallel streams must not overwrite the presenter's live answer.
 struct ContributionSink(Arc<dyn EventSink>);
 impl EventSink for ContributionSink {
@@ -26,9 +37,16 @@ impl PolymorphicInnerLoop {
         id: String,
         task: String,
         history: Vec<Message>,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send>> {
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<Option<String>, RouterError>> + Send>,
+    > {
         Box::pin(async move {
-            let (dir, tools) = self.world_tools.as_ref()?.fork().await?;
+            let Some(parent) = &self.world_tools else {
+                return Ok(None);
+            };
+            let Some((dir, tools)) = parent.fork().await else {
+                return Ok(None);
+            };
             self.workspace_root = dir;
             self.world_tools = Some(tools);
             self.max_turns = Some(6);
@@ -41,11 +59,18 @@ impl PolymorphicInnerLoop {
                 active_taint: None,
             };
             let prompt = format!("Contribute your own verified findings to the presenter. Use the offered tools as needed. Your private scratch edits are not shared. Describe the exact changes and checks in your public contribution. Do not claim publication.\n{task}");
-            let out = self
+            match self
                 .run_with_session(&id, &mut session, &prompt, &SensorSuite::new())
                 .await
-                .ok()?;
-            (out.success && !out.final_response.trim().is_empty()).then_some(out.final_response)
+            {
+                Ok(out) if out.success && !out.final_response.trim().is_empty() => {
+                    Ok(Some(out.final_response))
+                }
+                // An unavailable peer can be skipped. A peer stuck in the
+                // same invalid tool loop must stop the repeating worker.
+                Err(error @ RouterError::InvalidCrewReply(_)) => Err(error),
+                _ => Ok(None),
+            }
         })
     }
 
@@ -116,6 +141,7 @@ impl PolymorphicInnerLoop {
                     return Ok(());
                 }
                 let card = discussion.invited[index];
+                let reply = reply?;
                 discussion.contribute(
                     tracer,
                     index + 1,

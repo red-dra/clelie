@@ -1,3 +1,19 @@
+// A direct request for a PR needs a publication-capable run. This hint
+// never grants permission or chooses a deliverable for the planner.
+export function requestsPull(text = '') {
+  const action = /(?:^|[.!?;,\n]\s*|\b(?:and|then|also|please|can you|could you|you should|you must|your task is to)\s+)(?:open|submit|create|raise|file|publish|make|send)\s+(?:(?:a|an|the|one|new|public|reviewed|separate|github)\s+)*(?:pr['’]?s?|pull requests?)\b/i
+  return text.split(/[.!?;\n]/).some((clause) =>
+    action.test(clause.trim()) &&
+    !/\b(?:not|never|don['’]?t|without|avoid|how to|whether to|no need to)\b/i.test(clause))
+}
+
+// A live-assets host may still have replies saved by an older worker.
+export function taskReply(text) {
+  return /<\/? *[|｜]+DSML[|｜]/i.test(text)
+    ? 'This pass returned a tool request instead of an answer. Retry the task.'
+    : text
+}
+
 // Invariant shared by the game and the maintainer's independent recheck.
 // Every edit must match exactly one literal substring of the chosen section.
 export const sectionLimit = 14500

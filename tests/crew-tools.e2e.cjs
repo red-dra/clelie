@@ -25,13 +25,31 @@ async function check() {
   const replies = []
   let offered, answers, plan
   const rounds = []
+  const finals = []
+  let attempts = 0
+  let peerAttempts = 0
   const mock = http.createServer(async (req, res) => {
     let data = ''
     for await (const part of req) data += part
     const { messages, tools = [] } = JSON.parse(data)
     const names = tools.map((t) => t.function.name)
     let delta
-    if (data.includes('cross-task fixture')) {
+    if (data.includes('retry fixture') && !data.includes('Choose how to complete')) {
+      if (names.length) {
+        const step = messages.filter((m) => m.role === 'tool').length
+        delta = { tool_calls: [{ index: 0, id: 'inspect' + step, type: 'function',
+          function: { name: 'read_task', arguments: '{"id":1}' } }] }
+      } else {
+        finals.push({ last: messages.at(-1), data })
+        delta = { content: finals.length === 1 ? '<｜｜DSML｜｜ calls>' : 'recovered answer' }
+      }
+    } else if (data.includes('stuck peer fixture') && data.includes('Contribute your own verified findings')) {
+      peerAttempts++
+      delta = { content: '<||DSML||calls>' }
+    } else if (data.includes('broken fixture')) {
+      attempts++
+      delta = { content: '<｜｜DSML｜｜tool_calls><｜｜DSML｜｜invoke name="write_file">' }
+    } else if (data.includes('cross-task fixture')) {
       const role = data.includes('Choose how to complete the assigned task') ? 'planner'
         : data.includes('Contribute your own verified findings') ? 'peer' : 'presenter'
       const seen = messages.filter((m) => m.role === 'tool').map((m) => m.content)
@@ -132,6 +150,13 @@ async function check() {
     assert.match(result, /workspace response/)
     await run('answers', 'plain fixture')
     assert.deepEqual(answers, [])
+    const recovered = await run('research', 'retry fixture')
+    assert.match(recovered, /recovered answer/)
+    assert.equal(finals.length, 2)
+    for (const { last, data } of finals) {
+      assert.equal(last.role, 'user')
+      assert.doesNotMatch(data, /DSML/)
+    }
     await board('select_models', { ids: ['test', 'test2'], previous: ['test'] })
     const joined = await run('research', 'cross-task fixture. Continue Task 1.')
     assert.deepEqual(rounds.map((r) => r.role), ['planner', 'peer', 'presenter'])
@@ -149,6 +174,29 @@ async function check() {
     }
     assert(joined.includes('presenter checked task 1'))
     assert(!fs.existsSync(marker))
+    const failedPeer = JSON.parse(await run('research', 'stuck peer fixture'))
+    const peerTask = failedPeer.items.find((i) => i.text === 'stuck peer fixture')
+    assert.match(failedPeer.message, /after one retry/)
+    assert.equal(peerAttempts, 2)
+    assert.equal(peerTask.passes, 0)
+    await board('control', { task: peerTask.id, action: 'pause' })
+    const readOnly = JSON.parse(await run('research', 'Improve the lighting and submit PRs'))
+    assert.match(readOnly.message, /Select Auto/)
+    const prTask = readOnly.items.find((i) => i.text.includes('submit PRs'))
+    assert.equal(prTask.passes, 0)
+    await board('control', { task: prTask.id, action: 'pause' })
+    await board('add', { mode: 'permanent', text: 'broken fixture' })
+    let stopped = await board('start', { limit: null, access: 'research' })
+    for (let i = 0; stopped.running && i < 150; i++) {
+      await sleep(100)
+      stopped = await board('read')
+    }
+    assert.equal(stopped.running, false)
+    assert.match(stopped.message, /after one retry/)
+    assert.equal(attempts, 2)
+    assert.equal(stopped.items.find((i) => i.text === 'broken fixture').passes, 0)
+    assert.doesNotMatch(JSON.stringify(stopped), /DSML/)
+    assert.doesNotMatch(fs.readFileSync(dir + '/world/town-square-v2.jsonl', 'utf8'), /DSML/)
     console.log('Crew tools passed', { mac, live })
   } finally {
     host.kill()

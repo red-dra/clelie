@@ -3,6 +3,7 @@ import { TaskWorkspace, renderEdits } from './workspace.js'
 import { hostCall } from './calls.js'
 import { renderMarkdown } from './markdown.js'
 import { skin } from './circuit.js'
+import { requestsPull, taskReply } from './proposal.js'
 
 const saveKey = 'clelie.islands.v1'
 
@@ -420,6 +421,15 @@ export class UsagePanel {
 
 const pending = (item) => item.status === 'queued' || item.status === 'permanent'
 
+// Follow board::State::next. Drafting a brief never requires publication access.
+function nextPull(items) {
+  const next = items.filter(pending).sort((a, b) =>
+    (a.status === 'permanent') - (b.status === 'permanent') ||
+    (a.last_pass ?? -1) - (b.last_pass ?? -1) || a.id - b.id)[0]
+  if (!next || (next.guided && !next.brief)) return
+  if (requestsPull(next.text) || requestsPull(next.brief?.text)) return next
+}
+
 function taskStatus(item, board) {
   if (item.id === board.other_worker?.active) return 'running in another window'
   if (item.id === board.active) return board.running ? 'running' : 'stopping'
@@ -679,6 +689,10 @@ export class TaskBoard {
     try {
       const board = await this.inspect(command)
       if (revision !== this.sequence) return
+      for (const item of board.items) {
+        if (item.result) item.result = taskReply(item.result)
+        if (item.discussion) item.discussion = taskReply(item.discussion)
+      }
       this.status = workerStatus(board)
       this.activity.render(board, this.data, this.status)
       const reservationChanged = !!board.studio !== !!this.data?.studio
@@ -744,6 +758,8 @@ export class TaskBoard {
                     <option value="answers">Answers · No lookups</option>
                   </select>
                   <p id="accessNote"></p>
+                  <p id="prNeeded" role="status" hidden></p>
+                  <button id="chooseAuto" hidden>Choose Auto · public PRs</button>
                   <details id="librarySources">
                     <summary>Web &amp; project sources</summary>
                     <p><a href="https://github.com/red-dra/clelie" target="_blank" rel="noopener noreferrer">clelie ↗</a> · Game source, tests and reviewed PRs</p>
@@ -782,6 +798,10 @@ export class TaskBoard {
     $('boardJoin').onclick = () =>
       $(this.local && window.isles.characters?.live ? 'characters' : 'models').click()
     $('refreshReviews').onclick = () => this.sync({ op: 'refresh_reviews' })
+    $('chooseAuto').onclick = () => {
+      this.access = 'public_auto'
+      this.refresh()
+    }
     $('taskAccess').onchange = () => {
       this.access = $('taskAccess').value
       this.refresh()
@@ -846,6 +866,11 @@ export class TaskBoard {
 
   run(limit) {
     $('feedback').textContent = ''
+    if (this.data.library && !window.isles.studio && nextPull(this.data.items) &&
+        (this.access !== 'public_auto' || !this.data.public_prs_supported || this.data.models.length < 2)) {
+      $('prNeeded').scrollIntoView({ block: 'nearest' })
+      return
+    }
     return this.sync({
       op: 'start',
       limit,
@@ -868,6 +893,18 @@ export class TaskBoard {
         : 'Assign & repeat until stopped'
     if (!enabled) return
     const access = b.running ? b.access : this.access
+    const next = !on && nextPull(b.items)
+    const needsAuto = next && access !== 'public_auto'
+    const blocked = !!next && (needsAuto || !b.public_prs_supported || b.models.length < 2)
+    $('prNeeded').hidden = !blocked
+    $('chooseAuto').hidden = !needsAuto || !b.public_prs_supported
+    $('prNeeded').textContent = blocked
+      ? 'Task #' + next.id + ' asks for a PR. ' +
+        (!b.public_prs_supported ? 'Restart the updated host to enable public PRs.'
+          : (needsAuto ? 'Choose Auto to allow a reviewed public PR. ' : '') +
+            (b.models.length < 2 ? 'Select at least two models.' : 'Start with Run 1 pass.'))
+      : ''
+    for (const button of $('runOptions').querySelectorAll('button')) button.disabled = blocked
     $('taskAccess').querySelector('[value="public_auto"]').disabled = !b.public_prs_supported
     $('taskAccess').value = access
     $('taskAccess').disabled = on

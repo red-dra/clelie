@@ -7,7 +7,7 @@ use clelie_core::card::{
     PrivilegeTier,
 };
 use clelie_core::ir::{CanonicalTool, ToolExecutionResult};
-use clelie_core::message::{ContentBlock, Message, Role};
+use clelie_core::message::{contains_raw_tool_call, ContentBlock, Message, Role};
 use clelie_core::process::truncate_utf8_bytes;
 use clelie_projectors::projector::{CodeSandbox, ToolProjector};
 use clelie_providers::traits::{CompletionRequest, ModelProvider, ProviderError, StreamDelta};
@@ -33,6 +33,8 @@ pub enum RouterError {
     MissingProvider(String),
     #[error("security policy violation: {0}")]
     SecurityPolicy(String),
+    #[error("{0} could not return a final answer after one retry. Retry with another model.")]
+    InvalidCrewReply(String),
 }
 
 /// Persistent interactive session memory carrying BOTH conversation history and
@@ -515,6 +517,7 @@ impl PolymorphicInnerLoop {
             let consultation_wrap_up = discussion.should_summarize(remaining);
             let capabilities = if consulting { &inspection } else { &self.capabilities };
             let wrap_up = remaining == Some(0) && cumulative_tool_calls > 0;
+            let mut repairing = false;
             let (resp, offer) = loop {
                 projector.set_edit_grammar(active.grammar);
                 ContextEngine::compact_history(
@@ -565,13 +568,26 @@ impl PolymorphicInnerLoop {
                     req.tools.retain(|tool| tool.canonical == CanonicalTool::Team);
                     req.system_prefix.push_str("\nReturn your findings now. No more inspection turns remain.");
                 }
-                if wrap_up {
+                if wrap_up || repairing {
                     req.tools.clear();
                     req.system_prefix.push_str(
                         "\nThis is your final turn. Answer the user's request now using the evidence \
                          already gathered. Follow the requested format, cite specific evidence where \
                          relevant, and identify anything you could not verify. No further tools are available.",
                     );
+                    // End with an explicit request for the deliverable instead
+                    // of leaving a tool result as the last message.
+                    if self.world_tools.is_some() {
+                        req.messages.push(Message::user(if repairing {
+                            "The last reply was unusable. Return only the final answer in the required \
+                             format, including JSON if requested. No more tool calls or tool markup. \
+                             State any limitations honestly."
+                        } else {
+                            "Finish now using only the evidence already available. Return the requested \
+                             answer or JSON object in the original format. Do not request more tools \
+                             or write tool tags. Be clear about anything you could not verify."
+                        }));
+                    }
                 }
 
                 tracer.record(TraceEvent::ThinkingStarted {
@@ -592,6 +608,33 @@ impl PolymorphicInnerLoop {
                 }
                 match stream_res {
                     Ok(r) => {
+                        if self.world_tools.is_some() && round::needs_repair(&r, wrap_up || repairing)
+                        {
+                            // Charge the failed attempt, but never replay the
+                            // malformed turn or execute any part of its batch.
+                            tracer.record(TraceEvent::ModelTurn {
+                                turn,
+                                card_id: active.card.id.clone(),
+                                model: active.card.model_name.clone(),
+                                edit_grammar: projector.edit_grammar(),
+                                tool_calls: 0,
+                                content: vec![],
+                                usage: r.usage,
+                            })?;
+                            if repairing {
+                                let error = RouterError::InvalidCrewReply(active.card.id.clone());
+                                tracer.record(TraceEvent::RunFinished {
+                                    run_id: tracer.run_id().to_owned(),
+                                    success: false,
+                                    total_turns: turns_executed,
+                                    final_card: active.card.id.clone(),
+                                    stop_reason: Some(error.to_string()),
+                                })?;
+                                return Err(error);
+                            }
+                            repairing = true;
+                            continue;
+                        }
                         pending_rollback = None;
                         awaiting_first_reply = false;
                         discussion.accepted();
