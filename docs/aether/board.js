@@ -734,17 +734,18 @@ export class TaskBoard {
                 <div id="libraryPanel" hidden>
                   <label for="taskAccess">Crew access for this run</label>
                   <select id="taskAccess">
-                    <option value="research">Research · Read only</option>
+                    <option value="research">Research · Web &amp; project</option>
                     <option value="public_auto">Auto · Research &amp; open public PRs</option>
                     <option value="auto" disabled hidden>Auto · Private PRs only</option>
-                    <option value="answers">Answers · No GitHub</option>
+                    <option value="answers">Answers · No lookups</option>
                   </select>
                   <p id="accessNote"></p>
                   <details id="librarySources">
-                    <summary>World library · 2 repositories</summary>
+                    <summary>Web &amp; project sources</summary>
                     <p><a href="https://github.com/red-dra/clelie" target="_blank" rel="noopener noreferrer">clelie ↗</a> · Game source, tests and reviewed PRs</p>
                     <p><a href="https://github.com/red-dra/clelie-play" target="_blank" rel="noopener noreferrer">clelie-play ↗</a> · Release guide and site, read only</p>
-                    <p>Research searches selected files on the main branch of these two repositories. Your models receive matching excerpts. There is no general web search. You approve, merge and release changes.</p>
+                    <p>The crew can search the web and read public pages. Exa receives search terms and page URLs. Keep private details out of searches.</p>
+                    <p>Clelie reads selected files from GitHub automatically. On a linked Mac, the crew can also test in a temporary copy of committed code. Changes there disappear after the request.</p>
                   </details>
                 </div>
                 <div id="runState" role="status"></div>
@@ -858,16 +859,21 @@ export class TaskBoard {
     $('taskAccess').disabled = on
     const note = $('accessNote')
     if (access === 'answers') {
-      note.textContent = 'Answer tasks without reading or changing repositories.'
+      note.textContent = 'Answer using task context only. No web, files or commands.'
     } else if (!b.public_prs_supported) {
       note.textContent = 'This host supports research. Restart the updated host to enable public PRs.'
     } else if (access === 'research') {
-      note.textContent = 'Read merged code and release notes. Read only. Reports stay in this world.'
+      note.textContent = 'Search the web via Exa and read project files. No PRs. ' +
+        (b.crew_commands_supported
+          ? 'Run commands and tests in a temporary copy.'
+          : b.crew_commands_supported === undefined
+            ? 'Relaunch the updated host when ready to enable sandboxed commands.'
+            : 'Sandboxed commands are unavailable on this host.')
     } else if (access === 'auto') {
       note.textContent = 'This run can only publish to a private repository.'
     } else {
       note.textContent =
-        'Reviewed changes and reports can become public on GitHub for any task in this run. ' +
+        'The crew can use Exa for public searches. Reviewed changes and reports can become public on GitHub for any task in this run. ' +
         (b.models.length < 2
           ? 'Select at least two models to write and independently review PRs.'
           : 'The crew can open one PR per pass. You decide what to merge.')

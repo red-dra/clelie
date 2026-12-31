@@ -14,6 +14,10 @@ pub enum CanonicalTool {
     EditFile,
     ListFiles,
     RunCommand,
+    /// Isolated crew session tools. Never imply a host shell grant.
+    WorkspaceCommand,
+    WebSearch,
+    WebFetch,
     EvalCode,
     /// Request-scoped collaboration, dispatched by the router only.
     Team,
@@ -32,6 +36,8 @@ impl CanonicalTool {
             CanonicalTool::WriteFile | CanonicalTool::EditFile => "fs:write".to_string(),
             CanonicalTool::ListFiles => "fs:list".to_string(),
             CanonicalTool::RunCommand => "exec:shell".to_string(),
+            CanonicalTool::WorkspaceCommand => "exec:workspace".to_string(),
+            CanonicalTool::WebSearch | CanonicalTool::WebFetch => "web:read".to_string(),
             CanonicalTool::EvalCode => "exec:sandbox_code".to_string(),
             CanonicalTool::McpTool { server, name } => format!("mcp:{server}:{name}"),
         }
@@ -43,6 +49,7 @@ impl CanonicalTool {
             CanonicalTool::WriteFile
                 | CanonicalTool::EditFile
                 | CanonicalTool::RunCommand
+                | CanonicalTool::WorkspaceCommand
                 | CanonicalTool::EvalCode
                 | CanonicalTool::McpTool { .. }
         )

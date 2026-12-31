@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+async-trait.workspace = true
 clelie-core = { path = "../clelie-core" }
 clelie-projectors = { path = "../clelie-projectors" }
 clelie-providers = { path = "../clelie-providers" }

@@ -2,6 +2,7 @@
 mod assets;
 mod calls;
 mod characters;
+mod crew_tools;
 mod feedback;
 pub(crate) use feedback::sync_reviews;
 mod library;
@@ -375,6 +376,7 @@ impl App {
             "progress":progress, "library":library::checkout().is_some(),
             "current_call":runner.current_call(),
             "access":runner.access, "public_prs_supported":true, "log":runner.log,
+            "crew_commands_supported":crew_tools::commands_supported(),
             "running": runner.enabled, "active": runner.active,
             "remaining": runner.remaining, "message": runner.message,
         }))

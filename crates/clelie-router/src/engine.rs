@@ -6,7 +6,7 @@ use clelie_core::card::{
     ActionParadigm, CardError, CardRegistry, CarryOverFormat, EditGrammar, HarnessCard,
     PrivilegeTier,
 };
-use clelie_core::ir::CanonicalTool;
+use clelie_core::ir::{CanonicalTool, ToolExecutionResult};
 use clelie_core::message::{ContentBlock, Message, Role};
 use clelie_core::process::truncate_utf8_bytes;
 use clelie_projectors::projector::{CodeSandbox, ToolProjector};
@@ -144,6 +144,16 @@ fn run_blocking_in_place<R>(f: impl FnOnce() -> R) -> R {
     }
 }
 
+/// Optional tools owned by a single local crew conversation. The host shell
+/// and the world journal are never used to service these requests.
+#[async_trait::async_trait]
+pub trait WorldTools: Send + Sync {
+    async fn execute(
+        &self,
+        call: clelie_core::capability::AuthorizedToolCall<'_>,
+    ) -> ToolExecutionResult;
+}
+
 /// Inner-loop polymorphic model harness engine.
 #[derive(Clone)]
 pub struct PolymorphicInnerLoop {
@@ -157,6 +167,7 @@ pub struct PolymorphicInnerLoop {
     event_sink: Option<Arc<dyn EventSink>>,
     initial_taint: Option<Provenance>,
     code_sandbox: Option<Arc<dyn CodeSandbox>>,
+    world_tools: Option<Arc<dyn WorldTools>>,
     disable_env_snapshot: bool,
     allow_model_escalation: bool,
     known_ready_cards: Option<HashSet<String>>,
@@ -188,11 +199,21 @@ impl PolymorphicInnerLoop {
             event_sink: None,
             initial_taint: None,
             code_sandbox: None,
+            world_tools: None,
             disable_env_snapshot: false,
             allow_model_escalation: true,
             known_ready_cards: None,
             cancel_flag: None,
         }
+    }
+
+    pub fn with_world_tools(mut self, tools: Arc<dyn WorldTools>) -> Self {
+        use CanonicalTool::*;
+        self.canonical_tools = vec![
+            WebSearch, WebFetch, ListFiles, ReadFile, WorkspaceCommand, WriteFile, EditFile,
+        ];
+        self.world_tools = Some(tools);
+        self
     }
 
     pub fn with_cancel_flag(mut self, flag: Arc<AtomicBool>) -> Self {
@@ -447,7 +468,9 @@ impl PolymorphicInnerLoop {
         };
         let mut active = Speaker::new(active_card, &prior_history, task, notes);
         let inspection = self.capabilities.attenuate(
-            ["fs:list", "fs:read"].into_iter().filter(|cap| self.capabilities.is_granted(cap))
+            ["fs:list", "fs:read", "web:read"]
+                .into_iter()
+                .filter(|cap| self.capabilities.is_granted(cap))
         ).map_err(|e| RouterError::SecurityPolicy(e.to_string()))?;
         let mut consecutive_sensor_failures: usize = 0;
         let mut cumulative_tool_calls: usize = 0;
@@ -688,7 +711,12 @@ impl PolymorphicInnerLoop {
                     if self.is_cancelled() {
                         break;
                     }
-                    let canonical = projector.resolve_canonical(&call.tool_name);
+                    let canonical = match (self.world_tools.is_some(), call.tool_name.as_str()) {
+                        (true, "web_search") => Some(CanonicalTool::WebSearch),
+                        (true, "web_fetch") => Some(CanonicalTool::WebFetch),
+                        (true, "run_command") => Some(CanonicalTool::WorkspaceCommand),
+                        _ => projector.resolve_canonical(&call.tool_name),
+                    };
                     let authorization = match (rejected, canonical.as_ref()) {
                         (Some(reason), _) => Err(reason.to_owned()),
                         (_, None) => Err(format!("unrecognized tool '{}'", call.tool_name)),
@@ -714,7 +742,15 @@ impl PolymorphicInnerLoop {
                         }
                     };
                     let canonical = auth_proof.canonical().clone();
-                    let result = Self::execute_blocking(&projector, auth_proof);
+                    let result = match (&self.world_tools, &canonical) {
+                        (
+                            Some(tools),
+                            CanonicalTool::WorkspaceCommand
+                            | CanonicalTool::WebSearch
+                            | CanonicalTool::WebFetch,
+                        ) => tools.execute(auth_proof).await,
+                        _ => Self::execute_blocking(&projector, auth_proof),
+                    };
                     if consulting && result.ok {
                         discussion.inspected(&call);
                     }

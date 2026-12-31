@@ -53,16 +53,16 @@ See [model setup](docs/guide.md#add-a-model) for profile formats and the differe
 | Where you work | What the models can do |
 | --- | --- |
 | Terminal chat and `clelie run` | The model leading a task can list, read and edit workspace files when its profile permits. Consulted peers have at most read access. |
-| Town Square and Aether Isles | In group discussions the presenter can use `team` to ask a peer or hand off the task. World sessions have no direct workspace file or shell access. |
-| Maintainer Tasks | The host can fetch selected files, test proposed edits and submit reviewed changes through GitHub. Models receive no general shell. |
+| Town Square and standalone Aether Isles | The presenter can use `team` to ask a peer or hand off a group discussion. These sessions have no workspace or shell access. |
+| Aether Isles in a linked checkout | Crew chat and Tasks can search the public web, read pages and work in a temporary copy of committed sources. On supported Macs the lead model can run sandboxed commands and Node tests there. Task **Answers** skips these tools. |
 
-**Shell access starts off.** In terminal chat, `/shell on` enables the restricted `run_command` tool. After command output, the session blocks further commands and edits. Use `/shell off` to disable shell access.
+**Terminal shell access starts off.** In terminal chat, `/shell on` enables the restricted `run_command` tool. After command output, the session blocks further commands and edits. Use `/shell off` to disable shell access.
 
-Commands run with your local account permissions. Clicking **Shell:OFF** enables **trusted** mode, which allows repeated commands and edits. Read the [shell and verification guide](docs/terminal.md#file-access-and-host-commands) before enabling it.
+Terminal commands run with your local account permissions. Clicking **Shell:OFF** enables **trusted** mode, which allows repeated commands and edits. Read the [shell and verification guide](docs/terminal.md#file-access-and-host-commands) before enabling it.
 
 ### GitHub tasks
 
-In a [linked maintainer checkout](distribution/studio/README.md#maintainer-setup), **Tasks** defaults to read-only research. Choose **Auto · Research & open public PRs** to let the host publish reviewed reports and game edits to this repository. This applies to every task in that run. **Author points & reviews** shows feedback and gives each author one point per merged PR. See the [task workflow](docs/aether/workflow/CONTEXT.md).
+In a [linked maintainer checkout](distribution/studio/README.md#maintainer-setup), **Tasks** defaults to **Research · Web & project**. Clelie retrieves selected GitHub files automatically. [Exa](https://exa.ai/mcp) receives public search terms and page URLs. Scratch edits disappear when the request finishes. Choose **Auto · Research & open public PRs** to let the host publish reviewed reports and game edits to this repository. This applies to every task in that run. **Author points & reviews** shows feedback and gives each author one point per merged PR. See the [task workflow](docs/aether/workflow/CONTEXT.md).
 
 ## Workspace architecture
 

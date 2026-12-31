@@ -83,14 +83,32 @@ discards late output locally. The provider may still charge for work sent.
 
 ## Research and publication
 
-A rotating planner can request up to three focused excerpts from a fixed
-catalog in `library.mjs`. The local helper resolves main once per repository
+A rotating planner can request up to three searches, public HTTPS pages or
+project excerpts per pass. [Exa](https://exa.ai/mcp) receives the search terms
+or page URLs. This public service requires no player sign-in and may rate
+limit requests. Keep private data out of searches. The task workspace shows
+the retrieved excerpts and links. If a lookup fails, the crew receives an
+unavailable result and that pass skips publication.
+
+For project excerpts, the host automatically checks requested files against
+the catalog in `library.mjs`. There is no per-file approval step.
+The local helper resolves main once per repository
 per pass and pins reads to those commits. The first read after a merge can
 fetch missing Git objects without updating the worktree. Models receive
 task context, selected excerpts and the section they are editing. This can
 send source and local task details to the providers selected for the run.
 
-The library has no general web search or browser. If a literal lookup misses
+In a linked checkout, crew chat and task answers in Research and Auto can
+also request up to three public lookups per discussion. Authors and reviewers
+use the planner's sources. Each discussion or revision gets a fresh copy of
+selected committed files from local HEAD. It can differ from the pinned
+main branch. On Macs with `sandbox-exec`, the lead model can run up to six
+commands there, each limited to 12 seconds. The shell supports file utilities
+and Homebrew Node tests. It has no network or access to the original checkout.
+Temporary edits disappear after the request. Use the normal reviewed workflow
+to deliver changes. **Answers** skips the library and workspace tools.
+
+If a literal lookup misses
 in a gameplay file, the helper checks the other island, controls, signals and
 circuit files at the same commit. The citation identifies the actual match.
 Embedded image data is excluded from excerpts.

@@ -498,6 +498,7 @@ test('new island prompt section preserves state and missing jump control blocks 
   const words = [{ find: 'energy →', replace: 'energy flows to' }]
   assert.match(validate(review(prompts, [words]), revise(prompts.code, words)), /Island prompts/)
   const movement = selectArea('movement')
-  const jump = [{ find: 'input.fast', replace: 'input.jump' }]
+  // Running speed and the walk animation both read input.fast.
+  const jump = [{ find: 'input.fast ?', replace: 'input.jump ?' }]
   assert.throws(() => validate(review(movement, [jump]), revise(movement.code, jump)), /jump input/)
 })

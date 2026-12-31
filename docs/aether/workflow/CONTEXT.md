@@ -18,12 +18,12 @@ For example, give the crew a goal of improving dawn visibility. In the brief, sp
 | Stage | Reads | Produces |
 | --- | --- | --- |
 | [01 Brief](01-brief/CONTEXT.md) | Goal, world snapshot and a bounded previous result | Editable Markdown and an explicit player decision |
-| [02 Research](02-research/CONTEXT.md) | Goal, approved brief if present, available areas, catalog and selected context | Route, source queries, pinned references, excerpts and records of library requests |
+| [02 Research](02-research/CONTEXT.md) | Goal, approved brief if present, available areas, catalog and selected context | Route, source queries, public web links, pinned GitHub references, excerpts and records of library requests |
 | [03 Edit](03-edit/CONTEXT.md) | Goal, approved brief, current source or report, selected evidence, stable rules and feedback when revising | Literal changes or a complete Markdown revision with author and revision numbers |
 | [04 Review](04-review/CONTEXT.md) | Goal, approved brief, complete candidate, stable rules and an earlier objection when applicable | Decision and finding tied to the revision |
 | [05 Delivery](05-delivery/CONTEXT.md) | Guided answer context or publisher evidence | Markdown answer or verified PR receipt |
 
-Answers skip the library. Research can read sources and answer. Auto can also edit one supported section or submit a requested report. The host reapplies literal code changes and runs game checks before publication. Reports include the reviewed Markdown and any pinned citations. The reviewer must be a non-author for either kind of PR. Ordinary answers can use one model. The local library handles tasks with and without a brief. The browser edition supports briefs and answers.
+Answers skip web and workspace tools. Research can search public sources, read GitHub files, run isolated checks on supported Macs and answer. Auto can also edit one supported section or submit a requested report. The host reapplies literal code changes and runs game checks before publication. Reports include the reviewed Markdown and source links. The reviewer must be a non-author for either kind of PR. Ordinary answers can use one model. The local library handles tasks with and without a brief. The browser edition supports briefs and answers.
 
 ## What can change
 

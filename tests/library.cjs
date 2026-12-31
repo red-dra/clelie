@@ -45,6 +45,9 @@ exports.verify = async (browser, host, d, requests, releaseReview) => {
     await page.click('#boardButton')
     await page.waitForSelector('#libraryPanel')
     assert.equal(await page.inputValue('#taskAccess'), 'research')
+    assert.match(await page.innerText('#accessNote'), /Search the web via Exa/)
+    if (process.platform === 'darwin' && fs.existsSync('/usr/bin/sandbox-exec'))
+      assert.match(await page.innerText('#accessNote'), /commands and tests in a temporary copy/)
     await page.selectOption('#taskAccess', 'public_auto')
     assert.match(await page.innerText('#accessNote'), /public on GitHub/)
   }
