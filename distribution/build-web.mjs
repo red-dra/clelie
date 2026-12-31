@@ -8,7 +8,7 @@ import { playableCopy } from '../docs/aether/copy.js'
 process.chdir(fileURLToPath(new URL('../', import.meta.url)))
 const path = 'target/launch'
 const site = path + '/public'
-const asset = (file) => readFile('docs/aether/' + (file || 'index.html'), 'utf8')
+const asset = (file) => readFile(file === 'LICENSE' ? file : 'docs/aether/' + (file || 'index.html'), 'utf8')
 const game = await playableCopy(asset)
 if (
   !game.includes('window.aetherCopy={}') ||

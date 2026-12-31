@@ -2,7 +2,7 @@
 name = "clelie-projectors"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 
 [dependencies]
 clelie-core = { path = "../clelie-core" }
