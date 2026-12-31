@@ -209,7 +209,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line', (line
     { mode: 0o700 },
   )
   let skipFixture = false
-  const host = (models, dir, library = false, idle) =>
+  const host = (models, dir, library = false, idle, deepseek = false) =>
     spawn(
       process.env.CLELIE_BIN || 'target/debug/clelie',
       [
@@ -231,6 +231,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line', (line
           ...(library ? {} : { CLELIE_LIBRARY_ROOT: '' }),
           PATH: d + ':' + process.env.PATH,
           OPENAI_API_KEY: 'dummy',
+          ...(deepseek ? { DEEPSEEK_API_KEY: 'never-share-deepseek' } : {}),
           OLLAMA_HOST: 'http://127.0.0.1:1',
         },
       },
@@ -259,6 +260,8 @@ require('node:readline').createInterface({input:process.stdin}).on('line', (line
       if (process.env.AETHER_SHOTS)
         await page.screenshot({ path: path.join(process.env.AETHER_SHOTS, name + '.png') })
     }
+    if (process.env.JOIN_ONLY)
+      return await verifyJoin(browser, host, d, requests)
     if (process.env.CREW_ONLY)
       return await verifyCharacters(browser, host, d, requests, releaseChoice, releasePreview)
     if (process.env.LIBRARY_ONLY)
@@ -401,6 +404,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line', (line
     await page.close()
     await verifyWorkerOwnership(browser, host, d + '/workers', requests)
     await verifyCharacters(browser, host, d, requests, releaseChoice, releasePreview)
+    await verifyJoin(browser, host, d, requests)
     skipFixture = true
     await verifyIdle(browser, host, d + '/idle', requests)
   } finally {
@@ -414,6 +418,60 @@ main().catch((error) => {
   console.error(error)
   process.exitCode = 1
 })
+
+async function verifyJoin(browser, host, d, requests) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+  page.setDefaultTimeout(16000)
+  const server = host('test', d + '/join')
+  try {
+    const url = String((await once(server.stdout, 'data'))[0]).match(/http:\S+/)[0]
+    const command = async (op, data = {}) => (await page.request.post(url + 'board', {
+      headers: { Origin: new URL(url).origin }, data: { op, ...data },
+    })).json()
+    await page.goto(url)
+    await page.waitForFunction(() => window.isles.ready)
+    await page.click('#characters')
+    await page.click('#addModels')
+    await page.click('#deepseek')
+    await page.fill('#deepseekKey', 'bad-test-secret')
+    await page.click('#deepseekForm button')
+    await page.locator('#modelNotice').filter({ hasText: 'Enter a DeepSeek API key' }).waitFor()
+    assert.equal(await page.inputValue('#deepseekKey'), '')
+    assert(!(await page.innerText('#dlg')).includes('bad-test-secret'))
+    assert(await page.locator('#dlg').evaluate((d) => d.scrollWidth <= d.clientWidth + 1))
+    await page.click('#close')
+    const before = requests.length
+    await command('add', { mode: 'once', text: 'delayed-job onboarding' })
+    await command('add', { mode: 'once', text: 'next round after onboarding' })
+    assert.equal((await command('start', { limit: 2 })).running, true)
+    await page.click('#characters')
+    await page.click('#addModels')
+    assert(await page.isChecked('#profiles input[value=test]'))
+    await page.check('#profiles input[value=test2]')
+    await page.locator('#joinNote').waitFor()
+    await page.click('#applyModels')
+    await page.locator('#chooseAll').waitFor()
+    assert.equal(await page.locator('#cast article').count(), 2)
+    const current = await command('read')
+    assert.equal(current.active, 1)
+    assert.deepEqual(current.models, ['test', 'test2'])
+    assert.match((await command('select_models', { ids: ['test2'] })).error, /removing/)
+    assert.match((await command('select_models', { ids: ['test'], previous: ['test'] })).error, /another tab/)
+    await page.click('#close')
+    await page.click('#boardButton')
+    await page.locator('#tasks article').filter({ hasText: 'next round' })
+      .locator('small').filter({ hasText: 'done' }).waitFor()
+    const turns = requests.slice(before)
+    assert.deepEqual(turns.map((v) => JSON.parse(v).model), ['test', 'test', 'test2'])
+    assert.match(turns[0], /delayed-job onboarding/)
+    assert(turns.slice(1).every((v) => v.includes('next round after onboarding')))
+    assert.equal((await command('read')).running, false)
+    console.log('PASS mobile DeepSeek setup and Manage crew additions between uninterrupted passes')
+  } finally {
+    server.kill()
+    await page.close()
+  }
+}
 
 async function verifyIdle(browser, host, dir, requests) {
   const servers = []
@@ -554,9 +612,9 @@ async function verifyCharacters(browser, host, d, requests, releaseChoice, relea
   })
   const dir = d + '/characters'
   let server
-  const start = async (models) => {
+  const start = async (models, deepseek = false) => {
     server?.kill()
-    server = host(models, dir)
+    server = host(models, dir, false, undefined, deepseek)
     server.stderr.pipe(process.stderr)
     const url = await new Promise((resolve, reject) => {
       server.stdout.on('data', (b) => resolve(String(b).match(/http:\S+/)[0]))
@@ -578,11 +636,26 @@ async function verifyCharacters(browser, host, d, requests, releaseChoice, relea
   }
   const before = requests.length
   try {
+    await start(null, true)
+    await page.click('#models')
+    await page.click('#deepseek')
+    assert.equal(await page.locator('#profiles input:enabled').count(), 2)
+    assert.equal(await page.locator('#deepseekSetup').isVisible(), false)
+    assert(!(await page.innerText('#content')).includes('never-share-deepseek'))
+    await page.locator('#profiles label').filter({ hasText: 'deepseek-flash' }).click()
+    await page.click('#applyModels')
+    await page.locator('#chooseAll').waitFor()
+    assert.equal(requests.length, before)
     await start(null)
     assert.equal(await page.locator('#crew .person').count(), 3)
     assert.equal(await page.textContent('#characters'), 'Connect your models')
     await page.click('#models')
     await page.locator('#profiles input[value=test]').waitFor()
+    await page.click('#deepseek')
+    assert.equal(await page.locator('#profiles input:disabled').count(), 2)
+    assert.match(await page.innerText('#profiles'), /deepseek-v4-pro/)
+    assert.match(await page.innerText('#deepseekSetup'), /DEEPSEEK_API_KEY/)
+    console.log('PASS DeepSeek profiles, private key setup and selection without inference')
     await page.click('#account')
     await page.locator('#profiles label').filter({ hasText: 'fixture-available' }).waitFor()
     assert(!(await page.textContent('#content')).includes('never-share'))
@@ -804,6 +877,7 @@ async function verifyCharacters(browser, host, d, requests, releaseChoice, relea
     assert((await api('profiles')).error)
     assert((await api('crew_activity')).error)
     assert((await api('chatgpt')).error)
+    assert((await api('disconnect_deepseek')).error)
     const select = await page.request.post(new URL('board', page.url()).href, {
       headers: { Origin: new URL(page.url()).origin },
       data: { op: 'select_models', ids: ['test'] },

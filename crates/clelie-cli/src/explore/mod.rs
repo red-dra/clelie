@@ -1,6 +1,8 @@
 //! Local owner endpoint and explicitly enabled, revocable guest rooms.
+mod assets;
 mod calls;
 mod characters;
+mod feedback;
 mod library;
 mod models;
 use models::Owner;
@@ -30,19 +32,24 @@ use tokio::{net::TcpListener, sync::Mutex};
 use worker::Runner;
 
 type Reply = Response<UnsyncBoxBody<Bytes, Infallible>>;
+// A task pass retains its original roster. New snapshots share the same
+// scheduler, usage, interaction locks and world, including cancellation.
+#[derive(Clone)]
 struct App {
     port: u16,
     dir: PathBuf,
     traces: PathBuf,
     registry: CardRegistry,
     models: Vec<String>,
-    conversation: Mutex<characters::CrewChat>,
+    deepseek: Option<models::DeepSeek>,
+    conversation: Arc<Mutex<characters::CrewChat>>,
     usage: Arc<crate::usage::WorldUsage>,
-    casting: Mutex<()>,
-    calls: calls::Calls,
+    casting: Arc<Mutex<()>>,
+    calls: Arc<calls::Calls>,
     interactions: Arc<tokio::sync::RwLock<()>>,
-    runner: Mutex<Runner>,
-    sharing: Mutex<Option<share::Share>>,
+    runner: Arc<Mutex<Runner>>,
+    feedback: Arc<std::sync::Mutex<feedback::Tracker>>,
+    sharing: Arc<Mutex<Option<share::Share>>>,
 }
 enum Access {
     Owner(Arc<Owner>),
@@ -352,9 +359,14 @@ impl App {
                 current
             }
         });
+        let items = board::list(&self.dir)?;
+        if !runner.enabled || runner.access != library::Access::Answers {
+            self.check_reviews(&items);
+        }
         Ok(json!({
             "usage": self.usage.snapshot(),
-            "items": board::list(&self.dir)?, "models": self.models,
+            "contributions":self.contributions(),
+            "items": items, "models": self.models,
             "other_worker": other.filter(|owner| owner.port != self.port),
             "studio":runner.in_studio(),
             "progress":progress, "library":library::checkout().is_some(),
@@ -410,54 +422,14 @@ impl Endpoint {
             return missing();
         };
         if req.method() == Method::GET {
-            let js = |body: &'static [u8]| response(StatusCode::OK, "text/javascript", body);
-            return match path {
-                "ready" if matches!(self.access, Access::Guest(_)) => {
-                    response(StatusCode::NO_CONTENT, "text/plain", "")
-                }
-                "" => response(
-                    StatusCode::OK,
-                    "text/html; charset=utf-8",
-                    include_str!("../../../../docs/aether/index.html"),
-                ),
-                "copy.js" => js(include_bytes!("../../../../docs/aether/copy.js")),
-                "release.js" => js(include_bytes!("../../../../docs/aether/release.js")),
-                "models.js" => js(include_bytes!("../../../../docs/aether/models.js")),
-                "characters.js" => js(include_bytes!("../../../../docs/aether/characters.js")),
-                "room.js" => js(include_bytes!("../../../../docs/aether/room.js")),
-                "studio.js" => js(include_bytes!("../../../../docs/aether/studio.js")),
-                "proposal.js" => js(include_bytes!("../../../../docs/aether/proposal.js")),
-                "calls.js" => js(include_bytes!("../../../../docs/aether/calls.js")),
-                "circuit.js" => js(include_bytes!("../../../../docs/aether/circuit.js")),
-                "evolution.js" => js(include_bytes!("../../../../docs/aether/evolution.js")),
-                "world.js" => js(include_bytes!("../../../../docs/aether/world.js")),
-                "crew.js" => js(include_bytes!("../../../../docs/aether/crew.js")),
-                "board.js" => js(include_bytes!("../../../../docs/aether/board.js")),
-                "workspace.js" => js(include_bytes!("../../../../docs/aether/workspace.js")),
-                "markdown.js" => js(include_bytes!("../../../../docs/aether/markdown.js")),
-                "vendor/marked.esm.js" => js(include_bytes!(
-                    "../../../../docs/aether/vendor/marked.esm.js"
-                )),
-                "scene.js" => js(include_bytes!("../../../../docs/aether/scene.js")),
-                "materials.js" => js(include_bytes!("../../../../docs/aether/materials.js")),
-                "world.css" => response(
-                    StatusCode::OK,
-                    "text/css",
-                    include_str!("../../../../docs/aether/world.css"),
-                ),
-                "vendor/three.module.min.js" => js(include_bytes!(
-                    "../../../../docs/aether/vendor/three.module.min.js"
-                )),
-                "vendor/three.core.min.js" => js(include_bytes!(
-                    "../../../../docs/aether/vendor/three.core.min.js"
-                )),
-                "vendor/THREE-LICENSE" => response(
-                    StatusCode::OK,
-                    "text/plain",
-                    include_str!("../../../../docs/aether/vendor/THREE-LICENSE"),
-                ),
-                _ => missing(),
+            if path == "ready" && matches!(self.access, Access::Guest(_)) {
+                return response(StatusCode::NO_CONTENT, "text/plain", "");
+            }
+            let live = match &self.access {
+                Access::Owner(owner) => owner.live_assets.as_deref(),
+                Access::Guest(_) => None,
             };
+            return assets::get(path, live).await.unwrap_or_else(missing);
         }
         if req.method() != Method::POST
             || path
@@ -541,6 +513,19 @@ fn response(status: StatusCode, mime: &str, body: impl Into<Bytes>) -> Reply {
         .unwrap()
 }
 
+#[derive(clap::Args, Default)]
+pub(crate) struct ServerOptions {
+    /// Open the private world in your default browser.
+    #[arg(long)]
+    open: bool,
+    /// Loopback port. By default the OS chooses an available port.
+    #[arg(long, default_value_t = 0)]
+    port: u16,
+    /// Read the owner's game files from the trusted checkout on browser refresh.
+    #[arg(long)]
+    live_assets: bool,
+}
+
 pub(crate) struct Host {
     url: String,
     app: Arc<Owner>,
@@ -598,6 +583,7 @@ impl Host {
                     traces.to_owned(),
                     disc.clone(),
                     models.to_vec(),
+                    &ServerOptions::default(),
                 )
                 .await?,
             );
@@ -628,8 +614,12 @@ impl Host {
         traces: PathBuf,
         disc: crate::DiscoveredRegistry,
         models: Vec<String>,
+        options: &ServerOptions,
     ) -> Result<Self> {
-        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let live = options.live_assets.then(assets::live_directory).transpose()?;
+        let listener = TcpListener::bind(("127.0.0.1", options.port))
+            .await
+            .with_context(|| format!("Could not start the local world on port {}", options.port))?;
         let host = listener.local_addr()?.to_string();
         let app = Arc::new(Owner::new(
             App {
@@ -638,15 +628,18 @@ impl Host {
                 traces,
                 registry: disc.registry.clone(),
                 models,
-                sharing: Mutex::default(),
-                conversation: Mutex::default(),
+                deepseek: None,
+                sharing: Arc::default(),
+                conversation: Arc::default(),
                 usage: Arc::default(),
-                casting: Mutex::default(),
-                calls: calls::Calls::default(),
+                casting: Arc::default(),
+                calls: Arc::default(),
                 interactions: Arc::default(),
-                runner: Mutex::default(),
+                runner: Arc::default(),
+                feedback: Arc::default(),
             },
             disc,
+            live,
         ));
         let endpoint = Endpoint::new(host, false, Access::Owner(app.clone()));
         let url = endpoint.url();
@@ -691,14 +684,17 @@ pub async fn serve(
     traces: PathBuf,
     disc: crate::DiscoveredRegistry,
     models: Vec<String>,
-    open: bool,
+    options: ServerOptions,
 ) -> Result<()> {
-    let mut host = Host::bind(dir, traces, disc, models).await?;
+    let mut host = Host::bind(dir, traces, disc, models, &options).await?;
     println!(
         "Clelie · {}\nPrivate local world. Live task worker off. Ctrl+C stops the server.",
         host.url()
     );
-    if open {
+    if let Some(dir) = &host.app.live_assets {
+        println!("Live game files from {}. Refresh this tab after edits.", dir.display());
+    }
+    if options.open {
         if let Err(error) = host.open_browser().await {
             eprintln!("{error}");
         }

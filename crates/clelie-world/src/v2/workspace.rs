@@ -97,7 +97,7 @@ fn output(dir: &Path, task: u64, pass: u64, stage: &str, create: bool) -> Result
     Ok(path)
 }
 
-fn write(folder: &Path, name: &str, text: &str) -> Result<()> {
+pub(super) fn write(folder: &Path, name: &str, text: &str) -> Result<()> {
     ensure!(text.len() as u64 <= FILE_LIMIT, "Workspace file too large");
     let temp = folder.join(uuid::Uuid::new_v4().to_string());
     let mut file = OpenOptions::new()
@@ -111,7 +111,7 @@ fn write(folder: &Path, name: &str, text: &str) -> Result<()> {
     Ok(())
 }
 
-fn read(folder: &Path, name: &str) -> Result<String> {
+pub(super) fn read(folder: &Path, name: &str) -> Result<String> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -478,7 +478,7 @@ mod tests {
         let first = claim(&dir, true)?.unwrap().question.publish(
             &dir,
             "a".into(),
-            vec![],
+            vec!["coauthor".into(), "reviewer".into()],
             "# Findings\n\n**No PR submitted.**",
         )?;
         assert_eq!(report(&dir, 1, 1, first)?, "# Findings");
@@ -509,6 +509,9 @@ mod tests {
         assert_eq!(item.revision, second);
         assert_eq!(item.result.as_deref(), Some("Game PR"));
         assert_eq!(item.pulls, [12, 31]);
+        let credits = board::contributions(&dir)?;
+        assert_eq!(credits[&31].authors, ["a", "coauthor"]);
+        assert_eq!(credits[&31].reviewers, ["reviewer"]);
         assert_eq!(files(&dir, 1, 1)?["delivery"]["commit"], receipt.commit);
         assert_eq!(files(&dir, 1, 2)?["delivery"]["pull"], 12);
         fs::remove_dir_all(dir)?;

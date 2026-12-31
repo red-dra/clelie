@@ -85,7 +85,7 @@ exports.verify = async (browser, host, d, requests, releaseReview) => {
     await checkEdits('#crewNotes')
     await page.click('#close')
     await page.click('#boardButton')
-    await page.waitForSelector('.taskPR')
+    await page.waitForSelector('#tasks .taskPR')
     await page.click('[data-workspace=files]')
     await page.click('#fileSteps button:text-is("Edits")')
     await checkEdits('#fileBody')
@@ -94,10 +94,16 @@ exports.verify = async (browser, host, d, requests, releaseReview) => {
       'PASS both edits visible during review in Crew and Pass activity, then saved in Work files',
     )
     assert.equal(
-      await page.getAttribute('.taskPR', 'href'),
+      await page.getAttribute('#tasks .taskPR', 'href'),
       'https://github.com/red-dra/clelie/pull/78',
     )
     assert.match(await page.textContent('#tasks small'), /one-time · done · 1 pass/)
+    await page.locator('#tasks .taskPR').filter({ hasText: 'Merged' }).waitFor()
+    await page.click('#contributions summary')
+    assert.match(await page.innerText('#contributions summary'), /1 merged/)
+    assert.equal(await page.locator('#contributions li').count(), 1)
+    assert.match(await page.innerText('#contributions ol'), /1 point$/)
+    await page.click('#contributions summary')
     assert(requests.some((r) => r.includes('Propose a JavaScript') && r.includes('evolution.js')))
     await page.click('#tasks details summary')
     assert.match(await page.innerText('#tasks details'), /Independent review/)
@@ -112,6 +118,7 @@ exports.verify = async (browser, host, d, requests, releaseReview) => {
       .locator('details')
       .waitFor({ state: 'attached' })
     assert(requests.some((r) => r.includes('Release example') && r.includes('KeyD')))
+    assert(requests.some((r) => r.includes('author_points') && r.includes('merged')))
     assert.match(await page.locator('#tasks article').first().textContent(), /World library/)
     const report = fs.readFileSync(
       d + '/library-world/workspaces/task-2/pass-1/05-delivery/output/result.md',
@@ -168,13 +175,20 @@ exports.verify = async (browser, host, d, requests, releaseReview) => {
     await page.click('#saveTask')
     await page.locator('#tasks article').filter({ hasText: 'Improve sky continually' }).waitFor()
     await page.click('[data-limit="1"]')
-    await page.locator('.taskPR').nth(1).waitFor()
+    await page.locator('#tasks .taskPR').nth(1).waitFor()
     assert.match(
       await page.locator('#tasks article').first().textContent(),
       /permanent · worker off · 1 pass/,
     )
     await open()
-    await page.locator('.taskPR').nth(1).waitFor()
+    await page.locator('#tasks .taskPR').nth(1).waitFor()
+    await page.locator('#tasks .taskPR').filter({ hasText: 'Changes requested' }).waitFor()
+    await page.click('#contributions summary')
+    assert.match(await page.innerText('#contributions section'), /Check <b>contrast<\/b>/)
+    assert.equal(await page.locator('#contributions b').count(), 0)
+    assert.match(await page.innerText('#contributions summary'), /1 merged/)
+    await page.click('#contributions summary')
+    console.log('PASS merged author point, model feedback and escaped review requests')
     assert.equal(await page.locator('#tasks .taskPR').count(), 2)
     assert.equal(
       fs
@@ -377,6 +391,26 @@ exports.verify = async (browser, host, d, requests, releaseReview) => {
 function fixture() {
   const fs = require('node:fs')
   const target = process.argv[5]
+  if (target === 'graphql') {
+    const query = process.argv[7]
+    if (!query.startsWith('query=query { repository(')) process.exit(1)
+    const repository = { databaseId: 1503745311, nameWithOwner: 'red-dra/clelie', isPrivate: true }
+    for (const [, n] of query.matchAll(/pullRequest\(number:(\d+)\)/g)) {
+      repository['p' + n] = {
+        number: Number(n),
+        merged: n === '78',
+        state: n === '78' ? 'MERGED' : 'OPEN',
+        headRefName: 'crew/sky-test',
+        headRepository: { databaseId: 1503745311 },
+        baseRefName: 'main',
+        reviewDecision: 'CHANGES_REQUESTED',
+        latestOpinionatedReviews: {
+          nodes: [{ state: 'CHANGES_REQUESTED', body: 'Check <b>contrast</b>' }],
+        },
+      }
+    }
+    return process.stdout.write(JSON.stringify({ data: { repository } }))
+  }
   const method = process.argv[7]
   const prefix = 'repos/red-dra/clelie'
   if (!target.startsWith(prefix)) process.exit(1)

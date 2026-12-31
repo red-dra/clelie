@@ -140,6 +140,7 @@ export class Characters {
       'Your characters',
       `
       <p id="draftNotice" hidden></p>
+      <button class="ghost" id="addModels">+ Add models</button>
       <p>${window.aetherOnline ? 'Crew chat sends your message to all joined models through Puter. They answer in turn and see earlier contributions in this round. Chat includes your island and up to four recent exchanges in that conversation. Reselect these models in this tab to resume their characters.' : 'Crew chat asks all joined models. They take turns presenting the answer and can consult each other or hand off. Read individual contributions in Trace. Chat includes your current map and up to four recent exchanges in that conversation.'}</p>
       <p>Each model picks its own name, look, color and personality. Choosing and chatting use your configured providers and may incur charges. Auto-build is simulated.</p>
       <button class="primary" id="chooseAll"></button>
@@ -148,6 +149,7 @@ export class Characters {
       <p id="choiceStatus"  role="status"></p>
       <div id="cast"></div>`,
     )
+    $('addModels').onclick = () => $('models').click()
     if (notice) {
       $('draftNotice').textContent = notice
       $('draftNotice').hidden = false

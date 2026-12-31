@@ -23,6 +23,8 @@ pub(super) enum Stage {
 
 #[derive(Default)]
 pub(super) struct Runner {
+    // Weak so the shared scheduler cannot keep its owning App alive.
+    pub(super) next_crew: Option<std::sync::Weak<App>>,
     pub enabled: bool,
     pub access: library::Access,
     pub log: Vec<Stage>,
@@ -81,6 +83,7 @@ impl Runner {
     }
 
     pub fn stop(&mut self) {
+        self.next_crew = None;
         self.studio = None;
         self.turn = None;
         self.cancel = None;
@@ -194,12 +197,14 @@ impl Runner {
         let worker = board::Worker::acquire(&app.dir, app.port)?;
         self.enabled = true;
         self.remaining = limit;
+        self.next_crew = None;
         self.access = access;
         self.log.clear();
         self.message = "Waiting for work".into();
         self.handle = Some(tokio::spawn(async move {
-            if let Err(error) = run(&app, world.as_deref(), worker).await {
-                let mut runner = app.runner.lock().await;
+            let scheduler = app.runner.clone();
+            if let Err(error) = run(app, world.as_deref(), worker).await {
+                let mut runner = scheduler.lock().await;
                 runner.cancel = None;
                 runner.enabled = false;
                 runner.active = None;
@@ -211,13 +216,17 @@ impl Runner {
 }
 
 async fn run(
-    app: &App,
+    mut app: Arc<App>,
     world: Option<&characters::WorldView>,
     worker: board::Worker,
 ) -> Result<()> {
     let mut idle_after = Instant::now();
+    let scheduler = app.runner.clone();
     loop {
-        let mut runner = app.runner.lock().await;
+        let mut runner = scheduler.lock().await;
+        if let Some(next) = runner.next_crew.take().and_then(|weak| weak.upgrade()) {
+            app = next;
+        }
         let idle = Instant::now() >= idle_after;
         if let Some(pass) = worker.claim(idle)? {
             let id = pass.id;
@@ -238,7 +247,7 @@ async fn run(
             let result = tokio::select! {
                 biased;
                 _ = cancelled => Ok(Break(board::Interruption::Changed)),
-                answer = library::work(app, pass, access, world, progress) => answer,
+                answer = library::work(&app, pass, access, world, progress) => answer,
             };
             let mut runner = app.runner.lock().await;
             // A control can arrive between the provider returning and reacquiring

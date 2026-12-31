@@ -149,6 +149,11 @@
   border-radius: 16px; background: #113e46; font-size: 13px; text-decoration: none;
 }
 #taskLog { margin: 12px 0; }
+#contributions {margin: 10px 0; font-size: 13px; overflow-wrap: anywhere; color: var(--soft)}
+#contributions summary {cursor: pointer; color: var(--mint)}
+#contributions ol {padding-left: 22px; line-height: 1.6; color: white}
+#contributions section {max-height: 25dvh; overflow: auto}
+#contributions section p {margin: 0 0 8px; color: #ffcf99}
 #taskLog ol { max-height: 185px; overflow: auto; padding: 0 8px 0 20px; overflow-wrap: anywhere; }
 #taskLog li { margin-bottom: 7px; line-height: 1.45; }
 #taskLog li:first-child { color: white; }
@@ -635,6 +640,10 @@ aside:has(#usagePanel) #crew {max-height: min(22dvh,215px)}
 #models {color:var(--mint); background:#183644; border:1px solid #5df8dd40; font-size:13px; gap:5px; flex-shrink:0}
 #models:hover {background:#1c4853}
 .modelSetup {margin-top:12px}
+#deepseekPanel {margin:10px 0;padding:14px;border:1px solid var(--stroke);border-radius:12px;background:#102236}
+#deepseekForm, #joinNote {font-size:13px;line-height:1.5}
+#deepseekKey {display:block;width:100%;box-sizing:border-box;margin:5px 0 10px}
+#deepseekSetup {overflow-wrap:anywhere}
 .ownModels {padding:14px; margin:0 0 16px; border:1px solid #6fdce33d; border-radius:14px; background:#65f6de08}
 .ownModels p, .ownModels a {font-size:13px; line-height:1.45}
 .modelSetup .primary {margin:3px 0 8px; display:flex; justify-content:center; border-radius:12px; font-weight:700; text-decoration:none}
@@ -687,6 +696,9 @@ aside:has(#usagePanel) #crew {max-height: min(22dvh,215px)}
 #solve {gap:6px;margin-bottom:6px}
 #solve button {color:var(--mint);background:#15434c}
 .relay {margin-top:10px;color:#d5ddf5}
+.relay, #visit {overflow-wrap:anywhere}
+.next-circuit {margin-top:6px}
+.circuit-reset {margin-top:4px;color:#ffcf99}
 #evolveReply {font-size:12px;color:var(--mint);white-space:normal}
 @media(max-width:1270px) {header:has(#share) h1 {display:none}}
 @media(max-width:1100px) {header:has(#share) #clock {display:none} header:has(#share) .speed {margin-left:auto}}

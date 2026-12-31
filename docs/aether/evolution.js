@@ -124,15 +124,38 @@ export class Evolution {
     const i = j.site.id,
       c = this.state,
       d = c.designs[i]
-    const destination = route[(route.indexOf(i) + 1) % 4]
+    const destination = route[(route.indexOf(i) + 1) % route.length]
+    // Any island can start a circuit. Number the action from the live chain,
+    // independent of the island's position in the circular route.
+    const required = c.chain ? c.next : i
+    const step = c.chain + 1
+    const hint = (id) => {
+      const job = sites[id].job
+      const island = esc(label(id))
+      if (!job) return island + ' · Build a structure first'
+      const design = c.designs[id]
+      const name = esc(design?.name || job.plan.name)
+      const action = esc(design?.action || job.plan.action)
+      const wait = job.phase === 4 ? '' : 'Finish building, then '
+      return island + ' · ' + name + ' · ' + wait + action
+    }
     const text = d
-      ? `<b>${esc(d.name)}</b> · by ${esc(d.author)}<br>Powers ${label(d.link)}. ${links[d.effect]}`
+      ? `<b>${esc(d.name)}</b> · by ${esc(d.author)}<br>Powers ${esc(label(d.link))}. ${esc(links[d.effect])}`
       : ''
+    let follow = ''
+    if (required === i) {
+      follow = step === route.length
+        ? '<div>This action completes the aurora circuit.</div>'
+        : `<div>Then head to ${hint(destination)}</div>`
+    } else if (j.phase === 4) {
+      follow = `<div class="circuit-reset">Using this site restarts your circuit. You’ll lose ${c.chain}/${route.length} progress.</div>`
+    }
     $('visit').insertAdjacentHTML(
       'beforebegin',
       `<div class="relay">${text}
-      <div>${label(i)} · ${c.charge[i]} energy → ${label(destination)}</div>
-      ${c.chain && c.next !== i ? 'Using this site starts a new sequence.' : ''}</div>`,
+      <div>${esc(label(i))} · ${c.charge[i]} energy → ${esc(label(destination))}</div>
+      <div class="next-circuit"><b>Step ${step} of ${route.length}</b> · ${hint(required)}</div>
+      ${follow}</div>`,
     )
     if (d && j.phase === 4) {
       $('visit').textContent = d.action

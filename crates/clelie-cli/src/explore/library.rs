@@ -241,13 +241,14 @@ async fn consult(
                         && brief.len() <= 20000,
                     "Invalid library request"
                 );
+                let brief = app.with_reviews(&app.models[slot..=slot], &brief);
                 let (stage, skipped) = {
                     let mut runner = app.runner.lock().await;
                     (runner.message.clone(), runner.new_turn())
                 };
                 let progress = live_world::Progress::default()
                     .track(&app.usage, live_world::Work::Design(stage));
-                let engine = live_world::engine(app.registry.clone(), &app.dir, &app.traces);
+                let engine = app.engine();
                 let response = tokio::select! {
                     biased;
                     _ = skipped => json!({"unavailable":true}),
@@ -334,6 +335,9 @@ pub(super) async fn work(
     world: Option<&characters::WorldView>,
     progress: Arc<live_world::Progress>,
 ) -> Result<ControlFlow<board::Interruption, Delivery>> {
+    if access != Access::Answers {
+        app.check_reviews(&[]);
+    }
     // A brief uses one crew round, without library access or a publisher.
     if pass.planning || pass.brief.is_some() {
         let instructions = contract(pass.planning)?;
@@ -344,7 +348,7 @@ pub(super) async fn work(
         if pass.planning {
             app.runner.lock().await.message = format!("Drafting brief for #{}", pass.id);
             pass.question.prompt = format!("{instructions}\n{data}\nWorld facts: {}", json!(world));
-            let engine = live_world::engine(app.registry.clone(), &app.dir, &app.traces);
+            let engine = app.engine();
             return Ok(Continue(Delivery::Answer(
                 live_world::ask(engine, &app.models, pass.question, progress).await?,
             )));
@@ -405,7 +409,10 @@ pub(super) async fn work(
             json!(view), pass.question.prompt
         );
     }
-    let engine = live_world::engine(app.registry.clone(), &app.dir, &app.traces);
+    if access != Access::Answers {
+        pass.question.prompt = app.with_reviews(&app.models, &pass.question.prompt);
+    }
+    let engine = app.engine();
     let mut answer = live_world::ask(engine, &app.models, pass.question, progress).await?;
     answer.text.push_str(&references_text);
     Ok(Continue(Delivery::Answer(answer)))

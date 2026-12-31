@@ -152,9 +152,8 @@ enum Commands {
 enum WorldCommand {
     /// Open a private 3D world. Character choices, chat and task work can use provider quota.
     Explore {
-        /// Open the private world in your default browser.
-        #[arg(long)]
-        open: bool,
+        #[command(flatten)]
+        server: explore::ServerOptions,
         #[arg(long, value_delimiter = ',')]
         model: Vec<String>,
         #[arg(long)]
@@ -1097,9 +1096,9 @@ async fn run_cli(previous: Option<restart::Snapshot>) -> Result<()> {
                 Ok::<_, anyhow::Error>((disc, ids))
             };
             match command {
-                WorldCommand::Explore { model, open, .. } => {
+                WorldCommand::Explore { model, server, .. } => {
                     let (disc, ids) = models(model).await?;
-                    explore::serve(dir, traces_dir, disc, ids, open).await?;
+                    explore::serve(dir, traces_dir, disc, ids, server).await?;
                 }
                 WorldCommand::Ask { text, event, model, .. } => {
                     let (disc, ids) = models(model).await?;

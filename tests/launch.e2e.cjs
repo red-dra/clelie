@@ -76,8 +76,26 @@ async function verify() {
     await game.locator('#view').click()
     const initial = await game.evaluate(() => you.y)
     await page.keyboard.down('w')
-    await game.waitForFunction((y) => you.y !== y, initial)
+    await game.waitForFunction((y) => {
+      const pilot = window.isles.evolution.controller.view.player
+      return you.y !== y && pilot.weight > 0.8 && pilot.run === 0
+    }, initial)
+    await page.keyboard.down('Shift')
+    await game.waitForFunction(() => {
+      const pilot = window.isles.evolution.controller.view.player
+      return pilot.run > 0.8 && pilot.limbs.some(({ knee }) => knee.rotation.x > 1.4)
+    })
+    await page.keyboard.up('Shift')
     await page.keyboard.up('w')
+    await game.waitForFunction(() => {
+      const pilot = window.isles.evolution.controller.view.player
+      return (
+        pilot.weight < 0.01 &&
+        pilot.limbs.every(
+          ({ knee, boot }) => Math.abs(knee.rotation.x) < 0.02 && Math.abs(boot.rotation.x) < 0.02,
+        )
+      )
+    })
     assert.equal(await game.locator('#share, #to option[value=models]').count(), 0)
     await game.click('#build')
     await game.click('#commit')
@@ -117,6 +135,41 @@ async function verify() {
     await page.screenshot({ path: media + 'panorama.jpg', quality: 92 })
     assert.deepEqual(failures, [])
     console.log('PASS offline copy and gameplay screenshots')
+    await page.setViewportSize({ width: 375, height: 812 })
+    const design = JSON.parse(require('./evolution.cjs').design(3))
+    design.action = 'IlluminateTheNorthernObservatoryConstellationNow'
+    await page.evaluate((design) => {
+      paused = true
+      const e = window.isles.evolution
+      for (const site of sites) {
+        site.job = project(site, plans[site.id], crew[0], false)
+        Object.assign(site.job, { phase: 4, progress: 1, completed: 0 })
+      }
+      e.state.designs[2] = { ...design, author: 'Nova', awake: false, solved: false }
+      // Start at Zenith, so Port Helix is the final step despite being first in the route.
+      for (const i of [0, 3, 1]) trigger(sites[i].job)
+      e.restore(e.state.snapshot())
+      inspect(sites[0].job)
+    }, design)
+    const hint = page.locator('.next-circuit')
+    assert.match(await hint.innerText(), /Step 4 of 4 · Port Helix/)
+    assert((await hint.innerText()).includes(design.action))
+    assert.match(await page.innerText('.circuit-reset'), /3\/4/)
+    const fits = () =>
+      page.evaluate(() =>
+        ['#dlg', '.relay', '#visit'].every((selector) => {
+          const el = document.querySelector(selector)
+          return el.scrollWidth <= el.clientWidth
+        }),
+      )
+    assert(await fits())
+    await page.evaluate(() => inspect(sites[2].job))
+    assert.match(await page.innerText('.relay'), /completes the aurora/)
+    assert(await fits())
+    await page.click('#visit')
+    assert.equal(await page.evaluate(() => window.isles.evolution.state.cycles), 1)
+    assert.deepEqual(failures, [])
+    console.log('PASS rotated circuit, reset warning and mobile action wrapping')
     await page.context().setOffline(false)
     page.removeAllListeners('request')
     await new Promise((resolve) => host.listen(0, '127.0.0.1', resolve))

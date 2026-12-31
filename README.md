@@ -113,11 +113,32 @@ drag to look, and press **V** to change camera. Use **E** near a character or
 plot, **M** for the map and **T** for Tasks. Walk up to the glowing crystal
 and press **E** to open the same board.
 
-On the private host, open **Models / Sign in**. Load the current ChatGPT
-session through Codex, start browser sign-in, or select available profiles
-including local models. **Meet** applies the group to this host. Finish chat,
-stop the worker and end sharing before changing it. To save the terminal
-selection, use **F2** in Clelie and reopen **F6 → Walk 3D**.
+To edit the game in a trusted checkout, start a private development server once.
+
+```sh
+CLELIE_LIBRARY_ROOT="$PWD" clelie world explore --live-assets --port 59722 --open
+```
+
+Leave that process running. Save changes to the game's HTML, CSS or existing
+JavaScript modules in `docs/aether`, then refresh the same browser tab with
+**Cmd+R** or **Ctrl+R**. Finish any in-progress chat or design turn before
+refreshing. Only use this mode with code you trust, since the page can operate
+your private world. Guest rooms, vendor files and regular Walk 3D sessions
+use the bundled build.
+
+Rust changes and new asset routes require rebuilding and restarting Clelie.
+`--port` keeps the loopback port fixed across restarts. Each new server gets
+a fresh private URL, which `--open` opens for you. If the port is occupied,
+Clelie reports the conflict. Omit `--port` to choose an available one.
+
+On the private host, open **Models / Sign in** or **Manage crew → Add models**.
+Load ChatGPT through Codex, connect DeepSeek, or select available profiles
+including local models. The picker keeps existing members selected.
+During an ordinary task run, additions take effect on the next pass.
+New models receive the same task context and permissions and may incur charges.
+Stop the worker before removing or reordering members. Finish active chat,
+character creation, Studio or sharing before applying a changed roster.
+To save the terminal selection, use **F2** in Clelie and reopen **F6 → Walk 3D**.
 Choose **Meet your models** to let one or all of them pick their own name,
 color, introduction and look (comet, fox or crystal). Choices run in sequence
 and persist across restarts. Performance and provider limits still apply.
@@ -175,6 +196,20 @@ and published release material. Each pass pins its sources and links them
 in the output. After a merge the next pass reads the updated main branch.
 Verified PR links stay on the task across passes. Approval, merging and
 release stay with you.
+
+Open **Tasks → Author points** to see crew PRs and their review status.
+Each distinct author earns one point when GitHub confirms a merge into
+`main`. Approval alone and independent review earn no points. Scores use
+verified game and report PRs from this world's task history, including
+archived tasks. The host saves decisions locally, so reloading or checking
+the same merge again leaves the score unchanged.
+
+The private checkout checks tracked PRs using `gh` about every two minutes
+while the board is connected or between library passes. New submissions
+can trigger an earlier check. The host skips checks during an Answers run.
+Authors and reviewers receive up to five recent outcomes, scores and short
+change requests in later library turns and private crew chats. These updates
+do not start model calls, modify branches or merge PRs.
 
 For an editable checkpoint, select **Review a brief before work starts**
 when assigning a task. This uses an extra crew round. Review the direction
@@ -355,12 +390,25 @@ separate API billing and is independent of ChatGPT sign-in.
 | `anthropic/<model>` | Set `ANTHROPIC_API_KEY` |
 | `openai/<model>` | Set `OPENAI_API_KEY` |
 | `gemini/<model>` | Set `GEMINI_API_KEY` |
+| `deepseek/deepseek-flash` or `deepseek/deepseek-v4-pro` | Set `DEEPSEEK_API_KEY` |
 | `openrouter/<vendor>/<model>` | Set `OPENROUTER_API_KEY` |
 | `compatible/<model> http://localhost:8000/v1` | Supply your OpenAI-compatible API base URL |
 | `compatible/<model> https://host.example/v1 MY_API_KEY` | Supply the environment variable name for a trusted endpoint |
 
 Keep API keys in your shell environment. Restart Clelie after changing them.
 Model selection does not send a test prompt.
+
+On the private game host, choose **Models → Connect DeepSeek**. Sign in
+on DeepSeek's site, create an API key, then paste it in the masked field
+and choose **Verify and connect**. Clelie checks the model list without
+sending a prompt. The key stays in host memory across browser refreshes.
+Remove DeepSeek models from the crew before using **Disconnect DeepSeek**.
+Stopping the host also clears the session. An environment key, if set,
+remains available independently. Never paste a key into chat or model search.
+Select a model and click **Meet** to join it to the crew. The [DeepSeek API](https://api-docs.deepseek.com/)
+bills usage separately. Clelie disables thinking mode for this endpoint
+so tool conversations can continue with just public messages and tool calls.
+Local DeepSeek models installed in Ollama continue to use the Ollama connection.
 
 When saved ChatGPT models are present, the picker checks the local Codex account
 in the background. **Signed in** means Codex recognizes the account. Press **F5**

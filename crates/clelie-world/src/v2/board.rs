@@ -95,6 +95,81 @@ impl State {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Decision {
+    #[default]
+    Pending,
+    Open,
+    Approved,
+    ChangesRequested,
+    Closed,
+    Merged,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Review {
+    pub decision: Decision,
+    #[serde(default)]
+    pub updated: String,
+    pub note: String,
+}
+
+#[derive(Default, Clone, Serialize)]
+pub struct Contribution {
+    pub authors: Vec<String>,
+    pub reviewers: Vec<String>,
+    pub review: Review,
+}
+
+fn cached_review(dir: &Path, number: u64) -> Review {
+    workspace::read(dir, &format!("pull-{number}.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+// Keep external observations out of the append-only task journal. A slower
+// owner window may finish a stale request after another has seen the merge.
+pub fn record_review(dir: &Path, number: u64, review: Review) -> Result<Review> {
+    secure_dir(dir)?;
+    let _lock = open_locked(dir, false, true)?.context("Missing task journal")?;
+    let old = cached_review(dir, number);
+    if old.decision == Decision::Merged || old == review {
+        return Ok(old);
+    }
+    workspace::write(dir, &format!("pull-{number}.json"), &serde_json::to_string(&review)?)?;
+    Ok(review)
+}
+
+// Include archived tasks and earlier passes. Only a publisher receipt binds
+// a PR to a reply. Text, links and the current roster are never attribution.
+pub fn contributions(dir: &Path) -> Result<BTreeMap<u64, Contribution>> {
+    let state = read_only(dir)?;
+    let mut pulls = BTreeMap::new();
+    for delivery in state.tasks.values().flat_map(|task| &task.deliveries) {
+        let Some(number) = delivery.pull else { continue };
+        let Event::ModelReply { model, peers, .. } = &state.events[delivery.reply as usize] else {
+            continue;
+        };
+        // Review::delivery appends the independent reviewer after coauthors.
+        let Some((reviewer, others)) = peers.split_last() else { continue };
+        let entry = pulls.entry(number).or_insert_with(|| Contribution {
+            review: cached_review(dir, number),
+            ..Default::default()
+        });
+        for id in std::iter::once(model).chain(others) {
+            if id != reviewer && !entry.authors.contains(id) {
+                entry.authors.push(id.clone());
+            }
+        }
+        if !entry.reviewers.contains(reviewer) {
+            entry.reviewers.push(reviewer.clone());
+        }
+    }
+    Ok(pulls)
+}
+
 pub fn list(dir: &Path) -> Result<Vec<Item>> {
     let state = read_only(dir)?;
     Ok(state

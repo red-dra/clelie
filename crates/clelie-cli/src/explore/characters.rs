@@ -191,7 +191,7 @@ impl App {
         prompt: &str,
         progress: Arc<live_world::Progress>,
     ) -> Result<(String, Vec<String>, String)> {
-        let engine = live_world::engine(self.registry.clone(), &self.dir, &self.traces);
+        let engine = self.engine();
         live_world::discuss(engine, models, prompt, progress).await
     }
 
@@ -292,6 +292,7 @@ impl App {
             "{CHAT}\nContext: {context}\ncurrent_world: {}\nPlayer: {text}",
             json!(world)
         );
+        let prompt = self.with_reviews(&models, &prompt);
         let progress = if slot.is_some() {
             live_world::Progress::default()
         } else {

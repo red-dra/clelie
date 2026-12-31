@@ -5,7 +5,7 @@ const macLink =
   '<a href="' + site + '#mac" target="_blank" rel="noopener noreferrer">Get the Mac version ↗</a>'
 const ownModels = `<div class="ownModels">
   <h3>Use your own models on Apple silicon Mac</h3>
-  <p>Connect ChatGPT through Codex, use local Ollama models, or bring OpenAI and Anthropic API profiles. Claude requires API access. The Mac game has separate saves and runs without Puter.</p>
+  <p>Connect ChatGPT through Codex, use local Ollama models, or bring DeepSeek, OpenAI and Anthropic API profiles. Claude requires API access. The Mac game has separate saves and runs without Puter.</p>
   ${macLink}
 </div>`
 const webLink =
@@ -40,8 +40,6 @@ export function modelControls(controller) {
       '</button>',
   )
   $('models').onclick = () => {
-    if (online?.tasks.running) return toast('Stop the worker in Tasks before changing models.')
-    if (window.isles.characters?.busy) return toast('Finish the current request first.')
     if (preview) {
       show(
         'Models & sign-in',
@@ -89,13 +87,26 @@ class ModelPicker {
             : `
         <p>Use your ChatGPT account through the installed Codex CLI. Sign-in opens in your browser. Clelie never asks for your password.</p>
         <button class="primary" id="account">Load my ChatGPT models</button>
-        <button class="ghost" id="login">Sign in with ChatGPT</button>`
+        <button class="ghost" id="login">Sign in with ChatGPT</button>
+        <button class="ghost" id="deepseek" disabled aria-expanded="false" aria-controls="deepseekPanel">Connect DeepSeek</button>
+        <div id="deepseekPanel" hidden>
+          <form id="deepseekForm" autocomplete="off">
+            <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener noreferrer">Sign in at DeepSeek and create an API key ↗</a>
+            <p>Paste the key here. Clelie checks your model list and keeps the key in memory until you disconnect or stop this host. API usage is billed separately.</p>
+            <label for="deepseekKey">DeepSeek API key</label>
+            <input id="deepseekKey" type="password" autocomplete="off" spellcheck="false" maxlength="512" required>
+            <button class="primary" type="submit">Verify and connect</button>
+          </form>
+          <button class="ghost" id="disconnectDeepseek" hidden>Disconnect DeepSeek</button>
+        </div>`
         }
         <p id="modelNotice" role="status"></p>
         <div id="modelList" hidden>
           ${web ? '<button class="ghost" id="restoreCrew" hidden></button>' : ''}
           <input type="search" id="modelSearch" placeholder="Search models" aria-label="Search models">
+          ${web ? '' : '<small id="deepseekSetup" hidden>Use Connect DeepSeek above or start Clelie with DEEPSEEK_API_KEY.</small>'}
           <div id="profiles"></div>
+          <p id="joinNote" hidden></p>
           <button class="primary" id="applyModels" disabled>Select models</button>
         </div>
         <p>Character creation, chat, Tasks and Evolve share your request and game context with ${web ? 'Puter and ' : ''}the selected providers. Each model may charge for usage.</p>
@@ -116,21 +127,44 @@ class ModelPicker {
       }
     } else {
       $('account').onclick = () => this.load(false)
+      const key = $('deepseekKey')
+      dlg.addEventListener('close', () => { key.value = '' }, { once: true })
+      $('deepseekForm').onsubmit = async (event) => {
+        event.preventDefault()
+        const command = { op: 'deepseek', key: key.value.trim() }
+        key.value = ''
+        await this.load(undefined, command)
+      }
+      $('disconnectDeepseek').onclick = () => this.load(undefined, { op: 'disconnect_deepseek' })
+      $('deepseek').onclick = () => {
+        const panel = $('deepseekPanel')
+        panel.hidden = !panel.hidden
+        $('deepseek').setAttribute('aria-expanded', String(!panel.hidden))
+        key.value = ''
+        $('modelSearch').value = panel.hidden ? '' : 'deepseek'
+        this.filter()
+        if (!panel.hidden && !$('deepseekForm').hidden) key.focus()
+      }
     }
     this.load()
   }
 
-  async load(login) {
+  async load(login, connection) {
     const web = this.provider
     const button = $('login')
     button.disabled = true
-    if (!web) $('account').disabled = true
-    this.notice.textContent = login ? 'Finish signing in in your browser…' : 'Looking for models…'
+    if (!web) {
+      $('account').disabled = true
+      $('deepseekForm').querySelector('button').disabled = true
+      $('disconnectDeepseek').disabled = true
+    }
+    this.notice.textContent = connection ? 'Updating DeepSeek connection…' :
+      login ? 'Finish signing in in your browser…' : 'Looking for models…'
     $('applyModels').disabled = true
     try {
       const result = web
         ? await web.catalog(login)
-        : await request(login === undefined ? { op: 'profiles' } : { op: 'chatgpt', login })
+        : await request(connection || (login === undefined ? { op: 'profiles' } : { op: 'chatgpt', login }))
       if (!this.notice.isConnected) return
       if (web) {
         button.textContent = result.needs_login ? 'Sign in with Puter' : 'Refresh models'
@@ -144,7 +178,10 @@ class ModelPicker {
           : 'Sign in with ChatGPT to load your models.'
         return
       }
-      if (!this.profiles) this.picks = new Set(result.selected)
+      if (!this.profiles) {
+        this.previous = result.selected
+        this.picks = new Set(result.selected)
+      }
       if (web && !web.members) {
         const ids = web.savedCrew().map((m) => m.model)
         const restore = $('restoreCrew')
@@ -154,13 +191,27 @@ class ModelPicker {
         restore.onclick = () => this.apply(ids)
       }
       this.profiles = result.profiles
+      if (!web) {
+        const available = typeof result.deepseek_session === 'boolean'
+        this.liveOnboarding = available
+        $('deepseek').disabled = !available
+        $('deepseek').textContent = !available ? 'Restart Clelie to load DeepSeek' :
+          result.deepseek_session ? 'DeepSeek connected' : 'Connect DeepSeek'
+        $('deepseekForm').hidden = !!result.deepseek_session
+        $('disconnectDeepseek').hidden = !result.deepseek_session
+        if (!connection) {
+          $('deepseekPanel').hidden = true
+          $('deepseek').setAttribute('aria-expanded', 'false')
+          $('deepseekKey').value = ''
+        }
+      }
       const ready = this.profiles.filter((p) => p.ready)
       for (const id of this.picks) if (!ready.some((p) => p.id === id)) this.picks.delete(id)
       this.notice.textContent = ready.length
         ? ready.length + ' available · Select one or more'
         : 'No models available yet. Connect an account or start a local model before launch.'
       $('modelList').hidden = !this.profiles.length
-      $('modelSearch').value = ''
+      $('modelSearch').value = connection ? 'deepseek' : ''
       this.filter()
     } catch (error) {
       this.notice.textContent = error.message
@@ -168,8 +219,11 @@ class ModelPicker {
     } finally {
       button.disabled = false
       if (this.notice.isConnected) {
-        if (!web) $('account').disabled = false
-        else $('logout').hidden = !web.sdk?.auth?.isSignedIn()
+        if (!web) {
+          $('account').disabled = false
+          $('deepseekForm').querySelector('button').disabled = false
+          $('disconnectDeepseek').disabled = false
+        } else $('logout').hidden = !web.sdk?.auth?.isSignedIn()
         this.count()
       }
     }
@@ -179,6 +233,7 @@ class ModelPicker {
     const query = $('modelSearch').value.toLowerCase().trim()
     const box = $('profiles')
     box.replaceChildren()
+    if (!this.provider) $('deepseekSetup').hidden = true
     for (const p of this.profiles) {
       if (![p.id, p.name, p.provider].join(' ').toLowerCase().includes(query)) continue
       const label = document.createElement('label')
@@ -193,7 +248,12 @@ class ModelPicker {
         this.count()
       }
       label.querySelector('span').textContent = p.name
-      label.lastChild.textContent = p.ready ? (p.id === p.name ? p.provider : p.id) : 'Unavailable'
+      if (!this.provider && p.provider === 'DeepSeek') {
+        label.lastChild.textContent = p.ready ? 'DeepSeek API' : 'API key needed'
+        if (!p.ready && !$('deepseekForm').hidden) $('deepseekSetup').hidden = false
+      } else {
+        label.lastChild.textContent = p.ready ? (p.id === p.name ? p.provider : p.id) : 'Unavailable'
+      }
       box.append(label)
     }
     if (!box.childElementCount) box.textContent = 'No matching models.'
@@ -201,23 +261,34 @@ class ModelPicker {
 
   count() {
     const n = this.picks.size
-    $('applyModels').textContent = n
+    const running = !this.provider && this.liveOnboarding && this.controller.board.data?.running
+    $('joinNote').hidden = !running
+    $('joinNote').textContent = running
+      ? 'New models join the next task pass and receive task context. Provider charges and the current run’s permissions apply. Stop the worker to remove models.'
+      : ''
+    const clear = this.liveOnboarding && !running && this.previous?.length && !n
+    const added = this.previous?.length && [...this.picks].filter((id) => !this.previous.includes(id)).length
+    $('applyModels').textContent = added && this.previous.every((id) => this.picks.has(id))
+      ? 'Add ' + added + (added === 1 ? ' model' : ' models') + ' to crew'
+      : n
       ? 'Meet ' + n + (n === 1 ? ' model' : ' models')
-      : 'Select models'
-    $('applyModels').disabled = !n || $('login').disabled
+      : clear ? 'Return to simulated crew' : 'Select models'
+    $('applyModels').disabled = (!n && !clear) || $('login').disabled
   }
 
   async apply(restored) {
     const ids = restored || [...this.picks]
     $('applyModels').disabled = true
     try {
+      if (window.isles.characters?.busy || this.provider?.tasks.running)
+        throw new Error('Finish the current interaction before applying your selection. Your choices are still here.')
       if (this.provider) {
         this.provider.select(ids, this.controller)
         return restored ? this.controller.board.show() : window.isles.characters.show()
       }
       if (window.isles.saving) throw new Error('Saving your island. Try again in a moment.')
-      await request({ op: 'select_models', ids })
-      if (!window.isles.studio) location.hash = 'meet'
+      await request({ op: 'select_models', ids, previous: this.liveOnboarding ? this.previous : undefined })
+      if (!window.isles.studio && ids.length) location.hash = 'meet'
       location.reload()
     } catch (error) {
       this.notice.textContent = error.message

@@ -985,13 +985,45 @@ class City extends Forms {
   }
 }
 
+// Hand-keyed degrees at tenths of a stride, starting at heel strike. Boot
+// pitch is relative to the ground so the sole can roll independently.
+const walkCycle = {
+  hip: [27, 21, 11, 0, -10, -12, 2, 18, 28, 31],
+  knee: [6, 16, 11, 6, 6, 15, 47, 64, 40, 10],
+  boot: [13, 0, 0, 0, -3, -14, -37, -33, -8, 14],
+}
+const runCycle = {
+  hip: [37, 27, 9, -10, -15, 2, 29, 51, 55, 47],
+  knee: [24, 39, 36, 23, 37, 77, 104, 95, 62, 29],
+  boot: [8, 0, -6, -25, -54, -68, -61, -34, -3, 15],
+}
+
+// Wrap the Catmull-Rom neighbors across the seam, including during gait changes.
+function strideAngle(track, phase) {
+  const n = track.length
+  const index = phase * n
+  const k = Math.floor(index)
+  const u = index - k
+  const a = track[k]
+  const b = track[(k + 1) % n]
+  const slopeA = (b - track[(k + n - 1) % n]) / 2
+  const slopeB = (track[(k + 2) % n] - a) / 2
+  return (
+    T.MathUtils.lerp(a, b, u * u * (3 - 2 * u)) +
+    u * (1 - u) * ((1 - u) * slopeA - u * slopeB)
+  )
+}
+
+const hipHeight = 0.835
+
 // The same articulated rig serves both human and robotic crew members.
 class Pilot {
   constructor(city, p) {
     this.p = p
     this.root = city.group(city.scene)
     this.body = city.group(this.root)
-    const g = this.body,
+    this.torso = city.group(this.body, 0, hipHeight, 0)
+    const g = city.group(this.torso, 0, -hipHeight, 0),
       id = p.style ?? p.id,
       tone = parseInt(p.color.slice(1), 16)
     const ball = (...a) => city.ball(g, ...a)
@@ -1094,14 +1126,15 @@ class Pilot {
       city.ball(elbow, pearl, 0, -0.13, 0.01, 0.101, 0.184, 0.12)
       city.ball(elbow, trim, 0, -0.24, 0.013, 0.097, 0.053, 0.112)
       city.ball(elbow, ink, 0, -0.345, 0.023, 0.087, 0.115, 0.097)
-      const leg = city.group(g, 0.143 * i, 0.835, 0),
-        knee = city.group(leg, 0, -0.366, 0)
+      const leg = city.group(this.body, 0.143 * i, hipHeight, 0),
+        knee = city.group(leg, 0, -0.366, 0),
+        boot = city.group(knee, 0, -0.359, 0)
       city.ball(leg, ink, 0, -0.163, 0, 0.127, 0.267, 0.144)
       city.ball(leg, trim, 0, -0.353, 0.05, 0.112, 0.112, 0.106)
       city.ball(knee, pearl, 0, -0.181, 0, 0.115, 0.214, 0.119)
-      city.ball(knee, ink, 0, -0.359, 0.054, 0.133, 0.11, 0.19)
-      city.ball(knee, trim, 0, -0.412, 0.067, 0.134, 0.041, 0.187)
-      this.limbs.push({ arm, elbow, leg, knee, i })
+      city.ball(boot, ink, 0, 0, 0.054, 0.133, 0.11, 0.19)
+      city.ball(boot, trim, 0, -0.053, 0.067, 0.134, 0.041, 0.187)
+      this.limbs.push({ arm, elbow, leg, knee, boot, i })
     }
     this.body.traverse((o) => {
       if (o.isMesh) o.receiveShadow = true
@@ -1126,20 +1159,49 @@ class Pilot {
     shadow.rotation.x = -Math.PI / 2
     this.stride = 0
     this.weight = 0
+    this.run = 0
   }
-  animate(dt, moving, t) {
+  animate(dt, moving, t, fast = false) {
     this.weight = T.MathUtils.damp(this.weight, moving ? 1 : 0, 14, dt)
-    this.stride += dt * 11 * this.weight
-    const step = this.weight * Math.sin(this.stride)
-    for (const { arm, elbow, leg, knee, i } of this.limbs) {
-      leg.rotation.x = 0.16 * this.weight + i * step * 0.71
-      knee.rotation.x = -Math.max(0, i * Math.cos(this.stride)) * 0.88 * this.weight
-      arm.rotation.x = -i * step * 0.64
-      elbow.rotation.x = 0.17 + this.weight * 0.52
-      arm.rotation.z = i * (0.11 + Math.abs(step) * 0.086)
+    this.run = T.MathUtils.damp(this.run, moving && fast ? 1 : 0, 12, dt)
+    const { weight, run } = this
+    // Two steps per stride, 120 steps/min walking and 160 running.
+    this.stride = (this.stride + dt * weight * (1 + run / 3)) % 1
+    const cycle = TAU * this.stride
+    const breath = Math.sin(2 * t + this.p.id)
+    this.torso.position.y = hipHeight + (1 - weight) * 0.012 * breath
+    this.torso.rotation.x = weight * (0.04 + 0.1 * run)
+    this.torso.rotation.y = weight * (0.09 + 0.06 * run) * Math.cos(cycle)
+    this.cloak.rotation.x = weight * (0.28 + 0.3 * run + 0.06 * Math.cos(2 * cycle)) + 0.047 * breath
+    let floor = Infinity
+    for (const { arm, elbow, leg, knee, boot, i } of this.limbs) {
+      const phase = (this.stride + (i > 0 ? 0.5 : 0)) % 1
+      const angle = (walk, sprint) =>
+        weight *
+        T.MathUtils.DEG2RAD *
+        T.MathUtils.lerp(strideAngle(walk, phase), strideAngle(sprint, phase), run)
+      leg.rotation.x = -angle(walkCycle.hip, runCycle.hip)
+      knee.rotation.x = angle(walkCycle.knee, runCycle.knee)
+      const shin = leg.rotation.x + knee.rotation.x
+      const pitch = -angle(walkCycle.boot, runCycle.boot)
+      boot.rotation.x = pitch - shin
+      const swing = -i * Math.cos(cycle + 0.35 * run)
+      arm.rotation.x = weight * (0.08 + (0.36 + 0.22 * run) * swing)
+      arm.rotation.z = i * (0.11 + weight * 0.09)
+      elbow.rotation.x = -0.17 - weight * (0.25 + run - 0.18 * swing)
+
+      // Find the lowest point of the two rotated ellipsoids forming each boot.
+      const ankle =
+        leg.position.y + knee.position.y * Math.cos(leg.rotation.x) + boot.position.y * Math.cos(shin)
+      const c = Math.cos(pitch)
+      const s = Math.sin(pitch)
+      for (const { position, scale } of boot.children) {
+        const bottom = ankle + c * position.y - s * position.z - Math.hypot(c * scale.y, s * scale.z)
+        floor = Math.min(floor, bottom)
+      }
     }
-    this.cloak.rotation.x = 0.22 * this.weight + 0.047 * Math.sin(2 * t + this.p.id)
-    this.body.position.y = 0.036 * Math.abs(step) + 0.012 * Math.sin(2 * t + this.p.id)
+    const flight = Math.max(0, Math.cos(2 * cycle + 0.9))
+    this.body.position.y = 0.01 - floor + 0.1 * weight * run * flight ** 2
   }
 }
 
@@ -1231,8 +1293,9 @@ export class View {
       }
     }
     const v = at(input.x, 0, input.z).applyAxisAngle(at(0, 1, 0), this.yaw)
-    const moving = v.lengthSq() > 0.001
-    if (moving) {
+    const startX = this.pos.x
+    const startZ = this.pos.z
+    if (v.lengthSq() > 0.001) {
       v.normalize().multiplyScalar((input.fast ? 11 : 6.2) * dt * (input.trail ? 2 : 1))
       if (!this.canMove(v.x, v.z)) {
         this.canMove(v.x, 0)
@@ -1241,7 +1304,8 @@ export class View {
       this.player.body.rotation.y = Math.atan2(v.x, v.z)
     }
     this.player.root.visible = !this.first
-    this.player.animate(dt, moving, t)
+    const moving = this.pos.x !== startX || this.pos.z !== startZ
+    this.player.animate(dt, moving, t, input.fast)
     this.footsteps(this.player, input.trail, moving, t)
     if (this.messenger.root.visible) this.messenger.animate(dt, false, t)
     for (const actor of this.pilots.slice(1)) {

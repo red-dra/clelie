@@ -53,7 +53,7 @@ async function post(command, endpoint, signal) {
     signal: ['talk', 'character', 'design'].includes(command.op)
       ? signal
       : AbortSignal.timeout(
-          command.op === 'chatgpt' ? 470000 : command.op === 'share' ? 36000 : 8000,
+          command.op === 'chatgpt' ? 470000 : command.op === 'share' ? 36000 : command.op === 'deepseek' ? 16000 : 8000,
         ),
   })
   if (!response.ok) throw new Error('World server disconnected')
@@ -582,6 +582,58 @@ class ModelActivity {
   }
 }
 
+const reviewLabels = {
+  pending: 'Awaiting GitHub',
+  open: 'In review',
+  approved: 'Approved',
+  changes_requested: 'Changes requested',
+  closed: 'Closed without merge',
+  merged: 'Merged',
+}
+
+function pullLink(number, review) {
+  const link = document.createElement('a')
+  link.className = 'taskPR'
+  link.href = 'https://github.com/red-dra/clelie/pull/' + number
+  link.target = '_blank'
+  link.rel = 'noopener noreferrer'
+  const label = reviewLabels[review?.decision]
+  link.textContent = 'PR #' + number + (label ? ' · ' + label : '') + ' ↗'
+  return link
+}
+
+function renderContributions({ pulls = {}, points = {}, offline } = {}) {
+  const panel = $('contributions')
+  const history = Object.entries(pulls).reverse()
+  panel.hidden = !history.length
+  if (panel.hidden) return
+  const merged = history.filter(([, p]) => p.review.decision === 'merged').length
+  panel.querySelector('summary').textContent =
+    'Author points · ' + merged + ' merged' + (offline ? ' · GitHub sync incomplete' : '')
+  const name = (id) => window.isles.characters?.actor(id)?.name || id
+  const scores = Object.entries(points).sort(([a, x], [b, y]) => y - x || name(a).localeCompare(name(b)))
+  panel.querySelector('ol').replaceChildren(
+    ...scores.map(([id, total]) => {
+      const row = document.createElement('li')
+      row.title = id
+      row.textContent = name(id) + ' · ' + total + (total === 1 ? ' point' : ' points')
+      return row
+    }),
+  )
+  panel.querySelector('section').replaceChildren(
+    ...history.map(([number, { authors, review }]) => {
+      const row = document.createElement('div')
+      row.append(pullLink(number, review), authors.map(name).join(', '))
+      if (review.note) {
+        const note = document.createElement('p')
+        note.textContent = review.note
+        row.append(note)
+      }
+      return row
+    }),
+  )
+}
+
 // The private host and the hosted browser game use the same board and output UI.
 export class TaskBoard {
   constructor(ui) {
@@ -695,6 +747,11 @@ export class TaskBoard {
             <div role="status" id="feedback"></div>
             ${this.local ? '<p id="storageNote">' + (this.local.temporary ? 'Saving unavailable. Tasks last until reload.' : 'Tasks and latest answers stay in this browser profile, even after sign-out. Archive removes them.') + '</p>' : ''}
             </div><div id="queuePanel"><h3>Queue &amp; results</h3>
+              <details id="contributions" hidden>
+                <summary></summary>
+                <p>Each author earns one point per merged PR. Independent review earns no points.</p>
+                <ol></ol><section aria-label="Pull request history"></section>
+              </details>
               <details id="taskLog" hidden><summary>Pass activity</summary><ol></ol></details>
               <div id="tasks"></div></div></div>`,
     )
@@ -839,9 +896,10 @@ export class TaskBoard {
     $('skipTaskModel').hidden = !b.current_call
     $('skipTaskModel').onclick = () => this.sync({ op: 'skip_model', call: b.current_call })
     $('runState').textContent = [label, hint].filter(Boolean).join(' · ')
-    const signature = JSON.stringify([b.items, b.active, b.running, b.other_worker, count])
+    const signature = JSON.stringify([b.items, b.active, b.running, b.other_worker, count, b.contributions])
     if (signature === this.rendered) return
     this.rendered = signature
+    renderContributions(b.contributions)
     const expanded = new Set(
       [...$('tasks').querySelectorAll('details[open]')].map((el) => el.dataset.id),
     )
@@ -864,13 +922,7 @@ export class TaskBoard {
       row.append(summary, title)
       this.workspace.controls(row, item)
       for (const number of (item.pulls || []).slice().reverse()) {
-        const link = document.createElement('a')
-        link.className = 'taskPR'
-        link.href = 'https://github.com/red-dra/clelie/pull/' + number
-        link.target = '_blank'
-        link.rel = 'noopener noreferrer'
-        link.textContent = 'PR #' + number + ' ↗'
-        row.append(link)
+        row.append(pullLink(number, b.contributions?.pulls[number]?.review))
       }
       if (item.result) {
         const detail = document.createElement('details')
