@@ -10,6 +10,7 @@ mod models;
 use models::Owner;
 mod room;
 mod share;
+mod task_context;
 mod worker;
 
 use crate::{live_world, CardRegistry};
@@ -377,6 +378,7 @@ impl App {
             "current_call":runner.current_call(),
             "access":runner.access, "public_prs_supported":true, "log":runner.log,
             "crew_commands_supported":crew_tools::commands_supported(),
+            "task_references_supported":true,
             "running": runner.enabled, "active": runner.active,
             "remaining": runner.remaining, "message": runner.message,
         }))

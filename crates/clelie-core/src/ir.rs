@@ -16,6 +16,7 @@ pub enum CanonicalTool {
     RunCommand,
     /// Isolated crew session tools. Never imply a host shell grant.
     WorkspaceCommand,
+    ReadTask,
     WebSearch,
     WebFetch,
     EvalCode,
@@ -36,6 +37,7 @@ impl CanonicalTool {
             CanonicalTool::WriteFile | CanonicalTool::EditFile => "fs:write".to_string(),
             CanonicalTool::ListFiles => "fs:list".to_string(),
             CanonicalTool::RunCommand => "exec:shell".to_string(),
+            CanonicalTool::ReadTask => "tasks:read".to_string(),
             CanonicalTool::WorkspaceCommand => "exec:workspace".to_string(),
             CanonicalTool::WebSearch | CanonicalTool::WebFetch => "web:read".to_string(),
             CanonicalTool::EvalCode => "exec:sandbox_code".to_string(),

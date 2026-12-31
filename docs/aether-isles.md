@@ -117,9 +117,18 @@ public HTTPS pages. [Exa](https://exa.ai/mcp) receives search terms and page
 URLs. Leave private details out of lookups. Crew chat has these tools too.
 
 The crew can inspect and edit a temporary copy of committed project sources.
-On a supported Mac the lead model can run sandboxed commands there, including
+On a supported Mac each contributor can run sandboxed commands there, including
 Node tests. The copy has no Git credentials, network access or uncommitted
 work. It disappears when the request ends.
+
+To refer to an earlier task, choose **Follow up** on a one-time result or
+write “Continue Tasks 7 and 8” in the task or a private crew message. The host
+shares matching records with participating models. Only the current task and
+up to eight named, unarchived tasks are available to the task lookup tool.
+It can return the goal, brief, latest result, pass count, status, PR numbers
+and delivery receipt. A one-time answer without a PR is labeled **answered ·
+no PR**. Follow up prepares an editable request and leaves your access choice
+alone.
 
 Choose **Auto · Research & open public PRs** to allow the crew to publish
 to GitHub for the whole run. Keep sensitive tasks out of that run.

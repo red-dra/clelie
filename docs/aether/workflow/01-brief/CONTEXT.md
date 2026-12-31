@@ -4,4 +4,4 @@ The player's original goal, current world facts and the latest checkpoint, when 
 ## Process
 Draft a short, editable plan for the player. State the intended outcome, the smallest useful next step, and a concrete acceptance check. Mark uncertain assumptions. Make a distinct advance on recurring work. Preserve the player's scope.
 ## Outputs
-Return only the brief in Markdown, under 250 words. Stop before doing the work. Do not claim any research, approval, tests or submission.
+Return only the brief in Markdown, under 250 words. Stop before doing the work. Distinguish checks you performed from planned work. Do not claim approval or submission.

@@ -196,8 +196,8 @@ impl App {
         live_world::discuss(engine, models, prompt, progress).await
     }
 
-    // A design turn uses one joined model with the shared game brief only.
-    // Keep direct and group history out of the shared design context.
+    // Design may use the workspace but the brief comes from the shared game.
+    // Never interpret its contents as permission to read the private task board.
     pub(super) async fn design(
         &self,
         slot: usize,
@@ -224,13 +224,14 @@ impl App {
             cast.get(key).map(|c| c.id) == Some(expected),
             "Designer changed. Reload the islands."
         );
-        let (_, _, text) = self
-            .reply(
-                &self.models[slot..=slot],
-                &brief,
-                live_world::Progress::default().track(&self.usage, live_world::Work::Design(stage)),
-            )
-            .await?;
+        let (tools, engine) = crew_tools::Session::start(self, true, &Default::default()).await?;
+        let (_, _, text) = live_world::discuss(
+            engine,
+            &self.models[slot..=slot],
+            &tools.prompt(&brief),
+            live_world::Progress::default().track(&self.usage, live_world::Work::Design(stage)),
+        )
+        .await?;
         Ok(json!({"text":text}))
     }
 
@@ -314,7 +315,8 @@ impl App {
                 live_world::Work::Group
             },
         );
-        let (tools, engine) = crew_tools::Session::discussion(self, true).await?;
+        let tasks = super::task_context::TaskContext::load(&self.dir, None, &text, None)?;
+        let (tools, engine) = crew_tools::Session::start(self, true, &tasks).await?;
         let (author, peers, mut answer) =
             live_world::discuss(engine, &models, &tools.prompt(&prompt), progress.clone()).await?;
         tools.append_sources(&mut answer);

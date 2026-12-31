@@ -5,13 +5,19 @@ This is the map of the task stages. The game host owns the queue, model selectio
 ## How to use it
 
 1. Open **Tasks** with **T**. Add a one-time or permanent task. To steer the work before delivery, check **Review a brief before work starts**. Leave it off to use the ordinary flow.
-2. Start the worker. A brief uses one run slot and an extra crew round, which can cost money. It makes no GitHub calls. A waiting brief leaves the queue available to other tasks. The worker stops if the brief is the only work left.
+2. Start the worker. A brief uses one run slot and an extra crew round, which can cost money. It cannot publish changes. In Research and Auto, brief authors can use project tools and public web sources. A waiting brief leaves the queue available to other tasks. The worker stops if the brief is the only work left.
 3. Select **Review brief** to see the formatted direction and acceptance check. Use **Edit Markdown** to revise it and **Preview** to check the result. Choose **Approve & queue**. **Queue a new brief** requests a new planning round. A running worker can take queued work immediately. Otherwise choose the desired access and run budget.
 4. For permanent work, **Reuse this brief for future passes** keeps the same direction until you edit or replace it. Leave it unchecked for a fresh review each cycle. **Edit brief** can correct a saved direction without paying for a new plan.
 5. After completion, open **Work files**, select a pass, then select a stage. **Delivery** shows the final Markdown and links to any verified PR and its commits. Approving a brief never approves or merges a PR.
 6. On a linked Mac host in **Auto**, the crew can choose a game change or a written report for either task type. After an independent model approves the final revision, the worker commits it and opens a ready PR automatically. **View output** and **Delivery** show verified links. Use **Research** or **Answers** to keep work off GitHub.
 
 For example, give the crew a goal of improving dawn visibility. In the brief, specify that the player should see the next bridge from Port Helix and still distinguish the path at night. Inspect the research links, compare revisions, and check the reviewer's finding against those two conditions. A smoke test alone cannot judge visibility.
+
+## Continuing a task
+
+Select **Follow up** on an earlier one-time result to prepare an assignment, or name the original tasks directly. For example, “Continue Tasks 7 and 8” includes both goals and prior deliveries. Local task numbers are distinct from GitHub PR numbers. A PR mention alone does not expose private task data.
+
+In a linked checkout, the host supplies a snapshot of the referenced records to brief writers, planners, editors, independent reviewers and answer contributors. In Research and Auto, `read_task` returns the current task or one of the first eight tasks specifically named by the player in the task or approved brief. A model can page through the full goal, brief or previous result. Archived tasks are excluded. Treat previous answers as proposals until a receipt verifies publication. An answer without a PR ends a one-time pass and leaves a follow-up available.
 
 ## Stage map
 

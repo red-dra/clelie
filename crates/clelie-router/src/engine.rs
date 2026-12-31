@@ -148,6 +148,9 @@ fn run_blocking_in_place<R>(f: impl FnOnce() -> R) -> R {
 /// and the world journal are never used to service these requests.
 #[async_trait::async_trait]
 pub trait WorldTools: Send + Sync {
+    /// Build an independent copy before an invited model can make edits.
+    async fn fork(&self) -> Option<(PathBuf, Arc<dyn WorldTools>)>;
+
     async fn execute(
         &self,
         call: clelie_core::capability::AuthorizedToolCall<'_>,
@@ -210,7 +213,7 @@ impl PolymorphicInnerLoop {
     pub fn with_world_tools(mut self, tools: Arc<dyn WorldTools>) -> Self {
         use CanonicalTool::*;
         self.canonical_tools = vec![
-            WebSearch, WebFetch, ListFiles, ReadFile, WorkspaceCommand, WriteFile, EditFile,
+            ReadTask, WebSearch, WebFetch, ListFiles, ReadFile, WorkspaceCommand, WriteFile, EditFile,
         ];
         self.world_tools = Some(tools);
         self
@@ -468,7 +471,7 @@ impl PolymorphicInnerLoop {
         };
         let mut active = Speaker::new(active_card, &prior_history, task, notes);
         let inspection = self.capabilities.attenuate(
-            ["fs:list", "fs:read", "web:read"]
+            ["fs:list", "fs:read", "web:read", "tasks:read"]
                 .into_iter()
                 .filter(|cap| self.capabilities.is_granted(cap))
         ).map_err(|e| RouterError::SecurityPolicy(e.to_string()))?;
@@ -712,6 +715,7 @@ impl PolymorphicInnerLoop {
                         break;
                     }
                     let canonical = match (self.world_tools.is_some(), call.tool_name.as_str()) {
+                        (true, "read_task") => Some(CanonicalTool::ReadTask),
                         (true, "web_search") => Some(CanonicalTool::WebSearch),
                         (true, "web_fetch") => Some(CanonicalTool::WebFetch),
                         (true, "run_command") => Some(CanonicalTool::WorkspaceCommand),
@@ -745,7 +749,8 @@ impl PolymorphicInnerLoop {
                     let result = match (&self.world_tools, &canonical) {
                         (
                             Some(tools),
-                            CanonicalTool::WorkspaceCommand
+                            CanonicalTool::ReadTask
+                            | CanonicalTool::WorkspaceCommand
                             | CanonicalTool::WebSearch
                             | CanonicalTool::WebFetch,
                         ) => tools.execute(auth_proof).await,

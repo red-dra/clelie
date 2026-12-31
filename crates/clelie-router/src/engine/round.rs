@@ -1,10 +1,54 @@
-//! The independent turns have no tools or environment snapshot. One speaker
-//! receives their public observations, then ordinary discussion rules apply.
+//! Linked crew contributors get independent workspaces and tool loops.
+//! Only their public findings go to the presenter. Other discussions keep
+//! the original single-turn contributions without tools or environment.
 use super::*;
 use clelie_providers::traits::CompletionResponse;
 use tokio::task::JoinSet;
 
+// Parallel streams must not overwrite the presenter's live answer.
+struct ContributionSink(Arc<dyn EventSink>);
+impl EventSink for ContributionSink {
+    fn on_event(&self, event: &TraceEvent) {
+        if !matches!(
+            event,
+            TraceEvent::RunStarted { .. } | TraceEvent::RunFinished { .. }
+        ) {
+            self.0.on_event(event);
+        }
+    }
+}
+
 impl PolymorphicInnerLoop {
+    // Box the participant loop because it reuses the regular router. An
+    // empty discussion has no invited crew, so this cannot invite recursively.
+    fn contribution(
+        mut self,
+        id: String,
+        task: String,
+        history: Vec<Message>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send>> {
+        Box::pin(async move {
+            let (dir, tools) = self.world_tools.as_ref()?.fork().await?;
+            self.workspace_root = dir;
+            self.world_tools = Some(tools);
+            self.max_turns = Some(6);
+            self.event_sink = self
+                .event_sink
+                .take()
+                .map(|s| Arc::new(ContributionSink(s)) as Arc<dyn EventSink>);
+            let mut session = SessionMemory {
+                messages: history,
+                active_taint: None,
+            };
+            let prompt = format!("Contribute your own verified findings to the presenter. Use the offered tools as needed. Your private scratch edits are not shared. Describe the exact changes and checks in your public contribution. Do not claim publication.\n{task}");
+            let out = self
+                .run_with_session(&id, &mut session, &prompt, &SensorSuite::new())
+                .await
+                .ok()?;
+            (out.success && !out.final_response.trim().is_empty()).then_some(out.final_response)
+        })
+    }
+
     pub(super) async fn request_turn(
         &self,
         card: &HarnessCard,
@@ -55,6 +99,32 @@ impl PolymorphicInnerLoop {
             return Err(RouterError::SecurityPolicy(
                 "The turn limit needs at least one turn per selected model.".into(),
             ));
+        }
+        if self.world_tools.is_some() {
+            let mut peers = JoinSet::new();
+            for (index, card) in discussion.invited.iter().enumerate() {
+                let run =
+                    self.clone()
+                        .contribution(card.id.clone(), task.to_owned(), history.to_vec());
+                peers.spawn(async move { (index, run.await) });
+            }
+            while let Some(job) = peers.join_next().await {
+                let (index, reply) = job.map_err(|_| {
+                    RouterError::SecurityPolicy("A crew contribution stopped unexpectedly.".into())
+                })?;
+                if self.is_cancelled() {
+                    return Ok(());
+                }
+                let card = discussion.invited[index];
+                discussion.contribute(
+                    tracer,
+                    index + 1,
+                    &card.id,
+                    &presenter.id,
+                    reply.as_deref(),
+                )?;
+            }
+            return Ok(());
         }
         let mut jobs = JoinSet::new();
         for (index, card) in discussion.invited.iter().enumerate() {

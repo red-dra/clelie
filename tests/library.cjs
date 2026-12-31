@@ -102,14 +102,24 @@ exports.verify = async (browser, host, d, requests, releaseReview) => {
       await page.getAttribute('#tasks .taskPR', 'href'),
       'https://github.com/red-dra/clelie/pull/78',
     )
-    assert.match(await page.textContent('#tasks small'), /one-time · done · 1 pass/)
+    assert.match(await page.textContent('#tasks small'), /one-time · PR opened · 1 pass/)
     await page.locator('#tasks .taskPR').filter({ hasText: 'Merged' }).waitFor()
+    await page.getByRole('button', { name: 'Follow up' }).first().click()
+    assert.match(await page.inputValue('#taskText'), /Continue Task #1/)
+    assert.equal(await page.inputValue('#taskAccess'), 'public_auto')
+    await page.fill('#taskText', '')
     await page.click('#contributions summary')
     assert.match(await page.innerText('#contributions summary'), /1 merged/)
     assert.equal(await page.locator('#contributions li').count(), 1)
     assert.match(await page.innerText('#contributions ol'), /1 point$/)
     await page.click('#contributions summary')
     assert(requests.some((r) => r.includes('Propose a JavaScript') && r.includes('evolution.js')))
+    for (const stage of ['Choose how to complete', 'Propose a JavaScript', 'Adversarially review']) {
+      const request = JSON.parse(requests.find((r) => r.includes(stage)))
+      const names = request.tools.map((t) => t.function.name)
+      assert(names.includes('read_task') && names.includes('web_search') && names.includes('write_file'), stage)
+      if (process.platform === 'darwin') assert(names.includes('run_command'), stage)
+    }
     await page.click('#tasks details summary')
     assert.match(await page.innerText('#tasks details'), /Independent review/)
     assert.match(await page.innerText('#tasks details'), /Adjust dawn fog for the islands/)
@@ -170,7 +180,7 @@ exports.verify = async (browser, host, d, requests, releaseReview) => {
     await priority.waitFor()
     await page.click('#skipTaskModel')
     await priority.locator('details').waitFor({ state: 'attached' })
-    assert.match(await priority.textContent(), /one-time · done · 1 pass/)
+    assert.match(await priority.textContent(), /one-time · answered · no PR · 1 pass/)
     assert.match(await standing.textContent(), /permanent · worker off · 0 passes/)
     await standing.locator('[data-action=archive]').click()
     await standing.waitFor({ state: 'detached' })
@@ -232,6 +242,10 @@ exports.verify = async (browser, host, d, requests, releaseReview) => {
       requests.slice(before).every((raw) => raw.includes('Crew brief') && !raw.includes('catalog')),
     )
     assert(requests.slice(before).every((raw) => raw.includes('rotated island hint')))
+    for (const raw of requests.slice(before)) {
+      const names = JSON.parse(raw).tools.map((t) => t.function.name)
+      assert(names.includes('read_task') && names.includes('read_file') && names.includes('web_search'))
+    }
     await open()
     await review.click()
     await page.waitForSelector('#approveBrief:visible')

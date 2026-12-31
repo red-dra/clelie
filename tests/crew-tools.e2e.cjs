@@ -24,13 +24,33 @@ async function check() {
   ]
   const replies = []
   let offered, answers, plan
+  const rounds = []
   const mock = http.createServer(async (req, res) => {
     let data = ''
     for await (const part of req) data += part
     const { messages, tools = [] } = JSON.parse(data)
     const names = tools.map((t) => t.function.name)
     let delta
-    if (data.includes('Choose how to complete the assigned task')) {
+    if (data.includes('cross-task fixture')) {
+      const role = data.includes('Choose how to complete the assigned task') ? 'planner'
+        : data.includes('Contribute your own verified findings') ? 'peer' : 'presenter'
+      const seen = messages.filter((m) => m.role === 'tool').map((m) => m.content)
+      const steps = [
+        ['read_task', { id: 1 }],
+        ['read_task', { id: 2 }],
+        ['read_file', { path: marker }],
+        ['write_file', { path: marker, content: role }],
+      ]
+      const step = steps[seen.length]
+      if (step) {
+        if (!seen.length) rounds.push({ role, names, data })
+        delta = { tool_calls: [{ index: 0, id: 'scope' + seen.length, type: 'function',
+          function: { name: step[0], arguments: JSON.stringify(step[1]) } }] }
+      } else {
+        rounds.find((r) => r.role === role).seen = seen
+        delta = { content: role === 'planner' ? '{"action":"answer"}' : role + ' checked task 1' }
+      }
+    } else if (data.includes('Choose how to complete the assigned task')) {
       plan = names
       delta = { content: JSON.stringify(data.includes('public page fixture')
         ? { action: 'research', reads: [{ url: 'https://doc.rust-lang.org/cargo/commands/cargo-test.html' }] }
@@ -61,6 +81,8 @@ async function check() {
   fs.writeFileSync(dir + '/cards/test.toml', fs.readFileSync('cards/gpt.toml', 'utf8')
     .replace('https://api.openai.com', 'http://127.0.0.1:' + mock.address().port)
     .replaceAll('gpt-5', 'test'))
+  fs.writeFileSync(dir + '/cards/test2.toml',
+    fs.readFileSync(dir + '/cards/test.toml', 'utf8').replaceAll('"test"', '"test2"'))
   const host = spawn(process.env.CLELIE_BIN || 'target/debug/clelie', [
     '--cards-dir', dir + '/cards', '--traces-dir', dir + '/traces',
     'world', 'explore', '--state-dir', dir + '/world', '--model', 'test',
@@ -88,7 +110,7 @@ async function check() {
       return JSON.stringify(b)
     }
     const result = await run('research', 'workspace fixture')
-    assert.deepEqual(plan, [])
+    assert(plan.includes('read_task') && plan.includes('read_file'))
     for (const name of ['web_search', 'web_fetch', 'list_files', 'read_file', 'write_file'])
       assert(offered?.includes(name), JSON.stringify(offered))
     assert.equal(offered.includes('run_command'), mac)
@@ -110,6 +132,23 @@ async function check() {
     assert.match(result, /workspace response/)
     await run('answers', 'plain fixture')
     assert.deepEqual(answers, [])
+    await board('select_models', { ids: ['test', 'test2'], previous: ['test'] })
+    const joined = await run('research', 'cross-task fixture. Continue Task 1.')
+    assert.deepEqual(rounds.map((r) => r.role), ['planner', 'peer', 'presenter'])
+    for (const { role, names, data, seen } of rounds) {
+      assert(!data.includes('Only conversation is available'), role)
+      assert(!data.includes('No tools are available on this turn'), role)
+      assert(data.includes('workspace response'), role)
+      for (const tool of ['read_task', 'read_file', 'write_file', 'web_search', 'web_fetch'])
+        assert(names.includes(tool), role + ' missing ' + tool)
+      assert.equal(names.includes('run_command'), mac)
+      assert.match(seen[0], /workspace response/)
+      assert.match(seen[1], /No such task/)
+      assert.doesNotMatch(seen[2], /hello snapshot|planner|presenter|peer/)
+      assert.match(seen[3], /wrote|written|success/i)
+    }
+    assert(joined.includes('presenter checked task 1'))
+    assert(!fs.existsSync(marker))
     console.log('Crew tools passed', { mac, live })
   } finally {
     host.kill()

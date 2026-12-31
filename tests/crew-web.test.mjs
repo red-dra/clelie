@@ -88,3 +88,16 @@ test('failed requests carry a visible warning and no invented source', async () 
   assert.deepEqual(result.citations, [])
   assert.equal(result.research[0].unavailable, true)
 })
+
+test('a native planner lookup survives the answer handoff with source receipts', async () => {
+  const result = {title:'Cargo', url:page, excerpt:'An observation.'}
+  const task = await runTask({text:'Look this up', access:'research', models:['one'], passes:0}, {
+    send: async () => ({
+      text: '{"action":"answer"}',
+      evidence: [{result}, {result}],
+    }),
+    status: () => {},
+  })
+  assert.deepEqual(task.research, [{key:'web', results:[result]}])
+  assert.deepEqual(task.artifacts.research.sources, [citation(result)])
+})
