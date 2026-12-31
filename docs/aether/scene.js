@@ -1280,8 +1280,15 @@ export class View {
     this.pitch = T.MathUtils.clamp(this.pitch + y * 0.004, -0.43, 0.91)
   }
   canMove(x, z) {
-    const next = this.pos.clone().add(at(x, 0, z))
-    if (!this.city.allowed(next)) return false
+    const distance = Math.hypot(x, z)
+    if (!Number.isFinite(distance)) return false
+    const steps = Math.max(1, Math.ceil(distance / 0.2))
+    const next = this.pos.clone()
+    // Check intermediate positions without partially committing a rejected move.
+    for (let i = 1; i <= steps; i++) {
+      next.set(this.pos.x + x * (i / steps), this.pos.y, this.pos.z + z * (i / steps))
+      if (!this.city.allowed(next)) return false
+    }
     this.pos.copy(next)
     return true
   }
