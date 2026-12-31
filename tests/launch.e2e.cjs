@@ -1,4 +1,4 @@
-// Run from the private repository root with Playwright and Chrome.
+// Run from the repository root with Playwright and Chrome.
 const { chromium } = require('playwright')
 const assert = require('node:assert/strict')
 const { execFileSync } = require('node:child_process')
