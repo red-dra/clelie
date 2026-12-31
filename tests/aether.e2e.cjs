@@ -138,6 +138,24 @@ async function main() {
           { find: '0.0145', replace: '0.013 /* <em>fog</em> */' },
         ],
       })
+    // Exercise the reviewer's actual file tool, not just the JSON candidate.
+    // An unmodified HEAD here would cause a real reviewer to reject the edit.
+    if (input.includes('Improve the sky once') && input.includes('Adversarially review')) {
+      const read = messages.findLast((m) => m.role === 'tool')
+      if (!read) {
+        delete delta.content
+        delta.tool_calls = [{
+          index: 0, id: 'read_revision', type: 'function',
+          function: { name: 'read_file', arguments: JSON.stringify({
+            path: 'docs/aether/scene.js', start_line: 220, end_line: 250,
+          }) },
+        }]
+      } else {
+        assert.match(read.content, /0x00aabb/)
+        assert.match(read.content, /0\.013 .*fog/)
+        assert.doesNotMatch(read.content, /0xf0bdca/)
+      }
+    }
     if (input.includes('Write the requested Markdown report'))
       delta.content = JSON.stringify({
         markdown:
@@ -173,7 +191,7 @@ async function main() {
             completion_tokens: 20,
             prompt_tokens_details: { cached_tokens: 25 },
           },
-          choices: [{ index: 0, delta, finish_reason: askPeer ? 'tool_calls' : 'stop' }],
+          choices: [{ index: 0, delta, finish_reason: delta.tool_calls ? 'tool_calls' : 'stop' }],
         }) +
         '\n\ndata: [DONE]\n\n',
     )

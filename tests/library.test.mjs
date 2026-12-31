@@ -184,6 +184,84 @@ test('a last-resort reviewer can research but cannot edit, even if it requests i
   }
 })
 
+test('a focused PR repairs a wrong-file edit and reviews the pinned revision with a large crew', async () => {
+  const { library } = fixture({ pulls: [{ head: { repo, ref: 'crew/guidance-existing' } }] })
+  const models = Array.from({ length: 9 }, (_, i) => 'crew' + i)
+  const calls = []
+  const snapshot = selectArea('sky', main)
+  const result = await runTask(
+    { models, text: 'Improve the game, revise and submit PRs.', passes: 18, access: 'auto' },
+    {
+      library,
+      status() {},
+      guard() {},
+      publish: async ({ content }) => {
+        assert.equal(content, snapshot.source.replace('0xf0bdca', '0x00aabb'))
+        return 'https://github.com/red-dra/clelie/pull/80'
+      },
+      send: async ({ slot, planning, brief, revision }) => {
+        const input = JSON.parse(brief.split('\n').at(-1))
+        calls.push(slot)
+        if (planning) {
+          assert(!revision)
+          assert.match(input.editable.sky, /scene\.js/)
+          assert(!input.editable.guidance)
+          return { text: JSON.stringify(target) }
+        }
+        assert.equal(input.target.path, snapshot.path)
+        assert.deepEqual(revision, { base: main, area: 'sky', code: input.code })
+        if (calls.length === 2)
+          return { text: JSON.stringify({ edits: [{ find: 'export const route', replace: 'wrong file' }] }) }
+        if (calls.length === 3) {
+          assert.match(input.feedback, /did not match/)
+          assert.equal(input.code, snapshot.code)
+          return { text: JSON.stringify({ edits: [{ find: '0xf0bdca', replace: '0x00aabb' }] }) }
+        }
+        assert.equal(input.code, snapshot.code.replace('0xf0bdca', '0x00aabb'))
+        return { text: '{"approve":true,"finding":"Checked fog color"}' }
+      },
+    },
+  )
+  assert.deepEqual(calls, [1, 1, 1, 0])
+  assert.equal(result.action, 'published')
+  assert.deepEqual(result.authors, ['crew1'])
+  assert.equal(result.reviewer, 'crew0')
+  assert.equal(result.artifacts.edits.length, 1)
+})
+
+test('a focused PR never publishes a second mismatch or an unresolved review', async () => {
+  for (const invalid of [true, false]) {
+    const { library } = fixture()
+    let edits = 0
+    let reviews = 0
+    let writes = 0
+    await assert.rejects(runTask(
+      { models: ['reader', 'writer'], text: 'Improve the sky and open a PR.', passes: 0, access: 'auto' },
+      {
+        library,
+        status() {},
+        guard() {},
+        publish: async () => { writes++ },
+        send: async ({ slot, planning, revision }) => {
+          if (planning) return { text: JSON.stringify(target) }
+          if (!slot) {
+            reviews++
+            return { text: '{"approve":false,"finding":"Check bridge visibility."}' }
+          }
+          edits++
+          const find = invalid ? 'missing in this section' : edits === 1 ? '0xf0bdca' : '0xaa00ee'
+          if (!invalid) assert(revision.code.includes(find))
+          const replace = edits === 1 ? '0xaa00ee' : '0x112233'
+          return { text: JSON.stringify({ edits: [{ find, replace }] }) }
+        },
+      },
+    ), invalid ? /no valid edit/i : /unresolved/i)
+    assert.equal(edits, 2)
+    assert.equal(reviews, invalid ? 0 : 2)
+    assert.equal(writes, 0)
+  }
+})
+
 test('focus text is normalized before edits, review, artifacts and a verified PR receipt', async () => {
   const { library } = fixture()
   const raw = 'Improve\r\nfog\u000b\u001b\u007f\u0085\ud800\rin daylight'

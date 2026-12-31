@@ -123,6 +123,8 @@ exports.verify = async (browser, host, d, requests, releaseReview) => {
     assert.match(await page.innerText('#contributions ol'), /1 point$/)
     await page.click('#contributions summary')
     assert(requests.some((r) => r.includes('Propose a JavaScript') && r.includes('evolution.js')))
+    assert(requests.some((raw) => JSON.parse(raw).messages.some((m) =>
+      m.role === 'tool' && m.tool_call_id === 'read_revision' && m.content.includes('0x00aabb'))))
     for (const stage of ['Choose how to complete', 'Propose a JavaScript', 'Adversarially review']) {
       const request = JSON.parse(requests.find((r) => r.includes(stage)))
       const names = request.tools.map((t) => t.function.name)

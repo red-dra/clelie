@@ -75,6 +75,7 @@ export class Improvement extends ProposalRound {
 
   prepare(snapshot, focus) {
     this.status(snapshot.name + ' · ' + focus)
+    this.snapshot = snapshot
     this.area = snapshot.area
     this.original = snapshot.code
     // Reject a broken edit before it can poison a later teammate's input.

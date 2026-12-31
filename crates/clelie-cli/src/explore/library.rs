@@ -60,6 +60,7 @@ enum Message {
         brief: String,
         #[serde(default)]
         planning: bool,
+        revision: Option<crew_tools::Revision>,
     },
     Guard,
     Failed {
@@ -262,6 +263,7 @@ async fn consult(
                 slot,
                 brief,
                 planning,
+                revision,
             } => {
                 calls += 1;
                 ensure!(
@@ -278,7 +280,12 @@ async fn consult(
                 };
                 let progress = live_world::Progress::default()
                     .track(&app.usage, live_world::Work::Design(stage));
-                let (tools, engine) = crew_tools::Session::start(app, true, tasks).await?;
+                ensure!(revision.is_none() || (access.automatic() && !planning), "Unexpected revision.");
+                let (tools, engine) =
+                    crew_tools::Session::with_revision(app, true, tasks, revision).await?;
+                // This is one role per request. Adding crew members must not
+                // expand each person's inspection budget.
+                let engine = engine.with_max_turns(if planning { 6 } else { 10 });
                 let scope = if planning && !access.automatic() {
                     "Research access. Inspect sources and answer. No PR publication is enabled for this run."
                 } else if planning {

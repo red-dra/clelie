@@ -48,6 +48,8 @@ export function section(source, area) {
   return source.slice(start, stop)
 }
 
+export class EditMatchError extends Error {}
+
 export function revise(source, edits) {
   if (!Array.isArray(edits) || !edits.length || edits.length > 8) throw Error('Expected 1–8 edits.')
   for (const edit of edits) {
@@ -63,7 +65,7 @@ export function revise(source, edits) {
       throw Error('Malformed source edit.')
     const start = source.indexOf(edit.find)
     if (start < 0 || source.lastIndexOf(edit.find) !== start)
-      throw Error('Edit has no unique match.')
+      throw new EditMatchError('Edit has no unique match.')
     source = source.slice(0, start) + edit.replace + source.slice(start + edit.find.length)
     if (source.length > sectionLimit) throw Error('Split this change into smaller proposals.')
   }
@@ -113,6 +115,21 @@ export class ProposalRound {
       research: this.research,
     }
     const context = { ...inputs, goal: this.goal, area: areas[this.area]?.[0], ...payload }
+    // The host can only publish this exact section. Evidence from another
+    // file, a previous pass or an unmodified checkout is never the candidate.
+    let revision
+    if (this.snapshot && typeof payload.code === 'string') {
+      const { path, area, base } = this.snapshot
+      const [, , start, end] = areas[area]
+      context.target = { path, area, start, endExclusive: end || 'end of file' }
+      revision = { base, area, code: payload.code }
+      instruction += ' The code field is the exact current section of ' + path +
+        '. It overrides all excerpts and checkout files. Only this section can change. ' +
+        (stage === '03-edit'
+          ? 'Copy each find literally and uniquely from code. Never include other files or tests in edits. Scratch changes alone cannot be published.'
+          : 'Judge the supplied code as written, including the proposed edits. A checkout without those edits is not evidence they are missing.') +
+        ' Use tools only for missing evidence. Stop as soon as you can return the required JSON.'
+    }
     const message = () => instruction + '\n' + JSON.stringify(context)
     const encoder = new TextEncoder()
     const oversized = (text) => encoder.encode(text).length > 20000
@@ -142,6 +159,7 @@ export class ProposalRound {
       slot: person.id - 1,
       expected: person.characterId,
       brief,
+      ...(revision && this.workspace ? { revision } : {}),
       ...(this.workspace ? { planning: stage === '02-research' } : {}),
     })
     if (this.cancelled()) throw Error('Stopped.')
@@ -240,11 +258,12 @@ export class ProposalRound {
     const editors = joined.filter((p) => p !== primary && !this.failed.has(p))
     if (!editors.length)
       throw Object.assign(Error('Meet another model to review the change.'), { unavailable: true })
-    // In Studio the planner is the independent backup. Let them edit only
-    // if the other writers could not produce any change.
-    const ordered = this.planner
-      ? [...editors.filter((p) => p !== this.planner), this.planner]
-      : editors
+    // The planner leads a focused PR and remains the backup in Studio.
+    let ordered = editors
+    if (editors.includes(this.planner)) {
+      const others = editors.filter((p) => p !== this.planner)
+      ordered = this.singleAuthor ? [this.planner, ...others] : [...others, this.planner]
+    }
     let code = this.original
     let author
     for (const person of ordered) {
@@ -253,6 +272,7 @@ export class ProposalRound {
       if (next !== null && code !== next) {
         author = person
         code = next
+        if (this.singleAuthor) break
       }
     }
     if (code === this.original) return null

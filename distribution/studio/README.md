@@ -101,8 +101,10 @@ send source and local task details to the providers selected for the run.
 On a linked host, crew chat, brief writers, planners, authors, reviewers and
 answer contributors have project and public lookup tools in Research and Auto.
 Parallel contributors can take up to six turns each and share the discussion's
-three public lookups. Models use separate scratch copies of selected committed
-files from local HEAD. These can differ from the pinned main branch. On Macs
+three public lookups. Each model gets a separate scratch copy. In the Tasks
+workflow, game editors and reviewers start from the pinned main commit with
+the exact proposed section applied. Other requests use selected committed
+files from local HEAD, which can differ from main. On Macs
 with `sandbox-exec`, each copy allows six commands of up to 12 seconds each.
 The shell supports file utilities and Homebrew Node tests. It has no network
 or access to the original checkout. Temporary edits disappear after the request.
@@ -131,14 +133,20 @@ Embedded image data is excluded from excerpts.
   for comparison. It is a generated publication. Its files are read-only
   here so changes go through the source repository and release process.
 
-Editors build on each other's work. A non-author checks the exact revision,
+When a task explicitly requests a PR, the planner takes the first edit
+and other editors can step in if needed. Once one author produces a valid
+game edit, it goes directly to review. A mismatched edit gets one chance
+for correction within the pass budget. In other tasks, editors can build
+on each other's work. A non-author checks the exact revision,
 with one revision round if requested. A failed model can hand off to another
 selected model. If only the designated reviewer can plan, the crew can
-still research or answer. Editing requires a separate author. The host
+still research or answer unless the task requires a PR. Editing requires a separate author. The host
 normalizes the plan's focus before editing and saving the PR receipt.
 Each library pass has up to three more planning, editing
 and review requests than the selected model count. Tool use can add
-model calls within each request. An ordinary answer or
+model calls within each request. A planning request has up to six turns,
+and an editing or review request has up to ten. A malformed final reply
+can trigger one additional attempt without tools. An ordinary answer or
 research summary can also invoke the full discussion crew. The host checks
 the board reservation before calls and publication. Stale tasks, unresolved
 reviews and failed checks cannot issue a PR. Later passes retain the latest
