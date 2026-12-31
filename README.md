@@ -4,6 +4,8 @@
 
 Instead of binding agents to a single vendor or a static lowest-common-denominator tool wrapper, Clelie maintains an **invariant upward OS contract** (canonical tools, capability/taint boundaries, deterministic verification sensors, bounded JSONL traces) while **morphing its downward execution surface** at runtime across any model or mix of models.
 
+Clelie is available under the [MIT License](LICENSE). Bundled third-party code and assets retain their own licenses and notices.
+
 ## Workspace Architecture
 
 | Crate | Responsibility |

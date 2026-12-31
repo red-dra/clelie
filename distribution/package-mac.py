@@ -19,7 +19,7 @@ workspace = {
     'vtparse': Path('distribution/notices/wezterm.txt'),
     'wezterm-input-types': Path('distribution/notices/wezterm.txt'),
 }
-notices = [Path('docs/aether/vendor/THREE-LICENSE').read_text()]
+notices = [Path('LICENSE').read_text(), Path('docs/aether/vendor/THREE-LICENSE').read_text()]
 for p in packages:
     if not p['source']:
         continue
