@@ -10,6 +10,9 @@ use uuid::Uuid;
 type Result<T> = std::result::Result<T, ProviderError>;
 use ProviderError::{Agy as Error, AgySignInRequired};
 
+const ACCOUNT_TIMEOUT: &str = "Account request timed out. Try again.";
+const SESSION_UNVERIFIED: ProviderError =
+    Error("Could not verify the Antigravity session. Check your connection and retry.");
 const UNAVAILABLE: ProviderError = Error("Install Antigravity CLI and make agy available on PATH.");
 const FAILED: ProviderError = Error("Could not run agy. Check your connection and CLI version.");
 const INVALID: ProviderError = Error("Invalid structured result from agy. Check your CLI version.");
@@ -46,25 +49,54 @@ async fn account_command(args: &[&str], seconds: u64) -> Result<std::process::Ou
     let dir = Scratch::new()?;
     let child = dir.command().args(args).stderr(Stdio::piped()).spawn().map_err(|_| UNAVAILABLE)?;
     timeout(Duration::from_secs(seconds), child.wait_with_output()).await
-        .map_err(|_| Error("Account request timed out. Try again."))?
+        .map_err(|_| Error(ACCOUNT_TIMEOUT))?
         .map_err(|_| FAILED)
 }
 
-pub async fn signed_in() -> Result<bool> {
-    let status = account_command(&["login", "--status"], 40).await?;
-    match status.status.code() {
-        Some(0) => Ok(true),
-        Some(1) => {
-            let error = String::from_utf8_lossy(&status.stderr).to_ascii_lowercase();
-            if ["no such host", "connection refused", "timeout", "network is unreachable"]
-                .iter().any(|s| error.contains(s))
-            {
-                return Err(Error("Could not verify the existing session. Check your connection."));
-            }
-            Ok(false)
-        }
-        _ => Err(FAILED),
+fn connection_error(message: &str) -> bool {
+    ["deadline exceeded", "timed out", "timeout", "network", "unreachable", "no such host",
+     "connection", "transport", "unavailable", "tls handshake", "temporary failure", "dns"]
+        .iter().any(|word| message.contains(word))
+}
+
+fn needs_login(message: &str) -> bool {
+    ["not signed in", "not logged in", "unauthenticated", "unauthorized", "login required",
+     "sign in required", "please sign in", "authentication required", "invalid credentials",
+     "credentials expired", "session expired", "invalid_grant", "sign-in required"]
+        .iter().any(|word| message.contains(word))
+}
+
+// A failed account lookup can also exit 1. Keep all CLI diagnostics local.
+fn session_status(output: &std::process::Output) -> Option<bool> {
+    if output.status.success() {
+        return Some(true);
     }
+    let message = format!("{}\n{}", String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)).to_ascii_lowercase();
+    if !connection_error(&message) && needs_login(&message) {
+        return Some(false);
+    }
+    None
+}
+
+pub async fn signed_in() -> Result<bool> {
+    // Bound both attempts within the previous 40-second check. Retry only
+    // the read-only status probe, never a login, model call or tool action.
+    for attempt in 0..2 {
+        match account_command(&["login", "--status"], 12).await {
+            Ok(status) => {
+                if let Some(signed_in) = session_status(&status) {
+                    return Ok(signed_in);
+                }
+            }
+            Err(Error(ACCOUNT_TIMEOUT)) => {}
+            Err(error) => return Err(error),
+        }
+        if attempt == 0 {
+            tokio::time::sleep(Duration::from_millis(350)).await;
+        }
+    }
+    Err(SESSION_UNVERIFIED)
 }
 
 fn parse_models(output: &str) -> Result<Vec<AccountModel>> {
@@ -103,15 +135,17 @@ pub async fn catalog(login: bool) -> Result<Option<Vec<AccountModel>>> {
 fn decode(result: &Value, req: &CompletionRequest) -> Result<CompletionResponse> {
     if result["status"] != "SUCCESS" {
         let error = result["error"].as_str().unwrap_or_default().to_ascii_lowercase();
-        if ["login", "sign in", "unauthenticated", "unauthorized", "credentials"].iter()
-            .any(|s| error.contains(s)) {
-            return Err(AgySignInRequired);
-        }
         if error.contains("quota") || error.contains("rate limit") {
             return Err(Error("Usage limit reached. Check agy usage."));
         }
         if error.contains("invalid model") {
             return Err(Error("Model unavailable. Choose another under Models → Antigravity."));
+        }
+        if connection_error(&error) {
+            return Err(Error("Antigravity connection failed. Check your connection and retry."));
+        }
+        if needs_login(&error) {
+            return Err(AgySignInRequired);
         }
         return Err(FAILED);
     }
@@ -267,9 +301,31 @@ mod tests {
     }
 
     #[test]
+    fn session_checks_require_explicit_evidence_of_sign_out() {
+        use std::os::unix::process::ExitStatusExt;
+        let check = |code, stdout: &str, stderr: &str| session_status(&std::process::Output {
+            status: std::process::ExitStatus::from_raw(code << 8),
+            stdout: stdout.as_bytes().to_vec(),
+            stderr: stderr.as_bytes().to_vec(),
+        });
+        assert_eq!(check(0, "", ""), Some(true));
+        assert_eq!(check(1, "", "Error: not signed in; run 'agy login' to sign in"), Some(false));
+        assert_eq!(check(1, "Please sign in", ""), Some(false));
+        assert_eq!(check(1, "", ""), None);
+        assert_eq!(check(1, "", "agy login --status failed"), None);
+        assert_eq!(check(1, "connection timed out", "not signed in"), None);
+        assert_eq!(check(1, "", "rpc error: context deadline exceeded"), None);
+        assert_eq!(check(1, "private-marker", "unknown error"), None);
+    }
+
+    #[test]
     fn provider_errors_never_echo_raw_diagnostics() {
         let result = json!({"status":"ERROR","error":"unauthenticated private-marker"});
         assert!(matches!(decode(&result, &request()), Err(AgySignInRequired)));
+        for error in ["login timed out", "credentials: context deadline exceeded", "credentials quota reached"] {
+            let result = json!({"status":"ERROR","error":error});
+            assert!(matches!(decode(&result, &request()), Err(Error(_))));
+        }
         let result = json!({"status":"ERROR","error":"api error private-marker"});
         assert!(!decode(&result, &request()).unwrap_err().to_string().contains("private-marker"));
     }

@@ -6,7 +6,7 @@ use crate::{
     DiscoveredRegistry,
 };
 use anyhow::{anyhow, bail, Context};
-use clelie_providers::discovery::{chatgpt_card, DEEPSEEK, DEEPSEEK_MODELS};
+use clelie_providers::discovery::{DEEPSEEK, DEEPSEEK_MODELS};
 use clelie_providers::{openai_compat::OpenAiCompatProvider, traits::ModelProvider};
 use serde_json::Value;
 use tokio::sync::RwLock;
@@ -30,6 +30,9 @@ pub(super) enum Activity {
 pub(super) enum Setup {
     Profiles,
     Chatgpt {
+        login: bool,
+    },
+    Antigravity {
         login: bool,
     },
     Deepseek {
@@ -203,12 +206,18 @@ impl Owner {
                     onboarding::register(disc, card, Registration::Session)?;
                 }
             }
-            Setup::Chatgpt { login } => {
-                let Some(models) = AccountProvider::ChatGpt.catalog(login).await? else {
+            Setup::Chatgpt { login } | Setup::Antigravity { login } => {
+                let provider = if matches!(setup, Setup::Antigravity { .. }) {
+                    AccountProvider::Antigravity
+                } else {
+                    AccountProvider::ChatGpt
+                };
+                let Some(models) = provider.catalog(login).await? else {
                     return Ok(json!({"needs_login":true}));
                 };
                 for model in models {
-                    onboarding::register(disc, chatgpt_card(&model.model), Registration::Session)?;
+                    let card = onboarding::subscription_card(disc, provider, &model)?;
+                    onboarding::register(disc, card, Registration::Session)?;
                 }
             }
             Setup::SelectModels { ids, previous } => {
@@ -274,7 +283,7 @@ impl Owner {
                 })
                 .collect::<Vec<_>>();
         Ok(
-            json!({"profiles":profiles,"selected": self.active.read().await.models, "deepseek_session":deepseek.is_some()}),
+            json!({"profiles":profiles,"selected": self.active.read().await.models, "deepseek_session":deepseek.is_some(),"antigravity_supported":true}),
         )
     }
 }

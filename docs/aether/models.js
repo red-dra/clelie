@@ -88,6 +88,15 @@ class ModelPicker {
         <p>Use your ChatGPT account through the installed Codex CLI. Sign-in opens in your browser. Clelie never asks for your password.</p>
         <button class="primary" id="account">Load my ChatGPT models</button>
         <button class="ghost" id="login">Sign in with ChatGPT</button>
+        <details id="antigravity">
+          <summary>Antigravity</summary>
+          <div id="agyControls" hidden>
+            <p>Load models to check your existing connection. Google sign-in opens in your browser through the Antigravity CLI.</p>
+            <button class="ghost" id="agyCheck">Load Antigravity models</button>
+            <button class="ghost" id="agyLogin">Sign in with Google</button>
+          </div>
+          <p id="agyTerminal" hidden>Check your session in Terminal with <code>agy login --status</code>. If signed out, run <code>agy login</code> and retry here.</p>
+        </details>
         <button class="ghost" id="deepseek" disabled aria-expanded="false" aria-controls="deepseekPanel">Connect DeepSeek</button>
         <div id="deepseekPanel" hidden>
           <form id="deepseekForm" autocomplete="off">
@@ -127,6 +136,8 @@ class ModelPicker {
       }
     } else {
       $('account').onclick = () => this.load(false)
+      $('agyCheck').onclick = () => this.load(false, { op: 'antigravity', login: false })
+      $('agyLogin').onclick = () => this.load(true, { op: 'antigravity', login: true })
       const key = $('deepseekKey')
       dlg.addEventListener('close', () => { key.value = '' }, { once: true })
       $('deepseekForm').onsubmit = async (event) => {
@@ -151,15 +162,20 @@ class ModelPicker {
 
   async load(login, connection) {
     const web = this.provider
+    const agy = connection?.op === 'antigravity'
+    const deepseek = connection && !agy
     const button = $('login')
     button.disabled = true
     if (!web) {
       $('account').disabled = true
+      $('agyCheck').disabled = true
+      $('agyLogin').disabled = true
       $('deepseekForm').querySelector('button').disabled = true
       $('disconnectDeepseek').disabled = true
     }
-    this.notice.textContent = connection ? 'Updating DeepSeek connection…' :
-      login ? 'Finish signing in in your browser…' : 'Looking for models…'
+    this.notice.textContent = deepseek ? 'Updating DeepSeek connection…' :
+      login ? 'Finish signing in in your browser…' :
+      agy ? 'Checking Antigravity…' : 'Looking for models…'
     $('applyModels').disabled = true
     try {
       const result = web
@@ -175,6 +191,7 @@ class ModelPicker {
       if (result.needs_login) {
         this.notice.textContent = web
           ? 'Your account stays with Puter.'
+          : agy ? 'Use Sign in with Google to connect Antigravity.'
           : 'Sign in with ChatGPT to load your models.'
         return
       }
@@ -192,6 +209,8 @@ class ModelPicker {
       }
       this.profiles = result.profiles
       if (!web) {
+        $('agyControls').hidden = !result.antigravity_supported
+        $('agyTerminal').hidden = !!result.antigravity_supported
         const available = typeof result.deepseek_session === 'boolean'
         this.liveOnboarding = available
         $('deepseek').disabled = !available
@@ -199,7 +218,7 @@ class ModelPicker {
           result.deepseek_session ? 'DeepSeek connected' : 'Connect DeepSeek'
         $('deepseekForm').hidden = !!result.deepseek_session
         $('disconnectDeepseek').hidden = !result.deepseek_session
-        if (!connection) {
+        if (!deepseek) {
           $('deepseekPanel').hidden = true
           $('deepseek').setAttribute('aria-expanded', 'false')
           $('deepseekKey').value = ''
@@ -211,7 +230,8 @@ class ModelPicker {
         ? ready.length + ' available · Select one or more'
         : 'No models available yet. Connect an account or start a local model before launch.'
       $('modelList').hidden = !this.profiles.length
-      $('modelSearch').value = connection ? 'deepseek' : ''
+      if (agy) this.notice.textContent = 'Antigravity connected. Retry stopped work in Tasks.'
+      $('modelSearch').value = agy ? 'antigravity' : deepseek ? 'deepseek' : ''
       this.filter()
     } catch (error) {
       this.notice.textContent = error.message
@@ -221,6 +241,8 @@ class ModelPicker {
       if (this.notice.isConnected) {
         if (!web) {
           $('account').disabled = false
+          $('agyCheck').disabled = false
+          $('agyLogin').disabled = false
           $('deepseekForm').querySelector('button').disabled = false
           $('disconnectDeepseek').disabled = false
         } else $('logout').hidden = !web.sdk?.auth?.isSignedIn()

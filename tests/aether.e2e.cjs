@@ -208,6 +208,35 @@ require('node:readline').createInterface({input:process.stdin}).on('line', (line
 `,
     { mode: 0o700 },
   )
+  // Fake both a transient account check and a signed-out session. Only an
+  // explicit sign-in may change the session or reveal the model catalog.
+  fs.writeFileSync(
+    d + '/agy',
+    `#!/usr/bin/env node
+const fs = require('node:fs')
+const state = process.env.HOME + '/agy-state'
+const args = process.argv.slice(2).join(' ')
+if (args === 'login --status') {
+  if (!fs.existsSync(state)) {
+    fs.writeFileSync(state, 'checked')
+    console.error('private-marker: context deadline exceeded')
+    process.exit(1)
+  }
+  if (fs.readFileSync(state, 'utf8') !== 'signed in') {
+    console.error('Not signed in. Run agy login')
+    process.exit(1)
+  }
+  console.log('private-marker')
+} else if (args === 'login') {
+  fs.writeFileSync(state, 'signed in')
+} else if (args === 'models') {
+  console.log('gemini-fixture\\tFixture Gemini')
+} else {
+  process.exit(2)
+}
+`,
+    { mode: 0o700 },
+  )
   let skipFixture = false
   const host = (models, dir, library = false, idle, deepseek = false) =>
     spawn(
@@ -656,6 +685,20 @@ async function verifyCharacters(browser, host, d, requests, releaseChoice, relea
     assert.match(await page.innerText('#profiles'), /deepseek-v4-pro/)
     assert.match(await page.innerText('#deepseekSetup'), /DEEPSEEK_API_KEY/)
     console.log('PASS DeepSeek profiles, private key setup and selection without inference')
+    await page.click('#antigravity summary')
+    await page.click('#agyCheck')
+    await page.locator('#modelNotice').filter({ hasText: 'Use Sign in with Google' }).waitFor()
+    assert.equal(fs.readFileSync(d + '/agy-state', 'utf8'), 'checked')
+    await page.click('#agyLogin')
+    await page.locator('#profiles label').filter({ hasText: 'gemini-fixture' }).waitFor()
+    assert.equal(fs.readFileSync(d + '/agy-state', 'utf8'), 'signed in')
+    await page.click('#agyCheck')
+    await page.locator('#modelNotice').filter({ hasText: 'Antigravity connected' }).waitFor()
+    assert.equal(await page.locator('#profiles input').count(), 1)
+    assert.equal(await page.locator('#profiles input:checked').count(), 0)
+    assert(!(await page.textContent('#content')).includes('private-marker'))
+    assert.equal(requests.length, before)
+    console.log('PASS Antigravity check retry, explicit sign-in and model discovery without inference')
     await page.click('#account')
     await page.locator('#profiles label').filter({ hasText: 'fixture-available' }).waitFor()
     assert(!(await page.textContent('#content')).includes('never-share'))
@@ -877,6 +920,7 @@ async function verifyCharacters(browser, host, d, requests, releaseChoice, relea
     assert((await api('profiles')).error)
     assert((await api('crew_activity')).error)
     assert((await api('chatgpt')).error)
+    assert((await api('antigravity')).error)
     assert((await api('disconnect_deepseek')).error)
     const select = await page.request.post(new URL('board', page.url()).href, {
       headers: { Origin: new URL(page.url()).origin },

@@ -292,16 +292,24 @@ fn open_login(link: &str) -> bool {
         .status().is_ok_and(|status| status.success())
 }
 
+pub fn subscription_card(
+    disc: &DiscoveredRegistry,
+    provider: AccountProvider,
+    model: &AccountModel,
+) -> Result<HarnessCard> {
+    match provider {
+        AccountProvider::ChatGpt => Ok(clelie_providers::discovery::chatgpt_card(&model.model)),
+        AccountProvider::Antigravity => profile(disc, provider_preset("agy").unwrap(), &model.model, "", ""),
+    }
+}
+
 pub fn add_subscription(
     disc: &mut DiscoveredRegistry,
     dir: Option<&Path>,
     provider: AccountProvider,
     model: &AccountModel,
 ) -> Result<(Vec<String>, String)> {
-    let card = match provider {
-        AccountProvider::ChatGpt => clelie_providers::discovery::chatgpt_card(&model.model),
-        AccountProvider::Antigravity => profile(disc, provider_preset("agy").unwrap(), &model.model, "", "")?,
-    };
+    let card = subscription_card(disc, provider, model)?;
     add(disc, dir, card)
 }
 

@@ -61,7 +61,11 @@ Clelie reports the conflict. Omit `--port` to choose an available one.
 
 On the private host, open **Models / Sign in** or **Manage crew → Add models**.
 Load ChatGPT through Codex, connect DeepSeek, or select available profiles
-including local models. The picker keeps existing members selected.
+including local models. For Google, open **Antigravity → Load Antigravity
+models** to check the existing session. If signed out, choose **Sign in with
+Google**. The installed `agy` CLI handles browser sign-in. After a connection
+failure, retry the stopped task from **Tasks**. Checking a connection leaves
+the current crew selected and does not run a model.
 During an ordinary task run, additions take effect on the next pass.
 New models receive the same task context and permissions and may incur charges.
 Stop the worker before removing or reordering members. Finish active chat,
