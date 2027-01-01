@@ -1,27 +1,39 @@
-;; The command sees the disposable checkout and system tools, with no
-;; account files, world journal, credentials, IPC services or networking.
+;; A private source snapshot and explicitly persistent crew files. No access
+;; to the owner's checkout, settings, journal, accounts or host services.
 (version 1)
 (deny default)
 (import "dyld-support.sb")
 (allow process-fork)
 (allow signal (target self))
 (allow sysctl-read)
-(allow file-read* file-map-executable
+(allow file-read* file-map-executable process-exec
     (subpath "/System/Library") (subpath "/usr/lib")
     (subpath "/usr/share") (subpath "/bin") (subpath "/usr/bin")
+    (subpath "/Applications/Xcode.app/Contents/Developer")
+    (subpath "/Library/Developer/CommandLineTools")
     (subpath "/opt/homebrew/Cellar") (subpath "/opt/homebrew/opt")
-    (literal "/opt/homebrew/bin/node") (literal "/dev/urandom")
-    (literal "/private/var/select/sh")
-    (regex #"^/opt/homebrew/etc/openssl(@[0-9]+)?/openssl.cnf$")
-    (literal "/dev/random") (literal "/dev/null") (literal "/dev/zero")
+    (subpath "/opt/homebrew/bin")
+    (subpath (param "ROOT")) (subpath (param "WORK")) (subpath (param "SHARED")))
+(allow file-read*
+    (literal "/etc") (literal "/private/etc/ssl/cert.pem") (literal "/private/etc/ssl/openssl.cnf") (subpath "/opt/homebrew/etc/ca-certificates")
+    (literal "/dev/urandom") (literal "/dev/random") (literal "/dev/null")
+    (literal "/dev/zero") (literal "/private/var/select/sh")
+    (regex #"^/opt/homebrew/etc/openssl(@[0-9]+)?/[^/]+\.cnf$")
     (literal "/private/etc/localtime"))
-(allow file-read-metadata (literal "/") (literal "/private") (literal "/private/tmp"))
-(allow file-read* file-write* (subpath (param "ROOT")))
-(allow file-write-data (literal "/dev/null"))
-(allow process-exec
-    (literal "/bin/sh") (literal "/bin/bash") (literal "/bin/dash")
-    (literal "/bin/ls") (literal "/bin/cat") (literal "/bin/pwd")
-    (literal "/bin/echo") (literal "/bin/date") (literal "/bin/mkdir")
-    (literal "/bin/cp") (literal "/bin/mv")
-    (regex #"^/usr/bin/(grep|head|tail|wc|sort|uniq|diff|find|cut|awk|sed|tr|xargs|printf|basename|dirname|which|env|true|false|tee|nl|paste|comm|file|cksum|od|du|stat)$")
-    (regex #"^/opt/homebrew/Cellar/(node(@[0-9]+)?|ripgrep|jq)/[^/]+/bin/(node|rg|jq)$"))
+(allow file-read-metadata (literal "/") (literal "/private") (literal "/private/tmp")
+    (path-ancestors (param "WORK")) (path-ancestors (param "SHARED"))
+    (path-ancestors (param "ROOT"))
+    (literal "/opt") (literal "/opt/homebrew") (literal "/dev"))
+(allow file-write-data (literal "/dev/null") (literal "/dev/zero"))
+;; This one local endpoint only accepts authenticated public HTTPS tunnels.
+;; Inspection after external input has no proxy or writable workspace.
+(unless (equal? (param "PORT") "0")
+    (allow file-write* (subpath (param "ROOT")) (subpath (param "WORK")) (subpath (param "SHARED")))
+    (allow network-outbound (remote tcp (string-append "localhost:" (param "PORT")))))
+;; Metal device, buffers and shader compilation. No general IPC grant.
+(allow iokit-open-service (iokit-registry-entry-class "IOAccelerator" "IOSurfaceRoot" "IOGPU"))
+(allow iokit-open-user-client (iokit-connection "IOAccelerator")
+    (iokit-user-client-class "IOAccelerationUserClient" "IOSurfaceRootUserClient"
+        "IOSurfaceSendRight" "AGXDeviceUserClient" "IOGPUDeviceUserClient"))
+(allow mach-lookup (global-name "com.apple.MTLCompilerService")
+    (global-name "com.apple.gpumemd.source"))

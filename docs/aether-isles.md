@@ -116,10 +116,25 @@ documentation and cite each source. The planner can search the web and read
 public HTTPS pages. [Exa](https://exa.ai/mcp) receives search terms and page
 URLs. Leave private details out of lookups. Crew chat has these tools too.
 
-The crew can inspect and edit a temporary copy of committed project sources.
-On a supported Mac each contributor can run sandboxed commands there, including
-Node tests. The copy has no Git credentials, network access or uncommitted
-work. It disappears when the request ends.
+On a supported Mac, the [crew shell](../distribution/studio/README.md#crew-shell)
+can install packages, download public files over HTTPS, run Git, Python and
+Metal workloads and save results. Each model starts in a fresh copy of
+committed sources. Ask the crew to use `$WORK` for a task or `$SHARED` for
+files other tasks should use. Parallel contributors have separate work
+directories. After a web lookup, the receiving model and the presenter
+have read-only, offline shells for the rest of the request. A public shell
+connection has the same effect across the crew, including when a background
+job is still running. You can still stop jobs from **Tasks**.
+Files persist across restarts. Keep
+secrets out of both directories. A model can change its working persona at
+any time. This leaves its island character and your saved work intact.
+
+Open **Tasks → Background jobs** to see jobs and stop one. A job can
+continue after a reply or tab closure. Pausing or archiving its task
+cancels it. Choose **Stop all jobs** while the worker is idle, or **Stop
+worker and jobs** during a run. Both include jobs started from chat.
+Stopping the host ends outstanding jobs. An active job delays automatic
+terminal restart until the job finishes or you stop it.
 
 To refer to an earlier task, choose **Follow up** on a one-time result or
 write “Continue Tasks 7 and 8” in the task or a private crew message. The host

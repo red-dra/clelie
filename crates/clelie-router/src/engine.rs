@@ -150,8 +150,11 @@ fn run_blocking_in_place<R>(f: impl FnOnce() -> R) -> R {
 /// and the world journal are never used to service these requests.
 #[async_trait::async_trait]
 pub trait WorldTools: Send + Sync {
+    /// Asynchronous jobs may receive outside input between two tool calls.
+    fn external_activity(&self) -> bool { false }
+
     /// Build an independent copy before an invited model can make edits.
-    async fn fork(&self) -> Option<(PathBuf, Arc<dyn WorldTools>)>;
+    async fn fork(&self, model: &str) -> Option<(PathBuf, Arc<dyn WorldTools>)>;
 
     async fn execute(
         &self,
@@ -460,6 +463,19 @@ impl PolymorphicInnerLoop {
                 _ => None,
             })
             .collect();
+        if !session.active_taint.as_ref().is_some_and(Provenance::is_tainted) {
+            if let Some(origin) = &self.initial_taint {
+                session.active_taint = Some(origin.clone());
+            }
+        }
+        let observe_jobs = |taint: &mut Option<Provenance>| {
+            if !taint.as_ref().is_some_and(Provenance::is_tainted)
+                && self.world_tools.as_ref().is_some_and(|tools| tools.external_activity())
+            {
+                *taint = Some(Provenance::UntrustedExternal { source: "crew HTTPS".into() });
+            }
+        };
+        observe_jobs(&mut session.active_taint);
         let opening_turns = discussion.invited.len();
         let mut turns_executed = opening_turns;
         let mut awaiting_first_reply = true;
@@ -467,7 +483,9 @@ impl PolymorphicInnerLoop {
         let notes = if turns_executed == 0 {
             peer_notes
         } else {
-            self.collect_contributions(&mut discussion, active_card, &prior_history, task, &mut tracer).await?;
+            self.collect_contributions(
+                &mut discussion, active_card, &prior_history, &mut session.active_taint, task, &mut tracer,
+            ).await?;
             observations = discussion.observations();
             &observations
         };
@@ -481,12 +499,6 @@ impl PolymorphicInnerLoop {
         let mut cumulative_tool_calls: usize = 0;
         let mut grammar_morphs: usize = 0;
         let mut model_escalations: usize = 0;
-        let mut active_taint: Option<Provenance> = session
-            .active_taint
-            .clone()
-            .or_else(|| self.initial_taint.clone());
-        session.active_taint = active_taint.clone();
-
         let mut last_verdict = SensorVerdict::fail(vec![]);
         let mut checks_run = 0;
         let mut proved = None;
@@ -535,17 +547,18 @@ impl PolymorphicInnerLoop {
                     est_tokens,
                 ));
 
+                observe_jobs(&mut session.active_taint);
                 let projected_tools = projector.project_tools(
                     &self.canonical_tools,
                     capabilities,
                     active.card.security.privilege_tier,
-                    active_taint.as_ref(),
+                    session.active_taint.as_ref(),
                     active.card.tool_projection.max_tools_in_prefix,
                 );
                 let mut suffix_card = active.card.clone();
                 let allow_snapshot = !self.disable_env_snapshot
                     && capabilities.is_granted("fs:list")
-                    && !active_taint.as_ref().is_some_and(Provenance::is_tainted);
+                    && !session.active_taint.as_ref().is_some_and(Provenance::is_tainted);
                 if !allow_snapshot {
                     suffix_card.context_budget.inject_env_snapshot = false;
                 }
@@ -757,18 +770,21 @@ impl PolymorphicInnerLoop {
                     if self.is_cancelled() {
                         break;
                     }
+                    // The model may have been thinking while a job connected.
+                    // Authorize again for every call, including calls in one batch.
+                    observe_jobs(&mut session.active_taint);
                     let canonical = match (self.world_tools.is_some(), call.tool_name.as_str()) {
                         (true, "read_task") => Some(CanonicalTool::ReadTask),
                         (true, "web_search") => Some(CanonicalTool::WebSearch),
                         (true, "web_fetch") => Some(CanonicalTool::WebFetch),
-                        (true, "run_command") => Some(CanonicalTool::WorkspaceCommand),
+                        (true, "run_command") => Some(CanonicalTool::workspace_command(session.active_taint.as_ref())),
                         _ => projector.resolve_canonical(&call.tool_name),
                     };
                     let authorization = match (rejected, canonical.as_ref()) {
                         (Some(reason), _) => Err(reason.to_owned()),
                         (_, None) => Err(format!("unrecognized tool '{}'", call.tool_name)),
                         (_, Some(tool)) => capabilities.authorize_invocation(
-                            &call, tool.clone(), active.card.security.privilege_tier, active_taint.as_ref(),
+                            &call, tool.clone(), active.card.security.privilege_tier, session.active_taint.as_ref(),
                         ).map_err(|e| e.to_string()),
                     };
                     let auth_proof = match authorization {
@@ -794,6 +810,7 @@ impl PolymorphicInnerLoop {
                             Some(tools),
                             CanonicalTool::ReadTask
                             | CanonicalTool::WorkspaceCommand
+                            | CanonicalTool::WorkspaceInspect
                             | CanonicalTool::WebSearch
                             | CanonicalTool::WebFetch,
                         ) => tools.execute(auth_proof).await,
@@ -803,8 +820,7 @@ impl PolymorphicInnerLoop {
                         discussion.inspected(&call);
                     }
                     if result.provenance.is_tainted() {
-                        active_taint = Some(result.provenance.clone());
-                        session.active_taint = active_taint.clone();
+                        session.active_taint = Some(result.provenance.clone());
                     }
 
                     tracer.record(TraceEvent::tool_executed(turn, call.arguments.clone(), &result))?;
@@ -1030,6 +1046,7 @@ impl PolymorphicInnerLoop {
             return finish_cancelled(&mut tracer, turns_executed, &active.card.id);
         }
 
+        observe_jobs(&mut session.active_taint);
         RunOutcome {
             run_id: tracer.run_id().to_string(),
             trace_file: tracer.trace_file().to_path_buf(),
@@ -1043,7 +1060,7 @@ impl PolymorphicInnerLoop {
             model_escalations,
             checks_run,
             last_verdict,
-            final_taint: active_taint,
+            final_taint: session.active_taint.clone(),
         }
         .finish(&mut tracer)
     }

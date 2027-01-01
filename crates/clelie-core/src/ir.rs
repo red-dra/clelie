@@ -16,6 +16,8 @@ pub enum CanonicalTool {
     RunCommand,
     /// Isolated crew session tools. Never imply a host shell grant.
     WorkspaceCommand,
+    /// Offline shell with read-only workspace access after external input.
+    WorkspaceInspect,
     ReadTask,
     WebSearch,
     WebFetch,
@@ -30,6 +32,14 @@ pub enum CanonicalTool {
 }
 
 impl CanonicalTool {
+    pub fn workspace_command(taint: Option<&Provenance>) -> Self {
+        if taint.is_some_and(Provenance::is_tainted) {
+            Self::WorkspaceInspect
+        } else {
+            Self::WorkspaceCommand
+        }
+    }
+
     pub fn capability_id(&self) -> String {
         match self {
             CanonicalTool::Team => "team".to_string(),
@@ -38,6 +48,7 @@ impl CanonicalTool {
             CanonicalTool::ListFiles => "fs:list".to_string(),
             CanonicalTool::RunCommand => "exec:shell".to_string(),
             CanonicalTool::ReadTask => "tasks:read".to_string(),
+            CanonicalTool::WorkspaceInspect => "exec:inspect".to_string(),
             CanonicalTool::WorkspaceCommand => "exec:workspace".to_string(),
             CanonicalTool::WebSearch | CanonicalTool::WebFetch => "web:read".to_string(),
             CanonicalTool::EvalCode => "exec:sandbox_code".to_string(),

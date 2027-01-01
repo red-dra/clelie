@@ -142,7 +142,7 @@ impl CapabilitySet {
         }
 
         match PrivilegeProof::prove(tier) {
-            PrivilegeProof::Quarantined(_) if is_side_effecting => {
+            PrivilegeProof::Quarantined(_) if is_side_effecting || matches!(canonical, CanonicalTool::WorkspaceInspect) => {
                 return Err(CapabilityError::QuarantinedSideEffect { capability });
             }
             PrivilegeProof::Privileged(_) => {}
