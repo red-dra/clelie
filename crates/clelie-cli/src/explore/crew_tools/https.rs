@@ -2,7 +2,14 @@
 //! its listener. Resolve once and connect to the validated address directly.
 use anyhow::{ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use std::{net::IpAddr, time::Duration};
+use std::{
+    net::IpAddr,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 use tokio::{
     io::{copy_bidirectional, AsyncReadExt, AsyncWriteExt},
     net::{lookup_host, TcpListener, TcpStream},
@@ -14,6 +21,7 @@ pub(super) struct Proxy {
     pub port: u16,
     pub url: String,
     listener: JoinHandle<()>,
+    used: Arc<AtomicBool>,
 }
 
 impl Drop for Proxy {
@@ -23,12 +31,18 @@ impl Drop for Proxy {
 }
 
 impl Proxy {
+    pub(super) fn used(&self) -> bool {
+        self.used.load(Ordering::Acquire)
+    }
+
     pub async fn open() -> Result<Self> {
         let socket = TcpListener::bind("127.0.0.1:0").await?;
         let port = socket.local_addr()?.port();
         let key = uuid::Uuid::new_v4().simple().to_string();
         let url = format!("http://crew:{key}@127.0.0.1:{port}");
         let auth = format!("Basic {}", STANDARD.encode(format!("crew:{key}")));
+        let used = Arc::new(AtomicBool::new(false));
+        let connected = used.clone();
         let listener = tokio::spawn(async move {
             let mut tunnels = JoinSet::new();
             loop {
@@ -38,6 +52,7 @@ impl Proxy {
                         let Ok((mut client, _)) = next else { break };
                         if tunnels.len() >= 32 { continue; }
                         let auth = auth.clone();
+                        let connected=connected.clone();
                         tunnels.spawn(async move {
                             match timeout(Duration::from_secs(20), connect(&mut client, &auth)).await {
                                 Ok(Ok(None)) => {
@@ -45,6 +60,8 @@ impl Proxy {
                                     let _ = client.write_all(b"HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"Clelie\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
                                 }
                                 Ok(Ok(Some(mut upstream))) => {
+                                    // Mark the command before it can receive any remote bytes.
+                                    connected.store(true,Ordering::Release);
                                     if client.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n").await.is_ok() {
                                         let _ = copy_bidirectional(&mut client, &mut upstream).await;
                                     }
@@ -62,6 +79,7 @@ impl Proxy {
             port,
             url,
             listener,
+            used,
         })
     }
 }
@@ -81,6 +99,11 @@ fn public(ip: IpAddr) -> bool {
                 && !(a == 192 && (b == 0 || (b == 88 && c == 99)))
         }
         IpAddr::V6(v) => {
+            // RFC 6052 well-known NAT64 prefix. Apply exactly the same
+            // exclusions to the embedded address as a native A record.
+            if let [0x64, 0xff9b, 0, 0, 0, 0, hi, lo] = v.segments() {
+                return public(IpAddr::V4(((u32::from(hi) << 16) | u32::from(lo)).into()));
+            }
             let [a, b, ..] = v.segments();
             (0x2000..0x4000).contains(&a)
                 && a != 0x2002
@@ -178,11 +201,15 @@ mod tests {
             "fc00::1",
             "fe80::1",
             "64:ff9b::1",
+            "64:ff9b::127.0.0.1",
+            "64:ff9b::192.168.1.2",
+            "64:ff9b::169.254.169.254",
+            "64:ff9b:1::1",
             "2002:7f00:1::",
         ] {
             assert!(!public(addr.parse().unwrap()), "{addr}");
         }
-        for addr in ["1.1.1.1", "2606:4700:4700::1111"] {
+        for addr in ["1.1.1.1", "2606:4700:4700::1111", "64:ff9b::1.1.1.1"] {
             assert!(public(addr.parse().unwrap()));
         }
     }

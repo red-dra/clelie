@@ -142,7 +142,7 @@ impl CapabilitySet {
         }
 
         match PrivilegeProof::prove(tier) {
-            PrivilegeProof::Quarantined(_) if is_side_effecting => {
+            PrivilegeProof::Quarantined(_) if is_side_effecting || matches!(canonical, CanonicalTool::WorkspaceInspect) => {
                 return Err(CapabilityError::QuarantinedSideEffect { capability });
             }
             PrivilegeProof::Privileged(_) => {}
@@ -150,14 +150,6 @@ impl CapabilitySet {
         }
 
         if let Some(Provenance::UntrustedExternal { source }) = context_taint {
-            // The linked crew workspace remains usable after a public lookup.
-            // This grant is enforced by the isolated runner. Never transfer
-            // it to RunCommand, a host write, or a quarantined participant.
-            if matches!(canonical, CanonicalTool::WorkspaceCommand)
-                && source == "public web" && !self.is_granted("exec:shell")
-            {
-                return Ok(());
-            }
             if self.trust_shell_output && source == "run_command"
                 && matches!(canonical, CanonicalTool::WriteFile | CanonicalTool::EditFile | CanonicalTool::RunCommand)
             {

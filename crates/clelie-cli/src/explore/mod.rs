@@ -545,17 +545,20 @@ pub(crate) struct Host {
     url: String,
     app: Arc<Owner>,
     server: tokio::task::JoinHandle<Result<()>>,
+    jobs: Arc<crew_tools::Jobs>,
 }
 
 impl Drop for Host {
     fn drop(&mut self) {
         self.server.abort();
+        self.jobs.shutdown();
     }
 }
 
 impl App {
     pub(crate) fn busy(&self) -> bool {
-        self.conversation.try_lock().is_err()
+        self.jobs.busy()
+            || self.conversation.try_lock().is_err()
             || self.casting.try_lock().is_err()
             || self
                 .sharing
@@ -567,6 +570,10 @@ impl App {
 }
 
 impl Host {
+    pub(crate) fn while_shell_idle(&self, replace: impl FnOnce() -> Result<()>) -> Result<()> {
+        self.jobs.while_idle(replace)
+    }
+
     pub(crate) fn busy(&self) -> bool {
         self.app.busy()
     }
@@ -586,8 +593,9 @@ impl Host {
             if existing.app.initial != models || existing.server.is_finished() {
                 ensure!(
                     !existing.busy(),
-                    "Wait for chat to finish, end sharing and stop the worker before switching models."
+                    "Finish chat, end sharing and stop any worker or background jobs before switching models."
                 );
+                existing.jobs.close_if_idle()?;
                 *handle = None;
             }
         }
@@ -639,6 +647,7 @@ impl Host {
             .await
             .with_context(|| format!("Could not start the local world on port {}", options.port))?;
         let host = listener.local_addr()?.to_string();
+        let jobs = Arc::new(crew_tools::Jobs::default());
         let app = Arc::new(Owner::new(
             App {
                 port: listener.local_addr()?.port(),
@@ -654,7 +663,7 @@ impl Host {
                 calls: Arc::default(),
                 interactions: Arc::default(),
                 runner: Arc::default(),
-                jobs: Arc::default(),
+                jobs: jobs.clone(),
                 feedback: Arc::default(),
             },
             disc,
@@ -663,7 +672,7 @@ impl Host {
         let endpoint = Endpoint::new(host, false, Access::Owner(app.clone()));
         let url = endpoint.url();
         let server = tokio::spawn(Self::listen(listener, endpoint));
-        Ok(Self { app, server, url })
+        Ok(Self { app, server, url, jobs })
     }
 
     fn listen(
@@ -724,10 +733,9 @@ pub async fn serve(
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     tokio::select! {
         result = &mut host.server => result?,
-        _ = term.recv() => { host.app.stop_jobs().await; Ok(()) }
+        _ = term.recv() => Ok(()),
         signal = tokio::signal::ctrl_c() => {
             signal?;
-            host.app.stop_jobs().await;
             Ok(())
         }
     }

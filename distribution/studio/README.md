@@ -162,11 +162,14 @@ calls. Longer tool loops can use more provider quota.
 | Location | Lifetime and access |
 | --- | --- |
 | `$SRC` | Private source snapshot for one model request. The shell starts here. |
-| `$WORK` | Persistent directory shared by contributors to this task. Crew chats share a separate chat directory. |
+| `$WORK` | Persistent directory for the task or chat. Each parallel contributor gets its own directory, Git state, virtual environments and caches. |
 | `$SHARED` | Persistent artifacts available to all tasks and crew chats in this world. Use for reusable datasets or model weights. |
 
 Find saved files under `crew-files/task-<id>`, `crew-files/chat` and
-`crew-files/shared` in the world state directory. Archiving a task preserves
+`crew-files/shared` in the world state directory. Parallel contributors use
+`crew-files/contributors/<task-or-chat>/<model-hash>`. The name comes from
+the model ID and stays stable when the persona changes. Share deliverables
+explicitly through `$SHARED`, using distinct filenames. Archiving a task preserves
 its files. A working persona lasts for the request and can change at any
 time. Clelie never loads a saved persona from these directories.
 
@@ -179,11 +182,19 @@ progress with `tail "$WORK/run.log"`. Use `@jobs`, `@log ID` for status
 and bounded final output, or `@stop ID`. Jobs retain no model session.
 The host keeps the latest 32 jobs in memory. Foreground commands have
 120 seconds. Up to four background jobs can run for six hours each.
-Use **Tasks → Background jobs** to stop one. **Stop worker** cancels all.
+Use **Tasks → Background jobs** to stop one. **Stop all jobs** is available
+while the worker is idle. **Stop worker and jobs** cancels both when active.
+A slot becomes available after its process has exited. Live shell work
+defers automatic TUI restart and host replacement when switching models.
 
-The host clears account variables and gives each command an authenticated
+The host clears account variables. Shells begin with an authenticated
 HTTPS proxy for public destinations on port 443. Clients must honor
-`HTTPS_PROXY`. Direct sockets, private services, owner Git credentials,
+`HTTPS_PROXY`. After the model receives a web result, a shell result from
+a public connection or the output of a networked job, the rest of that
+request can inspect local files and logs offline. It cannot write files,
+start or stop jobs, or open shell connections. Plan related downloads in
+one command. A fresh request has its own tool permissions. Owner controls
+remain available throughout. Direct sockets, private services, owner Git credentials,
 the live checkout and the world journal stay outside the sandbox. Keep
 private material out of shell inputs and saved files. Downloaded code
 can read exposed files, send data to public services, consume disk and GPU

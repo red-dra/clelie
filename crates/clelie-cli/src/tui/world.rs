@@ -43,7 +43,7 @@ pub(super) struct WorldPanel {
     buttons: Vec<(Rect, Action)>,
     requested: Option<v2::Question>,
     pending: Option<Pending>,
-    host: Option<Host>,
+    pub(super) host: Option<Host>,
     launch: bool,
     saved_task: bool,
     pub(super) go_back: bool,

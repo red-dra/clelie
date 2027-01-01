@@ -44,7 +44,7 @@ impl PolymorphicInnerLoop {
             let Some(parent) = &self.world_tools else {
                 return Ok(None);
             };
-            let Some((dir, tools)) = parent.fork().await else {
+            let Some((dir, tools)) = parent.fork(&id).await else {
                 return Ok(None);
             };
             self.workspace_root = dir;

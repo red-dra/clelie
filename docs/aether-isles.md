@@ -120,14 +120,18 @@ On a supported Mac, the [crew shell](../distribution/studio/README.md#crew-shell
 can install packages, download public files over HTTPS, run Git, Python and
 Metal workloads and save results. Each model starts in a fresh copy of
 committed sources. Ask the crew to use `$WORK` for a task or `$SHARED` for
-files other tasks should use. These files persist across restarts. Keep
+files other tasks should use. Parallel contributors have separate work
+directories. After receiving web or networked command output the model
+can inspect files offline for the rest of its request. Files persist across restarts. Keep
 secrets out of both directories. A model can change its working persona at
 any time. This leaves its island character and your saved work intact.
 
 Open **Tasks → Background jobs** to see jobs and stop one. A job can
 continue after a reply or tab closure. Pausing or archiving its task
-cancels it. **Stop worker** also cancels all background jobs, including
-those started from chat. Stopping the host ends outstanding jobs.
+cancels it. Choose **Stop all jobs** while the worker is idle, or **Stop
+worker and jobs** during a run. Both include jobs started from chat.
+Stopping the host ends outstanding jobs. An active job delays automatic
+terminal restart until the job finishes or you stop it.
 
 To refer to an earlier task, choose **Follow up** on a one-time result or
 write “Continue Tasks 7 and 8” in the task or a private crew message. The host

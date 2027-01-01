@@ -14,6 +14,20 @@ async function check() {
   const mlx = process.env.CLELIE_TEST_MLX === '1'
   const mac = process.platform === 'darwin' && fs.existsSync('/usr/bin/sandbox-exec')
   const marker = 'scratch-' + process.pid + '.txt'
+  const inspect = 'test -z "$HTTPS_PROXY$https_proxy" && ! touch "$WORK/blocked" && ! touch "$SHARED/blocked" && ! touch bad && cat "$WORK/probe"'
+  const transfers = [
+    ...(downloads ? [
+      'curl -fsS --max-time 30 https://pypi.org/simple/packaging/ -o "$WORK/page" && wc -c < "$WORK/page"',
+      'cd "$WORK" && venv/bin/python -m pip install --retries 0 --timeout 20 --only-binary=:all: --no-deps packaging==25.0 && venv/bin/python -c "import packaging; print(packaging.__version__)"',
+      'git ls-remote https://github.com/red-dra/clelie.git HEAD',
+    ] : []),
+    ...(mlx ? [
+      'cd "$WORK" && venv/bin/python -m pip install --only-binary=:all: --retries 1 mlx && ' +
+      'venv/bin/python -c "import mlx.core as m; m.set_default_device(m.gpu); ' +
+      'x = m.arange(512, dtype=m.float32).reshape(8, 64); q = m.quantize(x, group_size=64, bits=4); ' +
+      'm.eval(*q); print(list(q[0].shape), m.default_device())"',
+    ] : []),
+  ]
   const calls = [
     ['write_file', { path: marker, content: 'hello snapshot' }],
     ['read_file', { path: marker }],
@@ -30,25 +44,18 @@ async function check() {
       'if curl -sS --noproxy "*" --max-time 2 http://127.0.0.1:MOCK_PORT/; then exit 1; fi; echo isolated',
       'python3 -c "import os; print(os.environ[\'WORK\'].endswith(\'task-1\'))"',
       'test -z "$OPENAI_API_KEY" && echo command-seven',
-      ...(downloads ? [
-        'curl -fsS --max-time 30 https://pypi.org/simple/packaging/ -o "$WORK/page" && wc -c < "$WORK/page"',
-        'cd "$WORK" && venv/bin/python -m pip install --retries 0 --timeout 20 --only-binary=:all: --no-deps packaging==25.0 && venv/bin/python -c "import packaging; print(packaging.__version__)"',
-        'git ls-remote https://github.com/red-dra/clelie.git HEAD',
-      ] : []),
-      ...(mlx ? [
-        'cd "$WORK" && venv/bin/python -m pip install --only-binary=:all: --retries 1 mlx && ' +
-        'venv/bin/python -c "import mlx.core as m; m.set_default_device(m.gpu); ' +
-        'x = m.arange(512, dtype=m.float32).reshape(8, 64); q = m.quantize(x, group_size=64, bits=4); ' +
-        'm.eval(*q); print(list(q[0].shape), m.default_device())"',
-      ] : []),
-      '@start sleep 1 && echo finished > result',
-      '@start sleep 60 && echo should-not-exist > cancelled',
+      '@start\nsleep 1 && echo finished > result',
+      '@start\tsleep 150 && echo should-not-exist > cancelled',
+      '@start sleep 150 && echo should-not-exist > cancelled2',
+      ...(transfers.length ? [transfers.join(' && '), inspect] : []),
     ].map(command => ['run_command', { command }]) : []),
     ...(live ? [['web_search', { query: 'site:doc.rust-lang.org cargo test Rust' }]] : []),
-    ...(live && mac ? [['run_command', { command: 'cat "$WORK/probe"' }]] : []),
+    ...(live && mac ? [['run_command', { command: inspect }]] : []),
   ]
   const replies = []
+  const inspections = []
   let offered, answers, plan
+  const concurrent = []
   const rounds = []
   const finals = []
   let attempts = 0
@@ -99,6 +106,18 @@ async function check() {
       delta = { content: JSON.stringify(data.includes('public page fixture')
         ? { action: 'research', reads: [{ url: 'https://doc.rust-lang.org/cargo/commands/cargo-test.html' }] }
         : { action: 'answer' }) }
+    } else if (data.includes('concurrent workspace fixture')) {
+      const last = messages.findLast(m => m.role === 'tool')
+      const role = data.includes('Contribute your own verified findings') ? 'peer' : 'presenter'
+      if (last) {
+        concurrent.push({ role, text: last.content })
+        delta = { content: role + ' checked the folder' }
+      } else {
+        const command = 'cd "$WORK" && mkdir same-name && git init -q same-name && ' +
+          'echo isolated > same-name/check && sleep 0.2 && cat same-name/check'
+        delta = { tool_calls: [{ index: 0, id: 'peerwork', type: 'function',
+          function: { name: 'run_command', arguments: JSON.stringify({ command }) } }] }
+      }
     } else if (data.includes('public page fixture')) {
       delta = { content: data.includes('cargo-test(1)') ? 'page evidence delivered' : 'missing evidence' }
     } else if (data.includes('plain fixture')) {
@@ -109,6 +128,9 @@ async function check() {
       const last = messages.filter((m) => m.role === 'tool').at(-1)
       if (last) replies.push(last.content)
       const n = replies.length
+      if (calls[n]?.[1].command === inspect) {
+        inspections.push({ names, description: tools.find(t => t.function.name === 'run_command')?.function.description })
+      }
       delta = n < calls.length
         ? { tool_calls: [{ index: 0, id: 'c' + n, type: 'function',
             function: { name: calls[n][0], arguments: JSON.stringify(calls[n][1]) } }] }
@@ -130,6 +152,8 @@ async function check() {
     .replaceAll('gpt-5', 'test'))
   fs.writeFileSync(dir + '/cards/test2.toml',
     fs.readFileSync(dir + '/cards/test.toml', 'utf8').replaceAll('"test"', '"test2"'))
+  fs.writeFileSync(dir + '/cards/test3.toml',
+    fs.readFileSync(dir + '/cards/test.toml', 'utf8').replaceAll('"test"', '"test3"'))
   const host = spawn(process.env.CLELIE_BIN || 'target/debug/clelie', [
     '--cards-dir', dir + '/cards', '--traces-dir', dir + '/traces',
     'world', 'explore', '--state-dir', dir + '/world', '--model', 'test',
@@ -177,13 +201,19 @@ async function check() {
       assert.match(shell[4], /isolated/)
       assert.match(shell[5], /True/)
       assert.match(shell[6], /command-seven/)
-      if (downloads) {
-        assert.match(shell[8], /25\.0/)
-        assert.match(shell[9], /[0-9a-f]{40}\s+HEAD/)
+      assert.equal(inspections.length, Number(!!transfers.length) + Number(live))
+      for (const { names, description } of inspections) {
+        assert.match(description, /offline/)
+        assert(!names.includes('write_file') && !names.includes('edit_file'))
       }
-      if (mlx) assert.match(shell.at(-3), /\[8, 8\].*gpu/)
+      if (transfers.length) assert.match(shell.at(-1), /persisted/)
+      if (downloads) {
+        assert.match(shell.at(-2), /25\.0/)
+        assert.match(shell.at(-2), /[0-9a-f]{40}\s+HEAD/)
+      }
+      if (mlx) assert.match(shell.at(-2), /\[8, 8\].*gpu/)
       const jobs = (await board('read')).crew_jobs
-      assert.equal(jobs.length, 2)
+      assert.equal(jobs.length, 3)
       assert.equal(jobs[0].status, 'running')
       if (process.env.CLELIE_SHELL_UI === '1') {
         const browser = await require('playwright').chromium.launch({
@@ -197,15 +227,23 @@ async function check() {
           await page.click('#boardButton')
           await page.click('#shellJobs summary')
           assert.match(await page.innerText('#accessNote'), /public HTTPS/)
-          await page.click('#shellJobs button')
+          assert.equal(await page.innerText('#workToggle'), 'Stop all jobs')
+          await page.evaluate(() => { window.isles.studio = {} })
+          await page.waitForSelector('#libraryPanel', { state: 'hidden' })
+          await page.locator('#shellJobs button').first().click()
           await page.waitForFunction(() => document.querySelector('#shellJobs').innerText.includes('cancelled'))
+          await page.click('#workToggle')
+          await page.waitForSelector('#workToggle', { state: 'hidden' })
           assert.equal(await page.locator('#shellJobs button').count(), 0)
         } finally {
           await browser.close()
         }
-      } else await board('stop_job', { id: jobs[0].id })
-      for (let i = 0; i < 40 && (await board('read')).crew_jobs[1].status === 'running'; i++) await sleep(100)
-      assert.deepEqual((await board('read')).crew_jobs.map(j => j.status), ['cancelled', 'completed'])
+      } else {
+        await board('stop_job', { id: jobs[0].id })
+        await board('stop_job', { id: jobs[1].id })
+      }
+      for (let i = 0; i < 40 && (await board('read')).crew_jobs[2].status === 'running'; i++) await sleep(100)
+      assert.deepEqual((await board('read')).crew_jobs.map(j => j.status), ['cancelled', 'cancelled', 'completed'])
       assert.equal(fs.readFileSync(dir + '/world/crew-files/task-1/result', 'utf8').trim(), 'finished')
     }
     if (live) {
@@ -243,6 +281,13 @@ async function check() {
     }
     assert(joined.includes('presenter checked task 1'))
     assert(!fs.existsSync(marker))
+    if (mac) {
+      await board('select_models', { ids: ['test', 'test2', 'test3'], previous: ['test', 'test2'] })
+      await run('research', 'concurrent workspace fixture')
+      assert.deepEqual(concurrent.map(r => r.role), ['peer', 'peer', 'presenter'])
+      for (const { text } of concurrent) assert.match(text, /Exit 0\nisolated/)
+      await board('select_models', { ids: ['test', 'test2'], previous: ['test', 'test2', 'test3'] })
+    }
     const failedPeer = JSON.parse(await run('research', 'stuck peer fixture'))
     const peerTask = failedPeer.items.find((i) => i.text === 'stuck peer fixture')
     assert.match(failedPeer.message, /after one retry/)
