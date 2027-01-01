@@ -285,11 +285,11 @@ async fn consult(
                     crew_tools::Session::with_revision(app, true, tasks, revision).await?;
                 // This is one role per request. Adding crew members must not
                 // expand each person's inspection budget.
-                let engine = engine.with_max_turns(if planning { 6 } else { 10 });
+                let engine = engine.with_max_turns(if planning { 12 } else { 24 });
                 let scope = if planning && !access.automatic() {
                     "Research access. Inspect sources and answer. No PR publication is enabled for this run."
                 } else if planning {
-                    "Auto access. Use the reviewed improvement route for requested implementation, including work identified by task number. Tools only change your temporary copy."
+                    "Auto access. Use the reviewed improvement route for requested implementation, including work identified by task number. Only the reviewed route can publish project changes."
                 } else {
                     "Inspect and test your own copy. Return the required structured edit or verdict on the supplied revision. Only the host can publish a reviewed revision."
                 };
@@ -477,7 +477,7 @@ pub(super) async fn work(
         crew_tools::Session::start(app, access != Access::Answers, &tasks).await?;
     let scope = match access {
         Access::Answers => "Answers access. Respond from the supplied context only.",
-        Access::Research => "Research access. Investigate and test the request. No PR can be published in this run. When implementation is requested, identify unfinished work and explain that it needs an Auto pass.",
+        Access::Research => "Research access. Investigate and test the request. No PR can be published in this run. Use the shell for local work when available. Only publishing a PR needs an Auto pass.",
         _ => "Auto answer stage. No PR was published. Report what you verified and any blockers. Do not claim an implementation based on a proposal or scratch changes.",
     };
     pass.question.prompt = tools.prompt(&format!("{scope}\n{}", pass.question.prompt));

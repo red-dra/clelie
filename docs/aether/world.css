@@ -149,6 +149,10 @@
   border-radius: 16px; background: #113e46; font-size: 13px; text-decoration: none;
 }
 #taskLog { margin: 12px 0; }
+#shellJobs { margin: 12px 0; font-size: 13px; color: var(--soft); }
+#shellJobs summary { cursor: pointer; color: var(--mint); }
+#shellJobs ol { padding-left: 20px; max-height: 25dvh; overflow: auto; }
+#shellJobs li { margin: 6px 0; line-height: 1.55; }
 #contributions {margin: 10px 0; font-size: 13px; overflow-wrap: anywhere; color: var(--soft)}
 #contributions summary {cursor: pointer; color: var(--mint)}
 #contributions ol {padding-left: 22px; line-height: 1.6; color: white}

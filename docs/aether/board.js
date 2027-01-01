@@ -698,16 +698,19 @@ export class TaskBoard {
       const reservationChanged = !!board.studio !== !!this.data?.studio
       this.data = board
       if (reservationChanged) window.isles.characters?.render()
-      this.button.classList.toggle('live', this.status.on)
+      const jobs = board.crew_jobs?.some(j => j.status === 'running')
+      this.button.classList.toggle('live', this.status.on || !!jobs)
       this.button.querySelector('span').textContent = this.status.reviews
         ? 'Tasks · Review'
         : this.status.on
           ? 'Tasks · On'
+          : jobs ? 'Tasks · Jobs'
           : this.status.waiting
             ? 'Tasks · Off'
             : 'Tasks'
       this.ui.footer.textContent = this.status.on
         ? 'Live board · ' + this.status.label
+        : jobs ? 'Background jobs running · Open Tasks to manage'
         : this.local
           ? board.models.length
             ? 'Live crew · Tasks off'
@@ -765,7 +768,8 @@ export class TaskBoard {
                     <p><a href="https://github.com/red-dra/clelie" target="_blank" rel="noopener noreferrer">clelie ↗</a> · Game source, tests and reviewed PRs</p>
                     <p><a href="https://github.com/red-dra/clelie-play" target="_blank" rel="noopener noreferrer">clelie-play ↗</a> · Release guide and site, read only</p>
                     <p>The crew can search the web and read public pages. Exa receives search terms and page URLs. Keep private details out of searches.</p>
-                    <p>Clelie reads selected files from GitHub automatically. Each model can inspect and test a temporary copy of committed code. Changes there disappear after the request.</p>
+                    <p>Each model gets a temporary copy of committed code. Edits to this copy disappear after the request. Publishing a change still needs review.</p>
+                    <p id="shellGuide" hidden>Commands start in the code copy. Ask the crew to save experiments in $WORK for this task or $SHARED for the whole crew. Packages and models can use disk space and GPU time. Up to four jobs can run for six hours each while the host is open. Stop worker cancels all jobs. Closing this tab leaves them running.</p>
                     <p>Refer to earlier work by number, for example “Continue Tasks 7 and 8”. The crew receives the goals, briefs, results and PR records. Choose Auto before starting a run that should open reviewed PRs.</p>
                   </details>
                 </div>
@@ -792,6 +796,7 @@ export class TaskBoard {
                 <p>Each author earns one point per merged PR. Independent review earns no points.</p>
                 <ol></ol><section aria-label="Pull request history"></section>
               </details>
+              <details id="shellJobs" hidden><summary></summary><ol></ol></details>
               <details id="taskLog" hidden><summary>Pass activity</summary><ol></ol></details>
               <div id="tasks"></div></div></div>`,
     )
@@ -928,6 +933,36 @@ export class TaskBoard {
         (b.models.length < 2
           ? 'Select at least two models to write and independently review PRs.'
           : 'The crew can open one PR per pass. You decide what to merge.')
+    }
+    const shell = b.crew_commands_supported && Array.isArray(b.crew_jobs)
+    $('shellGuide').hidden = !shell
+    if (shell && access !== 'answers') {
+      note.textContent += ' Commands can use public HTTPS, install packages and save task or shared files.'
+    }
+    const jobs = b.crew_jobs || []
+    const panel = $('shellJobs')
+    panel.hidden = !jobs.length
+    const jobsSignature = JSON.stringify(jobs)
+    if (panel.jobsSignature !== jobsSignature) {
+      panel.jobsSignature = jobsSignature
+      const running = jobs.filter(j => j.status === 'running').length
+      panel.querySelector('summary').textContent = 'Background jobs · ' + running + ' running'
+      panel.querySelector('ol').replaceChildren(...jobs.map(job => {
+        const li = document.createElement('li')
+        const scope = job.task == null ? 'Chat' : 'Task #' + job.task
+        li.textContent = scope + ' · ' + job.id.slice(0, 8) + ' · ' + job.status
+        li.title = job.id
+        if (job.status === 'running') {
+          const stop = document.createElement('button')
+          stop.type = 'button'
+          stop.className = 'ghost'
+          stop.textContent = 'Stop'
+          stop.setAttribute('aria-label', 'Stop job ' + job.id.slice(0, 8))
+          stop.onclick = () => this.sync({ op: 'stop_job', id: job.id })
+          li.append(' ', stop)
+        }
+        return li
+      }))
     }
     const log = b.log || []
     $('taskLog').hidden = !log.length

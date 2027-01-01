@@ -54,7 +54,7 @@ See [model setup](docs/guide.md#add-a-model) for profile formats and the differe
 | --- | --- |
 | Terminal chat and `clelie run` | The model leading a task can list, read and edit workspace files when its profile permits. Consulted peers have at most read access. |
 | Town Square and standalone Aether Isles | The presenter can use `team` to ask a peer or hand off a group discussion. These sessions have no workspace or shell access. |
-| Aether Isles in a linked checkout | Crew chat and Tasks can search the public web, read pages and work in a temporary copy of committed sources. On supported Macs each contributor can run sandboxed commands and Node tests in its own copy. Task **Answers** skips these tools. |
+| Aether Isles in a linked checkout | Crew chat and Tasks can research public sources. On supported Macs the [crew shell](distribution/studio/README.md#crew-shell) can download packages over HTTPS, run Python, Git and Metal workloads, save files and start background jobs. Task **Answers** skips these tools. |
 
 **Terminal shell access starts off.** In terminal chat, `/shell on` enables the restricted `run_command` tool. After command output, the session blocks further commands and edits. Use `/shell off` to disable shell access.
 
