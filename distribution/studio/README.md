@@ -189,12 +189,21 @@ defers automatic TUI restart and host replacement when switching models.
 
 The host clears account variables. Shells begin with an authenticated
 HTTPS proxy for public destinations on port 443. Clients must honor
-`HTTPS_PROXY`. After the model receives a web result, a shell result from
-a public connection or the output of a networked job, the rest of that
-request can inspect local files and logs offline. It cannot write files,
-start or stop jobs, or open shell connections. Plan related downloads in
-one command. A fresh request has its own tool permissions. Owner controls
-remain available throughout. Direct sockets, private services, owner Git credentials,
+`HTTPS_PROXY`. A web result switches the receiving model’s shell to
+offline, read-only inspection for the rest of the request. If a contributor uses
+a web source, the presenter inherits that restriction before seeing the
+findings. A successful public shell connection switches the whole request
+to inspection, even if a background job is still writing its log.
+Group related downloads in one command.
+
+During offline inspection, the crew can read files, use `@jobs` and check `@log ID`.
+It cannot write files, start or stop jobs, or open new shell connections.
+You can always stop jobs from **Tasks**. Each new request starts with its
+own permissions. Within the same host session, once a background job has
+connected, Clelie treats subsequent shell output and job logs for that task
+or chat as external. Even a local command could read a downloaded file.
+
+Direct sockets, private services, owner Git credentials,
 the live checkout and the world journal stay outside the sandbox. Keep
 private material out of shell inputs and saved files. Downloaded code
 can read exposed files, send data to public services, consume disk and GPU
@@ -203,8 +212,9 @@ before use. Installing a model locally does not register a provider or
 give it access to the owner's accounts.
 
 After building the CLI, run `node tests/crew-tools.e2e.cjs` with a mock crew.
-Set `CLELIE_LIVE_SHELL=1` for PyPI and GitHub reads, `CLELIE_LIVE_WEB=1`
-for search followed by a shell command, or `CLELIE_SHELL_UI=1` for the
+Set `CLELIE_LIVE_SHELL=1` for PyPI and GitHub reads and a live
+background log check, `CLELIE_LIVE_WEB=1` for search and a contributor’s
+web findings passed to the presenter, or `CLELIE_SHELL_UI=1` for the
 mobile stop button with Playwright and Chrome. On Apple silicon,
 `CLELIE_TEST_MLX=1` installs MLX in the disposable test environment and
 quantizes a synthetic matrix on the GPU. It downloads no model weights.

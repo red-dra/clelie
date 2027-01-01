@@ -54,6 +54,8 @@ async function check() {
   ]
   const replies = []
   const inspections = []
+  const background = []
+  const handoff = []
   let offered, answers, plan
   const concurrent = []
   const rounds = []
@@ -106,6 +108,32 @@ async function check() {
       delta = { content: JSON.stringify(data.includes('public page fixture')
         ? { action: 'research', reads: [{ url: 'https://doc.rust-lang.org/cargo/commands/cargo-test.html' }] }
         : { action: 'answer' }) }
+    } else if (data.includes('peer provenance fixture')) {
+      const peer = data.includes('Contribute your own verified findings')
+      const last = messages.findLast(m => m.role === 'tool')
+      const [name, args] = peer
+        ? ['web_fetch', { url: 'https://doc.rust-lang.org/cargo/commands/cargo-test.html' }]
+        : ['run_command', { command: inspect.replace('cat "$WORK/probe"', 'echo read-only') }]
+      handoff.push({ peer, names, last: last?.content, received: data.includes('verified peer source'),
+        description: tools.find(t => t.function.name === 'run_command')?.function.description })
+      delta = last
+        ? { content: peer ? 'verified peer source' : 'checked handoff' }
+        : { tool_calls: [{ index: 0, id: name, type: 'function',
+            function: { name, arguments: JSON.stringify(args) } }] }
+    } else if (data.includes('background provenance fixture')) {
+      const seen = messages.filter(m => m.role === 'tool').map(m => m.content)
+      const id = seen[0]?.match(/Started ([a-f0-9-]+)/)?.[1]
+      const command = [
+        '@start curl -fsS --max-time 20 https://pypi.org/simple/packaging/ >run.log && touch ready && sleep 90',
+        'i=0; while [ ! -f "$WORK/ready" ] && [ "$i" -lt 110 ]; do sleep 0.2; i=$((i+1)); done; tail -c 800 "$WORK/run.log"',
+        '@log ' + id,
+        inspect.replace('cat "$WORK/probe"', 'echo read-only'),
+      ][seen.length]
+      background.push({ names, last: seen.at(-1), description: tools.find(t => t.function.name === 'run_command')?.function.description })
+      delta = command
+        ? { tool_calls: [{ index: 0, id: 'bg' + seen.length, type: 'function',
+            function: { name: 'run_command', arguments: JSON.stringify({ command }) } }] }
+        : { content: 'checked live job' }
     } else if (data.includes('concurrent workspace fixture')) {
       const last = messages.findLast(m => m.role === 'tool')
       const role = data.includes('Contribute your own verified findings') ? 'peer' : 'presenter'
@@ -254,6 +282,21 @@ async function check() {
       assert(planned.includes('page evidence delivered'))
       assert(planned.includes('https://doc.rust-lang.org/cargo/commands/cargo-test.html'))
     }
+    if (mac && downloads) {
+      const task = JSON.parse(await run('research', 'background provenance fixture'))
+      assert.match(background[1].last, /Started /)
+      assert.match(background[2].last, /packaging/i)
+      assert.match(background[3].last, /Running for/)
+      for (const { names, description } of background.slice(2, 4)) {
+        assert.match(description, /offline/)
+        assert(!names.includes('write_file') && !names.includes('edit_file'))
+      }
+      assert.match(background[4].last, /read-only/)
+      const job = task.crew_jobs[0]
+      assert.equal(job.status, 'running')
+      await board('stop_job', { id: job.id })
+      assert.equal((await board('read')).crew_jobs[0].status, 'cancelled')
+    }
     assert.match(result, /workspace response/)
     await run('answers', 'plain fixture')
     assert.deepEqual(answers, [])
@@ -280,6 +323,15 @@ async function check() {
       assert.match(seen[3], /wrote|written|success/i)
     }
     assert(joined.includes('presenter checked task 1'))
+    if (mac && live) {
+      await run('research', 'peer provenance fixture')
+      assert.deepEqual(handoff.map(t => t.peer), [true, true, false, false])
+      assert.match(handoff[1].last, /cargo-test\(1\)/)
+      assert(handoff[2].received)
+      assert.match(handoff[2].description, /offline/)
+      assert(!handoff[2].names.includes('write_file') && !handoff[2].names.includes('edit_file'))
+      assert.match(handoff[3].last, /read-only/)
+    }
     assert(!fs.existsSync(marker))
     if (mac) {
       await board('select_models', { ids: ['test', 'test2', 'test3'], previous: ['test', 'test2'] })
