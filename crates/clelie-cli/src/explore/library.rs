@@ -104,6 +104,43 @@ struct Review {
 }
 
 impl Review {
+    // The private helper sends the actual edits and decisions with the
+    // outcome. Validate those in memory, never from editable workspace files.
+    fn verify_report(&self, text: &str, artifacts: &workspace::Artifacts) -> Result<()> {
+        let edits = artifacts
+            .edits
+            .as_ref()
+            .and_then(Value::as_array)
+            .context("Missing report revisions")?;
+        let last = edits.last().context("Missing report revision")?;
+        let decision = artifacts
+            .reviews
+            .as_ref()
+            .and_then(Value::as_array)
+            .and_then(|reviews| reviews.last())
+            .context("Missing independent report review")?;
+        ensure!(
+            artifacts
+                .research
+                .as_ref()
+                .is_some_and(|r| r["action"] == "report")
+                && last["revision"] == edits.len()
+                && last["edits"]
+                    .as_array()
+                    .is_some_and(|changes| changes.len() == 1)
+                && last["edits"][0]["replace"] == text
+                && edits
+                    .iter()
+                    .all(|edit| self.authors.iter().any(|author| edit["model"] == *author))
+                && decision["revision"] == last["revision"]
+                && decision["model"] == self.reviewer
+                && decision["approved"] == true
+                && !self.authors.contains(&self.reviewer),
+            "The final report must match the independently approved revision."
+        );
+        Ok(())
+    }
+
     fn delivery(
         self,
         access: Access,
@@ -309,6 +346,9 @@ async fn consult(
             }
             Message::Failed { message } => bail!("{message}"),
             Message::Result { outcome, artifacts } => {
+                if let Outcome::Report { text, crew } = &outcome {
+                    crew.verify_report(text, &artifacts)?;
+                }
                 pass.question.artifacts = artifacts;
                 return Ok(Continue(outcome));
             }
@@ -478,4 +518,40 @@ pub(super) async fn work(
     answer.text.push_str(&references_text);
     tools.append_sources(&mut answer.text);
     Ok(Continue(Delivery::Answer(answer)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_independently_approved_report_can_leave_the_host() {
+        let crew = Review {
+            reviewer: "reader".into(),
+            authors: vec!["writer".into()],
+        };
+        let report = "# Title\n\nEvidence";
+        let mut files = workspace::Artifacts {
+            research: Some(json!({"action":"report"})),
+            edits: Some(json!([
+                {"revision":1,"model":"writer","edits":[{"replace":"Draft"}]},
+                {"revision":2,"model":"writer","edits":[{"replace":report}]},
+            ])),
+            reviews: None,
+        };
+        assert!(crew.verify_report(report, &files).is_err());
+        for (revision, model, approved) in [
+            (1, "reader", true),
+            (2, "writer", true),
+            (2, "reader", false),
+        ] {
+            files.reviews = Some(json!([{"revision":revision,"model":model,"approved":approved}]));
+            assert!(crew.verify_report(report, &files).is_err());
+        }
+        files.reviews = Some(json!([{"revision":2,"model":"reader","approved":true}]));
+        assert!(crew.verify_report(report, &files).is_ok());
+        assert!(crew.verify_report("Different reply", &files).is_err());
+        files.research = Some(json!({"action":"answer"}));
+        assert!(crew.verify_report(report, &files).is_err());
+    }
 }

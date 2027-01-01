@@ -319,6 +319,46 @@ test('read-only runs, older hosts and last-resort reviewers cannot authorize rep
   }
 })
 
+test('chat replies, empty reports and failed passes stop before GitHub access', async () => {
+  const warning = '**No PR submitted.** No valid task plan. The crew continued with an answer only.'
+  const attempts = [
+    'Peer unavailable. Want me to retry?\n\n' + warning,
+    'A plain chat answer with no report heading.',
+    '## Findings\n\nThis is a subsection.',
+    '# @##\n\nNo usable title.',
+    '# Findings\n\n   ',
+    '# Findings\n\n**World library**\n\n- [Source](https://example.org)',
+    '# Findings\n\nDraft\n\n' + warning,
+    '# Findings\n\nDraft\n\n**No PR submitted.**\n',
+  ]
+  let requests = 0
+  for (const text of attempts) {
+    await assert.rejects(publishReport(text, () => { requests++ }), /warning|title/)
+  }
+  assert.equal(requests, 0)
+})
+
+test('a source list cannot turn a failed draft into a candidate for review', async () => {
+  const { library } = fixture()
+  let reviews = 0
+  const result = await runTask(
+    { text: 'Write a report on controls', access: 'auto', reports: true, passes: 0, models: ['a', 'b'] },
+    {
+      library, status() {}, guard() {},
+      send: async ({ brief }) => {
+        if (brief.startsWith('Choose'))
+          return { text: JSON.stringify({ action: 'report', reads: target.reads }) }
+        if (brief.startsWith('Write')) return { text: '{"markdown":"# Title only"}' }
+        reviews++
+        return { text: '{"approve":true,"finding":"OK"}' }
+      },
+    },
+  )
+  assert.equal(result.action, 'answer')
+  assert.equal(reviews, 0)
+  assert(!result.artifacts.edits)
+})
+
 test('report publication resumes an interrupted write, verifies the exact diff and never duplicates a PR', async () => {
   const report = '# Island review\n\nVerified observations.'
   const commit = 'a'.repeat(40)
