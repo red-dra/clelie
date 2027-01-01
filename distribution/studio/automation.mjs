@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { hostCall } from '../../docs/aether/calls.js'
-import { areas, ProposalRound } from '../../docs/aether/proposal.js'
+import { areas, ProposalRound, taskReply } from '../../docs/aether/proposal.js'
 import {
   availableAreas,
   checkedSource,
@@ -75,6 +75,7 @@ export class Improvement extends ProposalRound {
 
   prepare(snapshot, focus) {
     this.status(snapshot.name + ' · ' + focus)
+    this.snapshot = snapshot
     this.area = snapshot.area
     this.original = snapshot.code
     // Reject a broken edit before it can poison a later teammate's input.
@@ -103,7 +104,7 @@ export function taskNotes(...entries) {
   return (
     entries
       .filter(Boolean)
-      .map((text) => text.slice(-800))
+      .map((text) => taskReply(text).slice(-800))
       .join('\n') || undefined
   )
 }

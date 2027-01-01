@@ -852,11 +852,16 @@ pub async fn run_mycelium_cockpit(
             });
             if let Some(watch) = ready {
                 let result = state.restart_snapshot().and_then(|snapshot| {
-                    watch.replace(&snapshot, || {
+                    let mut replace = || watch.replace(&snapshot, || {
                         state.activity.present_bars()?;
                         drop(restore_guard.take());
                         Ok(())
-                    })
+                    });
+                    // Recheck under the shell admission lock right through exec.
+                    match state.world.as_ref().and_then(|w| w.host.as_ref()) {
+                        Some(host) => host.while_shell_idle(replace),
+                        None => replace(),
+                    }
                 });
                 // exec only returns on failure. Resume the old UI and avoid
                 // retrying the same broken install on every frame.

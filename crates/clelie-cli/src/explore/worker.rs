@@ -279,7 +279,14 @@ async fn run(
                 runner = app.runner.lock().await;
                 let message = match receipt {
                     Ok(pull) => format!("Report PR #{pull} ready for review"),
-                    Err(error) => format!("Report saved locally. PR unconfirmed · {error}"),
+                    Err(error) => {
+                        // A paused task can yield to other work. An unconfirmed
+                        // write on the active task must never repeat on its own.
+                        if runner.active == Some(id) {
+                            runner.enabled = false;
+                        }
+                        format!("Report saved locally. PR unconfirmed · {error}")
+                    }
                 };
                 runner.stage(id, message, None);
             } else if published && planning {
@@ -294,6 +301,9 @@ async fn run(
             }
             worker.set_active(None)?;
             runner.active = None;
+            if !runner.enabled {
+                return Ok(());
+            }
             if published
                 && planning
                 && !board::list(&app.dir)?

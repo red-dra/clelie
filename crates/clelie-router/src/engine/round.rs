@@ -5,6 +5,17 @@ use super::*;
 use clelie_providers::traits::CompletionResponse;
 use tokio::task::JoinSet;
 
+pub(super) fn needs_repair(response: &CompletionResponse, final_turn: bool) -> bool {
+    let text = response.text();
+    contains_raw_tool_call(&text)
+        || (final_turn
+            && (text.trim().is_empty()
+                || response
+                    .content
+                    .iter()
+                    .any(|b| matches!(b, ContentBlock::ToolUse { .. }))))
+}
+
 // Parallel streams must not overwrite the presenter's live answer.
 struct ContributionSink(Arc<dyn EventSink>);
 impl EventSink for ContributionSink {
@@ -18,6 +29,12 @@ impl EventSink for ContributionSink {
     }
 }
 
+#[derive(Default)]
+struct Contribution {
+    text: Option<String>,
+    taint: Option<Provenance>,
+}
+
 impl PolymorphicInnerLoop {
     // Box the participant loop because it reuses the regular router. An
     // empty discussion has no invited crew, so this cannot invite recursively.
@@ -25,27 +42,43 @@ impl PolymorphicInnerLoop {
         mut self,
         id: String,
         task: String,
-        history: Vec<Message>,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send>> {
+        mut session: SessionMemory,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<Contribution, RouterError>> + Send>,
+    > {
         Box::pin(async move {
-            let (dir, tools) = self.world_tools.as_ref()?.fork().await?;
+            let Some(parent) = &self.world_tools else {
+                return Ok(Contribution::default());
+            };
+            let Some((dir, tools)) = parent.fork(&id).await else {
+                return Ok(Contribution::default());
+            };
             self.workspace_root = dir;
             self.world_tools = Some(tools);
-            self.max_turns = Some(6);
+            self.max_turns = Some(16);
             self.event_sink = self
                 .event_sink
                 .take()
                 .map(|s| Arc::new(ContributionSink(s)) as Arc<dyn EventSink>);
-            let mut session = SessionMemory {
-                messages: history,
-                active_taint: None,
-            };
             let prompt = format!("Contribute your own verified findings to the presenter. Use the offered tools as needed. Your private scratch edits are not shared. Describe the exact changes and checks in your public contribution. Do not claim publication.\n{task}");
-            let out = self
+            match self
                 .run_with_session(&id, &mut session, &prompt, &SensorSuite::new())
                 .await
-                .ok()?;
-            (out.success && !out.final_response.trim().is_empty()).then_some(out.final_response)
+            {
+                Ok(out) => Ok(Contribution {
+                    text: (out.success && !out.final_response.trim().is_empty())
+                        .then_some(out.final_response),
+                    taint: out.final_taint,
+                }),
+                // An unavailable peer can be skipped. A peer stuck in the
+                // same invalid tool loop must stop the repeating worker.
+                Err(error @ RouterError::InvalidCrewReply(_)) => Err(error),
+                // A peer can affect shared files before an interrupted reply.
+                Err(_) => Ok(Contribution {
+                    text: None,
+                    taint: session.active_taint,
+                }),
+            }
         })
     }
 
@@ -89,6 +122,7 @@ impl PolymorphicInnerLoop {
         discussion: &mut Discussion<'_>,
         presenter: &HarnessCard,
         history: &[Message],
+        taint: &mut Option<Provenance>,
         task: &str,
         tracer: &mut TraceRecorder,
     ) -> Result<(), RouterError> {
@@ -103,9 +137,13 @@ impl PolymorphicInnerLoop {
         if self.world_tools.is_some() {
             let mut peers = JoinSet::new();
             for (index, card) in discussion.invited.iter().enumerate() {
-                let run =
-                    self.clone()
-                        .contribution(card.id.clone(), task.to_owned(), history.to_vec());
+                let session = SessionMemory {
+                    messages: history.to_vec(),
+                    active_taint: taint.clone(),
+                };
+                let run = self
+                    .clone()
+                    .contribution(card.id.clone(), task.to_owned(), session);
                 peers.spawn(async move { (index, run.await) });
             }
             while let Some(job) = peers.join_next().await {
@@ -116,12 +154,18 @@ impl PolymorphicInnerLoop {
                     return Ok(());
                 }
                 let card = discussion.invited[index];
+                let reply = reply?;
+                // Completion order must never let a clean contributor erase
+                // the provenance of an earlier peer's observations.
+                if let Some(origin) = reply.taint.filter(Provenance::is_tainted) {
+                    *taint = Some(origin);
+                }
                 discussion.contribute(
                     tracer,
                     index + 1,
                     &card.id,
                     &presenter.id,
-                    reply.as_deref(),
+                    reply.text.as_deref(),
                 )?;
             }
             return Ok(());

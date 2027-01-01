@@ -7,6 +7,7 @@ pub mod isles;
 pub mod workspace;
 use board::{Mode, Control};
 use anyhow::{ensure, Context, Result};
+use clelie_core::message::contains_raw_tool_call;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -110,6 +111,16 @@ fn validate_text(text: &str) -> Result<()> {
     Ok(())
 }
 
+// Old journals can contain provider control markup in place of an answer.
+// Keep the events and pass numbers intact, but never feed it back to a model.
+fn visible_reply(text: &str) -> &str {
+    if contains_raw_tool_call(text) {
+        "This pass returned a tool request instead of an answer. Retry the task."
+    } else {
+        text
+    }
+}
+
 fn next_task_id(state: &State) -> u64 {
     state.tasks.keys().next_back().copied().unwrap_or(0).saturating_add(1)
 }
@@ -142,7 +153,7 @@ impl State {
                             }
                             item.revision = record.id;
                             item.last_pass = Some(record.id);
-                            item.result = Some(workspace::document(text).to_owned());
+                            item.result = Some(workspace::document(visible_reply(text)).to_owned());
                             item.deliveries.push(workspace::Delivery { reply: record.id, pull: *pull, commit: None });
                             if pull.is_none() && model != "Crew Studio" {
                                 item.discussion = Some(record.id);
@@ -340,7 +351,7 @@ pub fn propose_silent(dir: &Path, text: String) -> Result<u64> {
 
 fn saved_replies(state: &State) -> impl DoubleEndedIterator<Item = String> + '_ {
     state.saved.iter().filter_map(|id| match &state.events[*id as usize] {
-        Event::ModelReply { model, text, .. } => Some(format!("#{id} · {model}\n{text}")),
+        Event::ModelReply { model, text, .. } => Some(format!("#{id} · {model}\n{}", visible_reply(text))),
         _ => None,
     })
 }
@@ -378,7 +389,7 @@ fn thread_question(state: &State, target: Option<u64>, context_label: &str) -> R
         let (speaker, text, previous) = match event {
             Event::Post { text, .. } | Event::TaskProposed { text, .. } => ("post", text.as_str(), None),
             Event::Reply { parent, text, .. } => ("user", text.as_str(), Some(*parent)),
-            Event::ModelReply { parent, model, text, .. } => (model.as_str(), text.as_str(), Some(*parent)),
+            Event::ModelReply { parent, model, text, .. } => (model.as_str(), visible_reply(text), Some(*parent)),
             Event::SavedReply { reply } => ("memory", "Saved model answer", Some(*reply)),
             _ => ("simulation", "Offline event", None),
         };
@@ -433,6 +444,7 @@ impl Question {
         // workspace export. Human input and journal replay stay strict.
         let mut text = text.trim().replace('\t', "    ").replace("\r\n", "\n").replace('\r', "\n");
         text.retain(|ch| ch == '\n' || !ch.is_control());
+        ensure!(!contains_raw_tool_call(&text), "Model returned tool markup instead of an answer.");
         if let Some((task, _)) = self.reservation {
             let item = &journal.state.tasks[&task];
             if self.planning {
@@ -499,7 +511,7 @@ pub fn snapshot(dir: &Path) -> Result<Snapshot> {
             let text = match event {
                 Event::ModelReply { parent, model, peers, text, .. } => {
                     let with = if peers.is_empty() { String::new() } else { format!(" with {}", peers.join(", ")) };
-                    format!("{model}{with} → #{parent}\n{text}")
+                    format!("{model}{with} → #{parent}\n{}", visible_reply(text))
                 }
                 Event::SavedReply { reply } => format!("You saved answer #{reply} to memory"),
                 Event::Post { text, .. } => format!("You  ·  {text}"),

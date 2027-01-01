@@ -15,9 +15,39 @@ import {
   publishReport,
 } from '../distribution/studio/review.mjs'
 import { validate } from '../distribution/studio/validate.mjs'
-import { revise } from '../docs/aether/proposal.js'
+import { requestsPull, revise } from '../docs/aether/proposal.js'
 
 const main = mainRevision()
+
+test('only direct publication requests require Auto', () => {
+  for (const text of ['Review, revise and submit prs of solutions.', 'Open a PR.',
+    'Please create a new pull request', 'Improve lighting, then publish separate PRs'])
+    assert(requestsPull(text), text)
+  for (const text of ['Do not open a PR', "Please don't submit PRs", 'Review open PRs',
+    'How do I open a PR?', 'Please explain how to submit a pull request', 'Check PR #2'])
+    assert(!requestsPull(text), text)
+})
+
+test('a PR request blocks before any calls or stops on an answer-only plan', async () => {
+  const job = { models: ['one', 'two'], passes: 0, text: 'Revise and submit PRs.' }
+  const { library, log } = fixture()
+  let calls = 0
+  const options = {
+    library,
+    status() {},
+    send: async () => {
+      calls++
+      return { text: '{"action":"answer"}' }
+    },
+  }
+  await assert.rejects(runTask({ ...job, access: 'research' }, options), /Select Auto/)
+  await assert.rejects(runTask({ ...job, access: 'auto', models: ['one'] }, options), /two models/)
+  await assert.rejects(runTask({ ...job, text: 'Improve', brief: 'Open a PR.' }, options), /Select Auto/)
+  assert.equal(calls, 0)
+  assert.deepEqual(log, [])
+  await assert.rejects(runTask({ ...job, access: 'auto' }, options), /No PR opened/)
+  assert.equal(calls, 1)
+})
 
 test('stage contracts only select known inputs and reject partial instructions', () => {
   const rule =
@@ -151,6 +181,84 @@ test('a last-resort reviewer can research but cannot edit, even if it requests i
     assert.deepEqual(prompts.at(-1).editable, {})
     if (passes === 1) assert(result.citations[0].includes('world.js'))
     else assert.match(result.warning, /answer|review/i)
+  }
+})
+
+test('a focused PR repairs a wrong-file edit and reviews the pinned revision with a large crew', async () => {
+  const { library } = fixture({ pulls: [{ head: { repo, ref: 'crew/guidance-existing' } }] })
+  const models = Array.from({ length: 9 }, (_, i) => 'crew' + i)
+  const calls = []
+  const snapshot = selectArea('sky', main)
+  const result = await runTask(
+    { models, text: 'Improve the game, revise and submit PRs.', passes: 18, access: 'auto' },
+    {
+      library,
+      status() {},
+      guard() {},
+      publish: async ({ content }) => {
+        assert.equal(content, snapshot.source.replace('0xf0bdca', '0x00aabb'))
+        return 'https://github.com/red-dra/clelie/pull/80'
+      },
+      send: async ({ slot, planning, brief, revision }) => {
+        const input = JSON.parse(brief.split('\n').at(-1))
+        calls.push(slot)
+        if (planning) {
+          assert(!revision)
+          assert.match(input.editable.sky, /scene\.js/)
+          assert(!input.editable.guidance)
+          return { text: JSON.stringify(target) }
+        }
+        assert.equal(input.target.path, snapshot.path)
+        assert.deepEqual(revision, { base: main, area: 'sky', code: input.code })
+        if (calls.length === 2)
+          return { text: JSON.stringify({ edits: [{ find: 'export const route', replace: 'wrong file' }] }) }
+        if (calls.length === 3) {
+          assert.match(input.feedback, /did not match/)
+          assert.equal(input.code, snapshot.code)
+          return { text: JSON.stringify({ edits: [{ find: '0xf0bdca', replace: '0x00aabb' }] }) }
+        }
+        assert.equal(input.code, snapshot.code.replace('0xf0bdca', '0x00aabb'))
+        return { text: '{"approve":true,"finding":"Checked fog color"}' }
+      },
+    },
+  )
+  assert.deepEqual(calls, [1, 1, 1, 0])
+  assert.equal(result.action, 'published')
+  assert.deepEqual(result.authors, ['crew1'])
+  assert.equal(result.reviewer, 'crew0')
+  assert.equal(result.artifacts.edits.length, 1)
+})
+
+test('a focused PR never publishes a second mismatch or an unresolved review', async () => {
+  for (const invalid of [true, false]) {
+    const { library } = fixture()
+    let edits = 0
+    let reviews = 0
+    let writes = 0
+    await assert.rejects(runTask(
+      { models: ['reader', 'writer'], text: 'Improve the sky and open a PR.', passes: 0, access: 'auto' },
+      {
+        library,
+        status() {},
+        guard() {},
+        publish: async () => { writes++ },
+        send: async ({ slot, planning, revision }) => {
+          if (planning) return { text: JSON.stringify(target) }
+          if (!slot) {
+            reviews++
+            return { text: '{"approve":false,"finding":"Check bridge visibility."}' }
+          }
+          edits++
+          const find = invalid ? 'missing in this section' : edits === 1 ? '0xf0bdca' : '0xaa00ee'
+          if (!invalid) assert(revision.code.includes(find))
+          const replace = edits === 1 ? '0xaa00ee' : '0x112233'
+          return { text: JSON.stringify({ edits: [{ find, replace }] }) }
+        },
+      },
+    ), invalid ? /no valid edit/i : /unresolved/i)
+    assert.equal(edits, 2)
+    assert.equal(reviews, invalid ? 0 : 2)
+    assert.equal(writes, 0)
   }
 })
 

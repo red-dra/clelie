@@ -104,6 +104,8 @@ impl TaskContext {
         })
     }
 
+    pub(super) fn current(&self) -> Option<u64> { self.current }
+
     pub(super) fn available(&self) -> bool {
         !self.items.is_empty()
     }

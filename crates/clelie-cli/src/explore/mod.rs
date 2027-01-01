@@ -51,6 +51,7 @@ struct App {
     calls: Arc<calls::Calls>,
     interactions: Arc<tokio::sync::RwLock<()>>,
     runner: Arc<Mutex<Runner>>,
+    jobs: Arc<crew_tools::Jobs>,
     feedback: Arc<std::sync::Mutex<feedback::Tracker>>,
     sharing: Arc<Mutex<Option<share::Share>>>,
 }
@@ -91,6 +92,7 @@ enum Command {
     },
     Read,
     RefreshReviews,
+    StopJob { id: uuid::Uuid },
     Share {
         reach: share::Reach,
         scene: room::Frame,
@@ -321,6 +323,7 @@ impl App {
             Command::Control { task, action } => {
                 board::control(&self.dir, task, action)?;
                 self.runner.lock().await.cancel_pass(task);
+                if action != Control::Resume { self.jobs.cancel(Some(task)).await; }
             }
             Command::Start {
                 limit,
@@ -331,7 +334,11 @@ impl App {
                 .lock()
                 .await
                 .start(self.clone(), limit, world, access)?,
-            Command::Stop => self.runner.lock().await.stop(),
+            Command::Stop => {
+                self.runner.lock().await.stop();
+                self.jobs.cancel(None).await;
+            }
+            Command::StopJob { id } => self.jobs.stop(id, None).await?,
             Command::SkipModel { call } => self.runner.lock().await.skip(call),
             Command::StudioBegin { task } => {
                 let token = self.runner.lock().await.begin_studio(self, task)?;
@@ -378,6 +385,7 @@ impl App {
             "current_call":runner.current_call(),
             "access":runner.access, "public_prs_supported":true, "log":runner.log,
             "crew_commands_supported":crew_tools::commands_supported(),
+            "crew_jobs":self.jobs.list(None),
             "task_references_supported":true,
             "running": runner.enabled, "active": runner.active,
             "remaining": runner.remaining, "message": runner.message,
@@ -537,17 +545,20 @@ pub(crate) struct Host {
     url: String,
     app: Arc<Owner>,
     server: tokio::task::JoinHandle<Result<()>>,
+    jobs: Arc<crew_tools::Jobs>,
 }
 
 impl Drop for Host {
     fn drop(&mut self) {
         self.server.abort();
+        self.jobs.shutdown();
     }
 }
 
 impl App {
     pub(crate) fn busy(&self) -> bool {
-        self.conversation.try_lock().is_err()
+        self.jobs.busy()
+            || self.conversation.try_lock().is_err()
             || self.casting.try_lock().is_err()
             || self
                 .sharing
@@ -559,6 +570,10 @@ impl App {
 }
 
 impl Host {
+    pub(crate) fn while_shell_idle(&self, replace: impl FnOnce() -> Result<()>) -> Result<()> {
+        self.jobs.while_idle(replace)
+    }
+
     pub(crate) fn busy(&self) -> bool {
         self.app.busy()
     }
@@ -578,8 +593,9 @@ impl Host {
             if existing.app.initial != models || existing.server.is_finished() {
                 ensure!(
                     !existing.busy(),
-                    "Wait for chat to finish, end sharing and stop the worker before switching models."
+                    "Finish chat, end sharing and stop any worker or background jobs before switching models."
                 );
+                existing.jobs.close_if_idle()?;
                 *handle = None;
             }
         }
@@ -631,6 +647,7 @@ impl Host {
             .await
             .with_context(|| format!("Could not start the local world on port {}", options.port))?;
         let host = listener.local_addr()?.to_string();
+        let jobs = Arc::new(crew_tools::Jobs::default());
         let app = Arc::new(Owner::new(
             App {
                 port: listener.local_addr()?.port(),
@@ -646,6 +663,7 @@ impl Host {
                 calls: Arc::default(),
                 interactions: Arc::default(),
                 runner: Arc::default(),
+                jobs: jobs.clone(),
                 feedback: Arc::default(),
             },
             disc,
@@ -654,7 +672,7 @@ impl Host {
         let endpoint = Endpoint::new(host, false, Access::Owner(app.clone()));
         let url = endpoint.url();
         let server = tokio::spawn(Self::listen(listener, endpoint));
-        Ok(Self { app, server, url })
+        Ok(Self { app, server, url, jobs })
     }
 
     fn listen(
@@ -712,5 +730,13 @@ pub async fn serve(
             eprintln!("{error}");
         }
     }
-    (&mut host.server).await?
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    tokio::select! {
+        result = &mut host.server => result?,
+        _ = term.recv() => Ok(()),
+        signal = tokio::signal::ctrl_c() => {
+            signal?;
+            Ok(())
+        }
+    }
 }

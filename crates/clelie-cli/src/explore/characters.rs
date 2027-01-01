@@ -120,6 +120,7 @@ impl App {
         let mut result = json!({"members":members});
         if !guest && !keys.is_empty() {
             result["crew_tools"] = json!(super::library::checkout().is_some());
+            result["crew_shell"] = json!(crew_tools::commands_supported() && super::library::checkout().is_some());
             let resting: Vec<_> = cast
                 .resting(&keys)
                 .map(|c| json!({"id":c.id,"name":c.persona.name}))

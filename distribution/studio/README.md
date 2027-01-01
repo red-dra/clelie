@@ -100,12 +100,12 @@ send source and local task details to the providers selected for the run.
 
 On a linked host, crew chat, brief writers, planners, authors, reviewers and
 answer contributors have project and public lookup tools in Research and Auto.
-Parallel contributors can take up to six turns each and share the discussion's
-three public lookups. Models use separate scratch copies of selected committed
-files from local HEAD. These can differ from the pinned main branch. On Macs
-with `sandbox-exec`, each copy allows six commands of up to 12 seconds each.
-The shell supports file utilities and Homebrew Node tests. It has no network
-or access to the original checkout. Temporary edits disappear after the request.
+Parallel contributors can take up to 16 turns each and share the discussion's
+three Exa lookups. Each model gets a separate scratch copy. In the Tasks
+workflow, game editors and reviewers start from the pinned main commit with
+the exact proposed section applied. Other requests use selected committed
+files from local HEAD, which can differ from main. Source edits in these
+copies disappear after the request. Use the crew shell for persistent files.
 An explicit `team` consultation remains read-only in the caller's workspace.
 Only the reviewed workflow can deliver changes. **Answers** skips tools.
 
@@ -131,19 +131,93 @@ Embedded image data is excluded from excerpts.
   for comparison. It is a generated publication. Its files are read-only
   here so changes go through the source repository and release process.
 
-Editors build on each other's work. A non-author checks the exact revision,
+When a task explicitly requests a PR, the planner takes the first edit
+and other editors can step in if needed. Once one author produces a valid
+game edit, it goes directly to review. A mismatched edit gets one chance
+for correction within the pass budget. In other tasks, editors can build
+on each other's work. A non-author checks the exact revision,
 with one revision round if requested. A failed model can hand off to another
 selected model. If only the designated reviewer can plan, the crew can
-still research or answer. Editing requires a separate author. The host
+still research or answer unless the task requires a PR. Editing requires a separate author. The host
 normalizes the plan's focus before editing and saving the PR receipt.
 Each library pass has up to three more planning, editing
 and review requests than the selected model count. Tool use can add
-model calls within each request. An ordinary answer or
+model calls within each request. A planning request has up to 12 turns,
+and an editing or review request has up to 24. A malformed final reply
+can trigger one additional attempt without tools. An ordinary answer or
 research summary can also invoke the full discussion crew. The host checks
 the board reservation before calls and publication. Stale tasks, unresolved
 reviews and failed checks cannot issue a PR. Later passes retain the latest
 discussion alongside the PR checkpoint. The host reduces optional context
 when necessary to fit the 20,000-byte brief without cutting reviewed code.
+
+## Crew shell
+
+On linked Macs with `sandbox-exec`, the existing `run_command` tool supports
+public HTTPS, local Git repositories, Python environments, Node and Metal.
+Install dependencies inside the workspace. Available binaries depend on the
+Mac. Each command starts a new shell. Model turn budgets bound the number of
+calls. Longer tool loops can use more provider quota.
+
+| Location | Lifetime and access |
+| --- | --- |
+| `$SRC` | Private source snapshot for one model request. The shell starts here. |
+| `$WORK` | Persistent directory for the task or chat. Each parallel contributor gets its own directory, Git state, virtual environments and caches. |
+| `$SHARED` | Persistent artifacts available to all tasks and crew chats in this world. Use for reusable datasets or model weights. |
+
+Find saved files under `crew-files/task-<id>`, `crew-files/chat` and
+`crew-files/shared` in the world state directory. Parallel contributors use
+`crew-files/contributors/<task-or-chat>/<model-hash>`. The name comes from
+the model ID and stays stable when the persona changes. Share deliverables
+explicitly through `$SHARED`, using distinct filenames. Archiving a task preserves
+its files. A working persona lasts for the request and can change at any
+time. Clelie never loads a saved persona from these directories.
+
+For example, a contributor can run `python3 -m venv "$WORK/venv"`, then
+`"$WORK/venv/bin/python" -m pip install --only-binary=:all: packaging`.
+For a long run, first save the script in `$WORK`. Send
+`@start venv/bin/python experiment.py >run.log 2>&1` as the entire command.
+The job starts in `$WORK` with a separate empty scratch directory. Read
+progress with `tail "$WORK/run.log"`. Use `@jobs`, `@log ID` for status
+and bounded final output, or `@stop ID`. Jobs retain no model session.
+The host keeps the latest 32 jobs in memory. Foreground commands have
+120 seconds. Up to four background jobs can run for six hours each.
+Use **Tasks → Background jobs** to stop one. **Stop all jobs** is available
+while the worker is idle. **Stop worker and jobs** cancels both when active.
+A slot becomes available after its process has exited. Live shell work
+defers automatic TUI restart and host replacement when switching models.
+
+The host clears account variables. Shells begin with an authenticated
+HTTPS proxy for public destinations on port 443. Clients must honor
+`HTTPS_PROXY`. A web result switches the receiving model’s shell to
+offline, read-only inspection for the rest of the request. If a contributor uses
+a web source, the presenter inherits that restriction before seeing the
+findings. A successful public shell connection switches the whole request
+to inspection, even if a background job is still writing its log.
+Group related downloads in one command.
+
+During offline inspection, the crew can read files, use `@jobs` and check `@log ID`.
+It cannot write files, start or stop jobs, or open new shell connections.
+You can always stop jobs from **Tasks**. Each new request starts with its
+own permissions. Within the same host session, once a background job has
+connected, Clelie treats subsequent shell output and job logs for that task
+or chat as external. Even a local command could read a downloaded file.
+
+Direct sockets, private services, owner Git credentials,
+the live checkout and the world journal stay outside the sandbox. Keep
+private material out of shell inputs and saved files. Downloaded code
+can read exposed files, send data to public services, consume disk and GPU
+resources and change shared artifacts. Verify sources and model licenses
+before use. Installing a model locally does not register a provider or
+give it access to the owner's accounts.
+
+After building the CLI, run `node tests/crew-tools.e2e.cjs` with a mock crew.
+Set `CLELIE_LIVE_SHELL=1` for PyPI and GitHub reads and a live
+background log check, `CLELIE_LIVE_WEB=1` for search and a contributor’s
+web findings passed to the presenter, or `CLELIE_SHELL_UI=1` for the
+mobile stop button with Playwright and Chrome. On Apple silicon,
+`CLELIE_TEST_MLX=1` installs MLX in the disposable test environment and
+quantizes a synthetic matrix on the GPU. It downloads no model weights.
 
 ## Validation and release
 

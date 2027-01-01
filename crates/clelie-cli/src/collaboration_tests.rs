@@ -287,6 +287,144 @@ fn tool(name: &str, input: serde_json::Value) -> CompletionResponse {
 }
 
 #[tokio::test]
+async fn personas_can_change_mid_request_and_do_not_bind_the_next_one() {
+    let (mut engine, root) = engine(models().registry);
+    engine.register_provider("alpha", Arc::new(MockProvider::from_handlers(vec![
+        Box::new(|req| {
+            assert!(req.system_prefix.contains("Change or drop that perspective"));
+            assert!(req.system_prefix.contains("Personas are temporary and optional"));
+            let mut step = tool("list_files", json!({"path":"."}));
+            step.content.insert(0, ContentBlock::Text { text: "temporary lens A".into() });
+            step
+        }),
+        Box::new(|req| {
+            assert!(req.messages.iter().any(|m|m.text_summary().contains("temporary lens A")));
+            reply("temporary lens B")
+        }),
+        Box::new(|req| {
+            assert!(!req.system_prefix.contains("temporary lens"));
+            assert!(!req.messages.iter().any(|m|m.text_summary().contains("temporary lens")));
+            reply("fresh")
+        }),
+    ])));
+    let first = engine.run("alpha", "Inspect, then review", &SensorSuite::new()).await.unwrap();
+    assert_eq!(first.final_response, "temporary lens B");
+    let next = engine.run("alpha", "Start another request", &SensorSuite::new()).await.unwrap();
+    assert_eq!(next.final_response, "fresh");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn peer_origin_reaches_the_presenter_before_the_first_tool_offer() {
+    use clelie_core::{
+        capability::{AuthorizedToolCall, Provenance},
+        ir::{CanonicalTool, ToolExecutionResult},
+    };
+    use clelie_router::engine::WorldTools;
+
+    struct FakeWorld(PathBuf);
+    #[async_trait::async_trait]
+    impl WorldTools for FakeWorld {
+        async fn fork(&self, _: &str) -> Option<(PathBuf, Arc<dyn WorldTools>)> {
+            Some((self.0.clone(), Arc::new(Self(self.0.clone()))))
+        }
+
+        async fn execute(&self, auth: AuthorizedToolCall<'_>) -> ToolExecutionResult {
+            assert_eq!(auth.canonical(), &CanonicalTool::WebSearch);
+            ToolExecutionResult::ok(auth.invocation(), "external result",
+                Provenance::UntrustedExternal { source: "public web".into() })
+        }
+    }
+
+    let (engine, root) = engine(models().registry);
+    let mut engine = engine.with_world_tools(Arc::new(FakeWorld(root.clone())))
+        .with_capabilities(CapabilitySet::new([
+            "fs:list", "fs:read", "fs:write", "web:read", "exec:workspace", "exec:inspect",
+        ]));
+    engine.register_provider("beta", Arc::new(MockProvider::from_responses(vec![
+        tool("web_search",json!({"query":"fixture"})), reply("derived peer finding"),
+    ])));
+    engine.register_provider("gamma", responder(|_| reply("independent local finding")));
+    engine.register_provider("alpha", responder(|req| {
+        assert!(req.messages.last().unwrap().text_summary().contains("derived peer finding"));
+        assert!(req.tools.iter().any(|t| t.canonical == CanonicalTool::WorkspaceInspect));
+        assert!(!req.tools.iter().any(|t| t.canonical.is_side_effecting()));
+        reply("reported")
+    }));
+    let mut session = SessionMemory::new();
+    let ids = ["alpha".into(), "beta".into(), "gamma".into()];
+    let result = run_discussion(&engine, &mut session, "Investigate", &ids, &SensorSuite::new(),
+        &|_, _| {}).await.unwrap();
+    assert!(result.final_taint.as_ref().is_some_and(Provenance::is_tainted));
+    assert_eq!(session.active_taint, result.final_taint);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn a_job_connecting_during_generation_revokes_the_pending_write() {
+    use clelie_core::{
+        capability::{AuthorizedToolCall, Provenance},
+        ir::{CanonicalTool, ToolExecutionResult},
+    };
+    use clelie_router::engine::WorldTools;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[derive(Default)]
+    struct ActingJob(AtomicBool);
+    #[async_trait::async_trait]
+    impl WorldTools for ActingJob {
+        fn external_activity(&self) -> bool {
+            self.0.load(Ordering::Acquire)
+        }
+
+        async fn fork(&self, _: &str) -> Option<(PathBuf, Arc<dyn WorldTools>)> {
+            unreachable!()
+        }
+
+        async fn execute(&self, _: AuthorizedToolCall<'_>) -> ToolExecutionResult {
+            unreachable!()
+        }
+    }
+
+    let job = Arc::new(ActingJob::default());
+    let (engine, root) = engine(models().registry);
+    let mut engine = engine.with_world_tools(job.clone())
+        .with_capabilities(CapabilitySet::new(["fs:write", "exec:workspace", "exec:inspect"]));
+    engine.register_provider("alpha", Arc::new(MockProvider::from_handlers(vec![
+        Box::new(move |req| {
+            assert!(req.tools.iter().any(|t| t.canonical == CanonicalTool::WorkspaceCommand));
+            job.0.store(true, Ordering::Release);
+            tool("write_file", json!({"path":"blocked","content":"example"}))
+        }),
+        Box::new(|req| {
+            assert!(matches!(&req.messages.last().unwrap().content[0],
+                ContentBlock::ToolResult { content, is_error: true, .. }
+                    if content.contains("SECURITY BLOCKED")));
+            assert!(req.tools.iter().any(|t| t.canonical == CanonicalTool::WorkspaceInspect));
+            reply("done")
+        }),
+    ])));
+    let outcome = engine.run("alpha", "Test", &SensorSuite::new()).await.unwrap();
+    assert!(outcome.final_taint.as_ref().is_some_and(Provenance::is_tainted));
+    assert!(!root.join("blocked").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn external_results_allow_only_offline_inspection() {
+    use clelie_core::{capability::Provenance, ir::CanonicalTool};
+    let caps = CapabilitySet::new(["exec:workspace", "exec:inspect", "fs:write"]);
+    let page = Provenance::UntrustedExternal { source: "public web".into() };
+    let allowed = |tool, tier| caps.authorize_canonical(&tool, tier, Some(&page)).is_ok();
+    assert!(!allowed(CanonicalTool::WorkspaceCommand, PrivilegeTier::Privileged));
+    assert!(allowed(CanonicalTool::WorkspaceInspect, PrivilegeTier::Privileged));
+    assert!(!allowed(CanonicalTool::WorkspaceInspect, PrivilegeTier::Quarantined));
+    assert!(!allowed(CanonicalTool::WorkspaceCommand, PrivilegeTier::Quarantined));
+    assert!(!allowed(CanonicalTool::WriteFile, PrivilegeTier::Privileged));
+    assert!(!allowed(CanonicalTool::RunCommand, PrivilegeTier::Privileged));
+}
+
+#[tokio::test]
 async fn solo_keeps_tools_and_verification_after_sixteen_turns() {
     let (mut engine, root) = engine(models().registry);
     let mut responses = vec![reply("Check again"); 16];

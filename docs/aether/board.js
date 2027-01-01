@@ -3,6 +3,7 @@ import { TaskWorkspace, renderEdits } from './workspace.js'
 import { hostCall } from './calls.js'
 import { renderMarkdown } from './markdown.js'
 import { skin } from './circuit.js'
+import { requestsPull, taskReply } from './proposal.js'
 
 const saveKey = 'clelie.islands.v1'
 
@@ -420,6 +421,15 @@ export class UsagePanel {
 
 const pending = (item) => item.status === 'queued' || item.status === 'permanent'
 
+// Follow board::State::next. Drafting a brief never requires publication access.
+function nextPull(items) {
+  const next = items.filter(pending).sort((a, b) =>
+    (a.status === 'permanent') - (b.status === 'permanent') ||
+    (a.last_pass ?? -1) - (b.last_pass ?? -1) || a.id - b.id)[0]
+  if (!next || (next.guided && !next.brief)) return
+  if (requestsPull(next.text) || requestsPull(next.brief?.text)) return next
+}
+
 function taskStatus(item, board) {
   if (item.id === board.other_worker?.active) return 'running in another window'
   if (item.id === board.active) return board.running ? 'running' : 'stopping'
@@ -679,21 +689,28 @@ export class TaskBoard {
     try {
       const board = await this.inspect(command)
       if (revision !== this.sequence) return
+      for (const item of board.items) {
+        if (item.result) item.result = taskReply(item.result)
+        if (item.discussion) item.discussion = taskReply(item.discussion)
+      }
       this.status = workerStatus(board)
       this.activity.render(board, this.data, this.status)
       const reservationChanged = !!board.studio !== !!this.data?.studio
       this.data = board
       if (reservationChanged) window.isles.characters?.render()
-      this.button.classList.toggle('live', this.status.on)
+      const jobs = board.crew_jobs?.some(j => j.status === 'running')
+      this.button.classList.toggle('live', this.status.on || !!jobs)
       this.button.querySelector('span').textContent = this.status.reviews
         ? 'Tasks · Review'
         : this.status.on
           ? 'Tasks · On'
+          : jobs ? 'Tasks · Jobs'
           : this.status.waiting
             ? 'Tasks · Off'
             : 'Tasks'
       this.ui.footer.textContent = this.status.on
         ? 'Live board · ' + this.status.label
+        : jobs ? 'Background jobs running · Open Tasks to manage'
         : this.local
           ? board.models.length
             ? 'Live crew · Tasks off'
@@ -744,12 +761,15 @@ export class TaskBoard {
                     <option value="answers">Answers · No lookups</option>
                   </select>
                   <p id="accessNote"></p>
+                  <p id="prNeeded" role="status" hidden></p>
+                  <button id="chooseAuto" hidden>Choose Auto · public PRs</button>
                   <details id="librarySources">
                     <summary>Web &amp; project sources</summary>
                     <p><a href="https://github.com/red-dra/clelie" target="_blank" rel="noopener noreferrer">clelie ↗</a> · Game source, tests and reviewed PRs</p>
                     <p><a href="https://github.com/red-dra/clelie-play" target="_blank" rel="noopener noreferrer">clelie-play ↗</a> · Release guide and site, read only</p>
                     <p>The crew can search the web and read public pages. Exa receives search terms and page URLs. Keep private details out of searches.</p>
-                    <p>Clelie reads selected files from GitHub automatically. Each model can inspect and test a temporary copy of committed code. Changes there disappear after the request.</p>
+                    <p>Each model gets a temporary copy of committed code. Edits to this copy disappear after the request. Publishing a change still needs review.</p>
+                    <p id="shellGuide" hidden>Commands start in the code copy. Ask the crew to save experiments in $WORK for this task or $SHARED for the whole crew. Packages and models can use disk space and GPU time. Up to four jobs can run for six hours each while the host is open. Parallel contributors have separate work folders. Web results from a contributor put the presenter’s shell in read-only mode. A public shell connection, even from a background job, limits the crew to offline inspection for the rest of that request. Use the stop controls in Tasks to cancel jobs. Closing this tab leaves them running.</p>
                     <p>Refer to earlier work by number, for example “Continue Tasks 7 and 8”. The crew receives the goals, briefs, results and PR records. Choose Auto before starting a run that should open reviewed PRs.</p>
                   </details>
                 </div>
@@ -776,12 +796,17 @@ export class TaskBoard {
                 <p>Each author earns one point per merged PR. Independent review earns no points.</p>
                 <ol></ol><section aria-label="Pull request history"></section>
               </details>
+              <details id="shellJobs" hidden><summary></summary><ol></ol></details>
               <details id="taskLog" hidden><summary>Pass activity</summary><ol></ol></details>
               <div id="tasks"></div></div></div>`,
     )
     $('boardJoin').onclick = () =>
       $(this.local && window.isles.characters?.live ? 'characters' : 'models').click()
     $('refreshReviews').onclick = () => this.sync({ op: 'refresh_reviews' })
+    $('chooseAuto').onclick = () => {
+      this.access = 'public_auto'
+      this.refresh()
+    }
     $('taskAccess').onchange = () => {
       this.access = $('taskAccess').value
       this.refresh()
@@ -846,12 +871,45 @@ export class TaskBoard {
 
   run(limit) {
     $('feedback').textContent = ''
+    if (this.data.library && !window.isles.studio && nextPull(this.data.items) &&
+        (this.access !== 'public_auto' || !this.data.public_prs_supported || this.data.models.length < 2)) {
+      $('prNeeded').scrollIntoView({ block: 'nearest' })
+      return
+    }
     return this.sync({
       op: 'start',
       limit,
       access: this.data.library && !window.isles.studio ? this.access : undefined,
       world: this.local ? undefined : window.isles.characters?.worldView(),
     })
+  }
+
+  renderJobs(b) {
+    const jobs = b.crew_jobs || []
+    const panel = $('shellJobs')
+    panel.hidden = !jobs.length
+    const jobsSignature = JSON.stringify(jobs)
+    if (panel.jobsSignature !== jobsSignature) {
+      panel.jobsSignature = jobsSignature
+      const running = jobs.filter(j => j.status === 'running').length
+      panel.querySelector('summary').textContent = 'Background jobs · ' + running + ' running'
+      panel.querySelector('ol').replaceChildren(...jobs.map(job => {
+        const li = document.createElement('li')
+        const scope = job.task == null ? 'Chat' : 'Task #' + job.task
+        li.textContent = scope + ' · ' + job.id.slice(0, 8) + ' · ' + job.status
+        li.title = job.id
+        if (job.status === 'running') {
+          const stop = document.createElement('button')
+          stop.type = 'button'
+          stop.className = 'ghost'
+          stop.textContent = 'Stop'
+          stop.setAttribute('aria-label', 'Stop job ' + job.id.slice(0, 8))
+          stop.onclick = () => this.sync({ op: 'stop_job', id: job.id })
+          li.append(' ', stop)
+        }
+        return li
+      }))
+    }
   }
 
   renderLibrary(b, on, waiting) {
@@ -868,6 +926,18 @@ export class TaskBoard {
         : 'Assign & repeat until stopped'
     if (!enabled) return
     const access = b.running ? b.access : this.access
+    const next = !on && nextPull(b.items)
+    const needsAuto = next && access !== 'public_auto'
+    const blocked = !!next && (needsAuto || !b.public_prs_supported || b.models.length < 2)
+    $('prNeeded').hidden = !blocked
+    $('chooseAuto').hidden = !needsAuto || !b.public_prs_supported
+    $('prNeeded').textContent = blocked
+      ? 'Task #' + next.id + ' asks for a PR. ' +
+        (!b.public_prs_supported ? 'Restart the updated host to enable public PRs.'
+          : (needsAuto ? 'Choose Auto to allow a reviewed public PR. ' : '') +
+            (b.models.length < 2 ? 'Select at least two models.' : 'Start with Run 1 pass.'))
+      : ''
+    for (const button of $('runOptions').querySelectorAll('button')) button.disabled = blocked
     $('taskAccess').querySelector('[value="public_auto"]').disabled = !b.public_prs_supported
     $('taskAccess').value = access
     $('taskAccess').disabled = on
@@ -891,6 +961,11 @@ export class TaskBoard {
         (b.models.length < 2
           ? 'Select at least two models to write and independently review PRs.'
           : 'The crew can open one PR per pass. You decide what to merge.')
+    }
+    const shell = b.crew_commands_supported && Array.isArray(b.crew_jobs)
+    $('shellGuide').hidden = !shell
+    if (shell && access !== 'answers') {
+      note.textContent += ' Commands can use public HTTPS, install packages and save task or shared files.'
     }
     const log = b.log || []
     $('taskLog').hidden = !log.length
@@ -927,6 +1002,7 @@ export class TaskBoard {
     if (!b) return
     const { waiting, continuous, label, hint, on } = this.status
     const count = b.models.length
+    this.renderJobs(b)
     this.renderLibrary(b, on, waiting)
     $('saveTask').textContent = on ? 'Queue task' : 'Save task'
     $('boardJoin').hidden = !!count || on
@@ -939,7 +1015,11 @@ export class TaskBoard {
     $('roster').querySelector('p').textContent = b.models.join('  +  ')
     $('runOptions').hidden = on || !!b.active || !count || !waiting
     $('runOptions').querySelector('[data-limit="0"]').hidden = !!this.local && !continuous
-    $('workToggle').hidden = !b.running
+    const activeJobs = b.crew_jobs?.some(job => job.status === 'running')
+    $('workToggle').hidden = !b.running && !activeJobs
+    $('workToggle').textContent = activeJobs
+      ? (b.running ? 'Stop worker and jobs' : 'Stop all jobs')
+      : 'Stop worker'
     $('skipTaskModel').hidden = !b.current_call
     $('skipTaskModel').onclick = () => this.sync({ op: 'skip_model', call: b.current_call })
     $('runState').textContent = [label, hint].filter(Boolean).join(' · ')

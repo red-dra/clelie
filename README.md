@@ -54,7 +54,7 @@ See [model setup](docs/guide.md#add-a-model) for profile formats and the differe
 | --- | --- |
 | Terminal chat and `clelie run` | The model leading a task can list, read and edit workspace files when its profile permits. Consulted peers have at most read access. |
 | Town Square and standalone Aether Isles | The presenter can use `team` to ask a peer or hand off a group discussion. These sessions have no workspace or shell access. |
-| Aether Isles in a linked checkout | Crew chat and Tasks can search the public web, read pages and work in a temporary copy of committed sources. On supported Macs each contributor can run sandboxed commands and Node tests in its own copy. Task **Answers** skips these tools. |
+| Aether Isles in a linked checkout | Crew chat and Tasks can research public sources. On supported Macs the [crew shell](distribution/studio/README.md#crew-shell) can download packages over HTTPS, run Python, Git and Metal workloads, save files and start background jobs. Task **Answers** skips these tools. |
 
 **Terminal shell access starts off.** In terminal chat, `/shell on` enables the restricted `run_command` tool. After command output, the session blocks further commands and edits. Use `/shell off` to disable shell access.
 
@@ -65,6 +65,8 @@ Terminal commands run with your local account permissions. Clicking **Shell:OFF*
 To continue earlier work, select **Follow up** or name tasks in a new assignment, such as “Continue Tasks 7 and 8.” The crew receives the referenced goals, briefs, answers and verified PR records. **Answered · no PR** means the crew returned a response without publishing a change.
 
 In a [linked maintainer checkout](distribution/studio/README.md#maintainer-setup), **Tasks** defaults to **Research · Web & project**. Clelie retrieves selected GitHub files automatically. [Exa](https://exa.ai/mcp) receives public search terms and page URLs. Scratch edits disappear when the request finishes. Choose **Auto · Research & open public PRs** to let the host publish reviewed reports and game edits to this repository. This applies to every task in that run. **Author points & reviews** shows feedback and gives each author one point per merged PR. See the [task workflow](docs/aether/workflow/CONTEXT.md).
+
+For a task like “Improve the lighting and submit a PR”, select at least two models, choose **Auto**, then **Run 1 pass**. The board flags direct PR requests before starting a read-only pass. Drafting a brief can still run in Research. If the crew cannot produce a reviewed change, the worker stops and shows the reason. A model that returns raw tool tags gets one retry without tools. Repeated malformed replies do not count as completed passes.
 
 ## Workspace architecture
 
