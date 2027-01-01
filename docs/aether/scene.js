@@ -230,31 +230,48 @@ class City extends Forms {
   sky() {
     const scene = this.scene
     scene.fog = new T.FogExp2(0xf0bdca, 0.0145)
+    const haze = scene.fog.density
     this.dome = new T.Mesh(new T.SphereGeometry(340, 32, 16), atmosphere())
     this.dome.renderOrder = -4
     scene.add(this.dome)
-    this.hemi = new T.HemisphereLight(0xcceaff, 0xdcaac7, 1.38)
+    this.hemi = new T.HemisphereLight(0xc4e5ff, 0x686796, 1.38)
     this.sun = new T.DirectionalLight(0xffddb3, 2.5)
     this.sun.position.set(-36, 37, -27)
     this.sun.castShadow = true
     Object.assign(this.sun.shadow.camera, {
-      left: -26,
-      right: 26,
-      bottom: -26,
-      top: 26,
+      left: -64,
+      right: 56,
+      bottom: -50,
+      top: 40,
       near: 1,
       far: 112,
     })
     this.sun.shadow.mapSize.set(2048, 2048)
-    this.sun.shadow.normalBias = 0.038
+    this.sun.shadow.normalBias = 0.055
     this.sun.shadow.bias = -0.00017
     this.sun.shadow.radius = 3
-    const rim = new T.DirectionalLight(0x8dcfff, 1.35)
+    const rim = new T.DirectionalLight(0x7cc4ff, 0.78)
     rim.position.set(16, 7, 9)
     scene.add(this.hemi, this.sun, rim)
     this.windows = facade()
     this.leaves = [foliage(false), foliage(true)]
-    this.stars = this.dust(1650, 215, 150, 0.93, 0xfff5ef)
+    this.stars = this.dust(1650, 215, 150, 0.95, 0xedf2ff)
+    this.stars.position.y = 18
+    this.stars.scale.set(1.15, 1, 1.15)
+    this.stars.material.opacity = 0.8
+    const phase = this.dome.material.uniforms
+    // Runs after update() each frame so per-hour light, haze and stars stay balanced.
+    scene.onBeforeRender = () => {
+      const night = phase.night.value > 0.5,
+        dawn = phase.dawn.value > 0.5
+      scene.fog.density = haze * (night ? 0.62 : dawn ? 0.8 : 0.72)
+      rim.intensity = night ? 0.28 : dawn ? 0.6 : 0.78
+      rim.color.set(night ? 0x93a4ff : dawn ? 0xffc2a4 : 0x7cc4ff)
+      this.sun.color.set(night ? 0xaab8ff : dawn ? 0xffc79c : 0xffddb3)
+      this.hemi.groundColor.set(night ? 0x3c4274 : dawn ? 0x7a6a8e : 0x686796)
+      if (night) this.hemi.intensity = Math.max(this.hemi.intensity, 0.6)
+      this.stars.material.opacity = night ? 0.95 : dawn ? 0.32 : 0.06
+    }
     this.sparks = this.dust(300, 25, 14, 0.18, 0xffed92)
     for (let i = 0; i < 104; i++) {
       const a = i * 2.399,
