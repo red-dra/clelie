@@ -19,6 +19,7 @@ pub enum CanonicalTool {
     /// Offline shell with read-only workspace access after external input.
     WorkspaceInspect,
     ReadTask,
+    UpdateCharacter,
     WebSearch,
     WebFetch,
     EvalCode,
@@ -47,6 +48,7 @@ impl CanonicalTool {
             CanonicalTool::WriteFile | CanonicalTool::EditFile => "fs:write".to_string(),
             CanonicalTool::ListFiles => "fs:list".to_string(),
             CanonicalTool::RunCommand => "exec:shell".to_string(),
+            CanonicalTool::UpdateCharacter => "character:update".to_string(),
             CanonicalTool::ReadTask => "tasks:read".to_string(),
             CanonicalTool::WorkspaceInspect => "exec:inspect".to_string(),
             CanonicalTool::WorkspaceCommand => "exec:workspace".to_string(),
@@ -59,7 +61,8 @@ impl CanonicalTool {
     pub fn is_side_effecting(&self) -> bool {
         matches!(
             self,
-            CanonicalTool::WriteFile
+            CanonicalTool::UpdateCharacter
+                | CanonicalTool::WriteFile
                 | CanonicalTool::EditFile
                 | CanonicalTool::RunCommand
                 | CanonicalTool::WorkspaceCommand

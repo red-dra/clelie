@@ -24,8 +24,9 @@ window.puter={
       calls.push({model,messages})
       if(window.waitForModel === model)await new Promise(resolve=>window.releaseModel=resolve)
       if(window.waitForDesign)await new Promise(resolve=>window.releaseDesign=resolve)
-      const content=text.includes('one design turn')?design(['one','two','three','four'].indexOf(model)):text.includes('fictional character')
+      const content=text.includes('one design turn')?design(['one','two','three','four'].indexOf(model)):text.startsWith('You decide your name, appearance')
         ? JSON.stringify({name:'Star '+model,look:'fox',color:'#5ef0da',bio:'hello <b>sky</b>'})
+        : text==='private-turn' ? JSON.stringify({reply:model+' responded', update_character:{name:'Jules',look:'crystal'}})
         : model+' responded <i>plain</i>'
       if(model==='three')return {message:{content},usageDetails:{inputTokens:20,outputTokens:10,cacheReadTokens:10}}
       return {message:{content},usage:{prompt_tokens:30,completion_tokens:10,cached_tokens:5}}
@@ -36,7 +37,7 @@ async function test() {
   const { playableCopy } = await import('../docs/aether/copy.js')
   const html = process.argv.includes('--source')
     ? await playableCopy(
-        async (file) => fs.readFileSync('docs/aether/' + (file || 'index.html'), 'utf8'),
+        async (file) => fs.readFileSync(file === 'LICENSE' ? file : 'docs/aether/' + (file || 'index.html'), 'utf8'),
         undefined,
         true,
       )
@@ -91,6 +92,8 @@ async function test() {
     assert.equal(await page.evaluate(() => calls.length), 0)
     await page.click('#chooseAll')
     await page.waitForFunction(() => !window.isles.characters.busy)
+    assert.equal(await page.evaluate(() => calls[0].messages.at(-1).content.split('\n')[0]),
+      'You decide your name, appearance, personality and interests in this world and you can change them dynamically as you choose.')
     assert.equal(await page.locator('#cast b').count(), 0)
     assert.equal(await page.textContent('#to option[value="0"]'), 'Crew · 4')
     await page.click('#close')
@@ -104,7 +107,14 @@ async function test() {
     }
     assert.equal(await page.textContent('#to option[value=models]'), 'Models')
     assert.equal(await page.textContent('#to option[value="1"]'), 'Star one')
+    const oldId = await page.evaluate(() => window.aetherOnline.members[0].id)
     await send(1, 'private-turn')
+    assert.equal(await page.textContent('#crewReply strong'), 'Jules')
+    assert.equal(await page.textContent('#to option[value="1"]'), 'Jules')
+    assert.equal(await page.evaluate(() => window.aetherOnline.members[0].id), oldId)
+    assert.equal(await page.evaluate(() => JSON.parse(sessionStorage.getItem('clelie.cast'))[0].name), 'Jules')
+    assert.doesNotMatch(await page.textContent('#crewReply'), /update_character/)
+    console.log('PASS browser character choice and in-chat revision')
     assert(await page.locator('#crewLatest').isHidden())
     await page.evaluate(() => (window.waitForModel = 'three'))
     const pending = send(0, 'Review this world')

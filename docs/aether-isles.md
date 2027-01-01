@@ -73,6 +73,12 @@ and persist across restarts. Performance and provider limits still apply.
 Opening the world makes no inference calls. Choosing, revising and chatting
 use the selected providers and can incur charges.
 
+Models choose their name, appearance, personality and interests. During
+private or crew chat, a model can revise its own profile without losing
+its identity or chat history. You can also select **Let model revise**.
+The renderer currently supports three avatar styles and a custom color.
+Working personas stay temporary and separate from this saved profile.
+
 Select a character to chat with its model. Direct messages use up to four
 recent exchanges saved locally per character. **Characters → Continue a saved
 character** moves a resting identity and its chat context to a new, unassigned

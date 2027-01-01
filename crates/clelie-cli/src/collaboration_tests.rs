@@ -337,11 +337,18 @@ async fn peer_origin_reaches_the_presenter_before_the_first_tool_offer() {
     }
 
     let (engine, root) = engine(models().registry);
+    let acting = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = acting.clone();
     let mut engine = engine.with_world_tools(Arc::new(FakeWorld(root.clone())))
+        .with_character_updates(move |model, _| {
+            seen.lock().unwrap().push(model.to_owned());
+            Ok(())
+        })
         .with_capabilities(CapabilitySet::new([
-            "fs:list", "fs:read", "fs:write", "web:read", "exec:workspace", "exec:inspect",
+            "fs:list", "fs:read", "fs:write", "web:read", "character:update", "exec:workspace", "exec:inspect",
         ]));
     engine.register_provider("beta", Arc::new(MockProvider::from_responses(vec![
+        tool("update_character",json!({"bio":"My new interest"})),
         tool("web_search",json!({"query":"fixture"})), reply("derived peer finding"),
     ])));
     engine.register_provider("gamma", responder(|_| reply("independent local finding")));
@@ -357,6 +364,7 @@ async fn peer_origin_reaches_the_presenter_before_the_first_tool_offer() {
         &|_, _| {}).await.unwrap();
     assert!(result.final_taint.as_ref().is_some_and(Provenance::is_tainted));
     assert_eq!(session.active_taint, result.final_taint);
+    assert_eq!(*acting.lock().unwrap(), ["beta"]);
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -413,9 +421,10 @@ async fn a_job_connecting_during_generation_revokes_the_pending_write() {
 #[test]
 fn external_results_allow_only_offline_inspection() {
     use clelie_core::{capability::Provenance, ir::CanonicalTool};
-    let caps = CapabilitySet::new(["exec:workspace", "exec:inspect", "fs:write"]);
+    let caps = CapabilitySet::new(["exec:workspace", "exec:inspect", "fs:write", "character:update"]);
     let page = Provenance::UntrustedExternal { source: "public web".into() };
     let allowed = |tool, tier| caps.authorize_canonical(&tool, tier, Some(&page)).is_ok();
+    assert!(!allowed(CanonicalTool::UpdateCharacter, PrivilegeTier::Privileged));
     assert!(!allowed(CanonicalTool::WorkspaceCommand, PrivilegeTier::Privileged));
     assert!(allowed(CanonicalTool::WorkspaceInspect, PrivilegeTier::Privileged));
     assert!(!allowed(CanonicalTool::WorkspaceInspect, PrivilegeTier::Quarantined));
