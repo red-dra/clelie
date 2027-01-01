@@ -315,12 +315,14 @@ async fn personas_can_change_mid_request_and_do_not_bind_the_next_one() {
 }
 
 #[test]
-fn research_keeps_only_the_isolated_crew_shell_available() {
+fn external_results_allow_only_offline_inspection() {
     use clelie_core::{capability::Provenance, ir::CanonicalTool};
-    let caps = CapabilitySet::new(["exec:workspace", "fs:write"]);
+    let caps = CapabilitySet::new(["exec:workspace", "exec:inspect", "fs:write"]);
     let page = Provenance::UntrustedExternal { source: "public web".into() };
     let allowed = |tool, tier| caps.authorize_canonical(&tool, tier, Some(&page)).is_ok();
-    assert!(allowed(CanonicalTool::WorkspaceCommand, PrivilegeTier::Privileged));
+    assert!(!allowed(CanonicalTool::WorkspaceCommand, PrivilegeTier::Privileged));
+    assert!(allowed(CanonicalTool::WorkspaceInspect, PrivilegeTier::Privileged));
+    assert!(!allowed(CanonicalTool::WorkspaceInspect, PrivilegeTier::Quarantined));
     assert!(!allowed(CanonicalTool::WorkspaceCommand, PrivilegeTier::Quarantined));
     assert!(!allowed(CanonicalTool::WriteFile, PrivilegeTier::Privileged));
     assert!(!allowed(CanonicalTool::RunCommand, PrivilegeTier::Privileged));

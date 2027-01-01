@@ -151,7 +151,7 @@ fn run_blocking_in_place<R>(f: impl FnOnce() -> R) -> R {
 #[async_trait::async_trait]
 pub trait WorldTools: Send + Sync {
     /// Build an independent copy before an invited model can make edits.
-    async fn fork(&self) -> Option<(PathBuf, Arc<dyn WorldTools>)>;
+    async fn fork(&self, model: &str) -> Option<(PathBuf, Arc<dyn WorldTools>)>;
 
     async fn execute(
         &self,
@@ -761,7 +761,7 @@ impl PolymorphicInnerLoop {
                         (true, "read_task") => Some(CanonicalTool::ReadTask),
                         (true, "web_search") => Some(CanonicalTool::WebSearch),
                         (true, "web_fetch") => Some(CanonicalTool::WebFetch),
-                        (true, "run_command") => Some(CanonicalTool::WorkspaceCommand),
+                        (true, "run_command") => Some(CanonicalTool::workspace_command(active_taint.as_ref())),
                         _ => projector.resolve_canonical(&call.tool_name),
                     };
                     let authorization = match (rejected, canonical.as_ref()) {
@@ -794,6 +794,7 @@ impl PolymorphicInnerLoop {
                             Some(tools),
                             CanonicalTool::ReadTask
                             | CanonicalTool::WorkspaceCommand
+                            | CanonicalTool::WorkspaceInspect
                             | CanonicalTool::WebSearch
                             | CanonicalTool::WebFetch,
                         ) => tools.execute(auth_proof).await,

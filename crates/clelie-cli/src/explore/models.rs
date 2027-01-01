@@ -155,10 +155,6 @@ impl Owner {
         self.catalog.try_lock().is_err() || self.active.try_read().map(|v| v.busy()).unwrap_or(true)
     }
 
-    pub(super) async fn stop_jobs(&self) {
-        self.active.read().await.jobs.cancel(None);
-    }
-
     pub(super) async fn limit(&self) -> usize {
         32_768 + self.active.read().await.models.len() * 64
     }

@@ -769,7 +769,7 @@ export class TaskBoard {
                     <p><a href="https://github.com/red-dra/clelie-play" target="_blank" rel="noopener noreferrer">clelie-play ↗</a> · Release guide and site, read only</p>
                     <p>The crew can search the web and read public pages. Exa receives search terms and page URLs. Keep private details out of searches.</p>
                     <p>Each model gets a temporary copy of committed code. Edits to this copy disappear after the request. Publishing a change still needs review.</p>
-                    <p id="shellGuide" hidden>Commands start in the code copy. Ask the crew to save experiments in $WORK for this task or $SHARED for the whole crew. Packages and models can use disk space and GPU time. Up to four jobs can run for six hours each while the host is open. Stop worker cancels all jobs. Closing this tab leaves them running.</p>
+                    <p id="shellGuide" hidden>Commands start in the code copy. Ask the crew to save experiments in $WORK for this task or $SHARED for the whole crew. Packages and models can use disk space and GPU time. Up to four jobs can run for six hours each while the host is open. Parallel contributors have separate work folders. After receiving web or network output, the shell allows offline inspection for the rest of that request. Use the stop controls in Tasks to cancel jobs. Closing this tab leaves them running.</p>
                     <p>Refer to earlier work by number, for example “Continue Tasks 7 and 8”. The crew receives the goals, briefs, results and PR records. Choose Auto before starting a run that should open reviewed PRs.</p>
                   </details>
                 </div>
@@ -884,6 +884,34 @@ export class TaskBoard {
     })
   }
 
+  renderJobs(b) {
+    const jobs = b.crew_jobs || []
+    const panel = $('shellJobs')
+    panel.hidden = !jobs.length
+    const jobsSignature = JSON.stringify(jobs)
+    if (panel.jobsSignature !== jobsSignature) {
+      panel.jobsSignature = jobsSignature
+      const running = jobs.filter(j => j.status === 'running').length
+      panel.querySelector('summary').textContent = 'Background jobs · ' + running + ' running'
+      panel.querySelector('ol').replaceChildren(...jobs.map(job => {
+        const li = document.createElement('li')
+        const scope = job.task == null ? 'Chat' : 'Task #' + job.task
+        li.textContent = scope + ' · ' + job.id.slice(0, 8) + ' · ' + job.status
+        li.title = job.id
+        if (job.status === 'running') {
+          const stop = document.createElement('button')
+          stop.type = 'button'
+          stop.className = 'ghost'
+          stop.textContent = 'Stop'
+          stop.setAttribute('aria-label', 'Stop job ' + job.id.slice(0, 8))
+          stop.onclick = () => this.sync({ op: 'stop_job', id: job.id })
+          li.append(' ', stop)
+        }
+        return li
+      }))
+    }
+  }
+
   renderLibrary(b, on, waiting) {
     const enabled = b.library && !window.isles.studio
     $('libraryPanel').hidden = !enabled
@@ -939,31 +967,6 @@ export class TaskBoard {
     if (shell && access !== 'answers') {
       note.textContent += ' Commands can use public HTTPS, install packages and save task or shared files.'
     }
-    const jobs = b.crew_jobs || []
-    const panel = $('shellJobs')
-    panel.hidden = !jobs.length
-    const jobsSignature = JSON.stringify(jobs)
-    if (panel.jobsSignature !== jobsSignature) {
-      panel.jobsSignature = jobsSignature
-      const running = jobs.filter(j => j.status === 'running').length
-      panel.querySelector('summary').textContent = 'Background jobs · ' + running + ' running'
-      panel.querySelector('ol').replaceChildren(...jobs.map(job => {
-        const li = document.createElement('li')
-        const scope = job.task == null ? 'Chat' : 'Task #' + job.task
-        li.textContent = scope + ' · ' + job.id.slice(0, 8) + ' · ' + job.status
-        li.title = job.id
-        if (job.status === 'running') {
-          const stop = document.createElement('button')
-          stop.type = 'button'
-          stop.className = 'ghost'
-          stop.textContent = 'Stop'
-          stop.setAttribute('aria-label', 'Stop job ' + job.id.slice(0, 8))
-          stop.onclick = () => this.sync({ op: 'stop_job', id: job.id })
-          li.append(' ', stop)
-        }
-        return li
-      }))
-    }
     const log = b.log || []
     $('taskLog').hidden = !log.length
     const list = $('taskLog').querySelector('ol')
@@ -999,6 +1002,7 @@ export class TaskBoard {
     if (!b) return
     const { waiting, continuous, label, hint, on } = this.status
     const count = b.models.length
+    this.renderJobs(b)
     this.renderLibrary(b, on, waiting)
     $('saveTask').textContent = on ? 'Queue task' : 'Save task'
     $('boardJoin').hidden = !!count || on
@@ -1011,7 +1015,11 @@ export class TaskBoard {
     $('roster').querySelector('p').textContent = b.models.join('  +  ')
     $('runOptions').hidden = on || !!b.active || !count || !waiting
     $('runOptions').querySelector('[data-limit="0"]').hidden = !!this.local && !continuous
-    $('workToggle').hidden = !b.running
+    const activeJobs = b.crew_jobs?.some(job => job.status === 'running')
+    $('workToggle').hidden = !b.running && !activeJobs
+    $('workToggle').textContent = activeJobs
+      ? (b.running ? 'Stop worker and jobs' : 'Stop all jobs')
+      : 'Stop worker'
     $('skipTaskModel').hidden = !b.current_call
     $('skipTaskModel').onclick = () => this.sync({ op: 'skip_model', call: b.current_call })
     $('runState').textContent = [label, hint].filter(Boolean).join(' · ')

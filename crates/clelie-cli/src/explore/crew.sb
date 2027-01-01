@@ -24,10 +24,12 @@
     (path-ancestors (param "WORK")) (path-ancestors (param "SHARED"))
     (path-ancestors (param "ROOT"))
     (literal "/opt") (literal "/opt/homebrew") (literal "/dev"))
-(allow file-write* (subpath (param "ROOT")) (subpath (param "WORK")) (subpath (param "SHARED")))
 (allow file-write-data (literal "/dev/null") (literal "/dev/zero"))
 ;; This one local endpoint only accepts authenticated public HTTPS tunnels.
-(allow network-outbound (remote tcp (string-append "localhost:" (param "PORT"))))
+;; Inspection after external input has no proxy or writable workspace.
+(unless (equal? (param "PORT") "0")
+    (allow file-write* (subpath (param "ROOT")) (subpath (param "WORK")) (subpath (param "SHARED")))
+    (allow network-outbound (remote tcp (string-append "localhost:" (param "PORT")))))
 ;; Metal device, buffers and shader compilation. No general IPC grant.
 (allow iokit-open-service (iokit-registry-entry-class "IOAccelerator" "IOSurfaceRoot" "IOGPU"))
 (allow iokit-open-user-client (iokit-connection "IOAccelerator")
