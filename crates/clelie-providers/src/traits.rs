@@ -24,6 +24,8 @@ pub enum ProviderError {
     Codex(String),
     #[error("Antigravity needs sign-in. Open Models → Antigravity to reconnect.")]
     AgySignInRequired,
+    #[error("Antigravity returned an invalid structured result. No action was accepted.")]
+    InvalidAgyResult,
     #[error("Antigravity via agy: {0}")]
     Agy(&'static str),
 }

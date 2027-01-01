@@ -15,7 +15,7 @@ const SESSION_UNVERIFIED: ProviderError =
     Error("Could not verify the Antigravity session. Check your connection and retry.");
 const UNAVAILABLE: ProviderError = Error("Install Antigravity CLI and make agy available on PATH.");
 const FAILED: ProviderError = Error("Could not run agy. Check your connection and CLI version.");
-const INVALID: ProviderError = Error("Invalid structured result from agy. Check your CLI version.");
+const INVALID: ProviderError = ProviderError::InvalidAgyResult;
 
 // Avoid loading project-local hooks, plugins or instructions.
 struct Scratch(PathBuf);
@@ -297,7 +297,7 @@ mod tests {
         result["structured_output"] = json!({"action":"write_file","value":"{}"});
         assert!(decode(&result, &req).is_err());
         result["structured_output"] = Value::Null;
-        assert!(decode(&result, &req).is_err());
+        assert!(matches!(decode(&result, &req), Err(ProviderError::InvalidAgyResult)));
     }
 
     #[test]

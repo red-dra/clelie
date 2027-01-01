@@ -1014,3 +1014,62 @@ async fn a_second_presenter_can_fail_without_losing_the_group_answer() {
     assert_eq!(result.final_response, "Combined answer");
     fs::remove_dir_all(root).unwrap();
 }
+
+#[tokio::test]
+async fn malformed_agy_world_turn_gets_one_tool_free_correction() {
+    use clelie_core::{capability::AuthorizedToolCall, ir::ToolExecutionResult};
+    use clelie_providers::traits::{ModelProvider, ProviderError};
+    use clelie_router::engine::WorldTools;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct TestWorld;
+    #[async_trait::async_trait]
+    impl WorldTools for TestWorld {
+        async fn fork(&self, _: &str) -> Option<(PathBuf, Arc<dyn WorldTools>)> {
+            unreachable!()
+        }
+        async fn execute(&self, _: AuthorizedToolCall<'_>) -> ToolExecutionResult {
+            panic!("malformed replies must never invoke tools")
+        }
+    }
+
+    struct Provider(&'static str, AtomicUsize);
+    #[async_trait::async_trait]
+    impl ModelProvider for Provider {
+        async fn complete(
+            &self,
+            request: &CompletionRequest,
+        ) -> Result<CompletionResponse, ProviderError> {
+            if self.1.fetch_add(1, Ordering::SeqCst) == 0 {
+                assert!(!request.tools.is_empty());
+                return Err(if self.0 == "login" {
+                    ProviderError::AgySignInRequired
+                } else {
+                    ProviderError::InvalidAgyResult
+                });
+            }
+            assert!(request.tools.is_empty());
+            assert!(request.system_prefix.contains("No further tools"));
+            if self.0 == "recover" {
+                Ok(reply("corrected"))
+            } else {
+                Err(ProviderError::InvalidAgyResult)
+            }
+        }
+    }
+
+    for (case, calls) in [("recover", 2), ("repeat", 2), ("login", 1)] {
+        let (engine, root) = engine(models().registry);
+        let mut engine = engine.with_world_tools(Arc::new(TestWorld));
+        let provider = Arc::new(Provider(case, AtomicUsize::new(0)));
+        engine.register_provider("alpha", provider.clone());
+        let outcome = engine.run("alpha", "Test", &SensorSuite::new()).await;
+        assert_eq!(provider.1.load(Ordering::SeqCst), calls);
+        if case == "recover" {
+            assert_eq!(outcome.unwrap().final_response, "corrected");
+        } else {
+            assert!(outcome.is_err());
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+}

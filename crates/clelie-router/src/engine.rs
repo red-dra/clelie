@@ -670,6 +670,15 @@ impl PolymorphicInnerLoop {
                         discussion.accepted();
                         break (r, offer);
                     }
+                    // The adapter rejects a malformed envelope before there
+                    // is a model turn to inspect. Discard it and use the same
+                    // single tool-free repair as invalid final replies.
+                    Err(RouterError::Provider(ProviderError::InvalidAgyResult))
+                        if self.world_tools.is_some() && !repairing =>
+                    {
+                        repairing = true;
+                        continue;
+                    }
                     Err(failure) => {
                         if let Some(previous) = pending_rollback.take() {
                             tracer.record(TraceEvent::EscalationRolledBack {
@@ -698,7 +707,7 @@ impl PolymorphicInnerLoop {
                         // persist here. Other providers may include raw HTTP bodies.
                         if matches!(&failure, RouterError::Provider(
                             ProviderError::Codex(_) | ProviderError::ChatGptSignInRequired
-                            | ProviderError::Agy(_) | ProviderError::AgySignInRequired
+                            | ProviderError::Agy(_) | ProviderError::AgySignInRequired | ProviderError::InvalidAgyResult
                         )) {
                             tracer.record(TraceEvent::RunFinished {
                                 run_id: tracer.run_id().to_owned(),
