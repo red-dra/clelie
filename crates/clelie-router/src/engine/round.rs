@@ -1,6 +1,6 @@
 //! Linked crew contributors get independent workspaces and tool loops.
-//! Only their public findings go to the presenter. Other discussions keep
-//! the original single-turn contributions without tools or environment.
+//! Only public findings go to the presenter. Unlinked character chats may
+//! revise a profile without receiving a workspace or environment snapshot.
 use super::*;
 use clelie_providers::traits::CompletionResponse;
 use tokio::task::JoinSet;
@@ -47,20 +47,25 @@ impl PolymorphicInnerLoop {
         Box<dyn std::future::Future<Output = Result<Contribution, RouterError>> + Send>,
     > {
         Box::pin(async move {
-            let Some(parent) = &self.world_tools else {
-                return Ok(Contribution::default());
+            let prompt = if let Some(parent) = &self.world_tools {
+                let Some((dir, tools)) = parent.fork(&id).await else {
+                    return Ok(Contribution::default());
+                };
+                self.workspace_root = dir;
+                self.world_tools = Some(tools);
+                self.max_turns = Some(16);
+                format!("Contribute your own verified findings to the presenter. Use the offered tools as needed. Your private scratch edits are not shared. Describe the exact changes and checks in your public contribution. Do not claim publication.\n{task}")
+            } else {
+                self.capabilities = self.capabilities.attenuate(["character:update"])
+                    .map_err(|e| RouterError::SecurityPolicy(e.to_string()))?;
+                self.disable_env_snapshot = true;
+                self.max_turns = Some(3);
+                format!("Give your own public contribution to the presenter. Teammates will see it.\n{task}")
             };
-            let Some((dir, tools)) = parent.fork(&id).await else {
-                return Ok(Contribution::default());
-            };
-            self.workspace_root = dir;
-            self.world_tools = Some(tools);
-            self.max_turns = Some(16);
             self.event_sink = self
                 .event_sink
                 .take()
                 .map(|s| Arc::new(ContributionSink(s)) as Arc<dyn EventSink>);
-            let prompt = format!("Contribute your own verified findings to the presenter. Use the offered tools as needed. Your private scratch edits are not shared. Describe the exact changes and checks in your public contribution. Do not claim publication.\n{task}");
             match self
                 .run_with_session(&id, &mut session, &prompt, &SensorSuite::new())
                 .await
@@ -134,7 +139,9 @@ impl PolymorphicInnerLoop {
                 "The turn limit needs at least one turn per selected model.".into(),
             ));
         }
-        if self.world_tools.is_some() {
+        if self.world_tools.is_some()
+            || (self.character_update.is_some() && self.capabilities.is_granted("character:update"))
+        {
             let mut peers = JoinSet::new();
             for (index, card) in discussion.invited.iter().enumerate() {
                 let session = SessionMemory {

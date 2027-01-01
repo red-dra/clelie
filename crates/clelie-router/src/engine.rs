@@ -162,6 +162,8 @@ pub trait WorldTools: Send + Sync {
     ) -> ToolExecutionResult;
 }
 
+type CharacterUpdate = dyn Fn(&str, &serde_json::Value) -> Result<(), String> + Send + Sync;
+
 /// Inner-loop polymorphic model harness engine.
 #[derive(Clone)]
 pub struct PolymorphicInnerLoop {
@@ -176,6 +178,7 @@ pub struct PolymorphicInnerLoop {
     initial_taint: Option<Provenance>,
     code_sandbox: Option<Arc<dyn CodeSandbox>>,
     world_tools: Option<Arc<dyn WorldTools>>,
+    character_update: Option<Arc<CharacterUpdate>>,
     disable_env_snapshot: bool,
     allow_model_escalation: bool,
     known_ready_cards: Option<HashSet<String>>,
@@ -208,6 +211,7 @@ impl PolymorphicInnerLoop {
             initial_taint: None,
             code_sandbox: None,
             world_tools: None,
+            character_update: None,
             disable_env_snapshot: false,
             allow_model_escalation: true,
             known_ready_cards: None,
@@ -221,6 +225,17 @@ impl PolymorphicInnerLoop {
             ReadTask, WebSearch, WebFetch, ListFiles, ReadFile, WorkspaceCommand, WriteFile, EditFile,
         ];
         self.world_tools = Some(tools);
+        self
+    }
+
+    /// A chat can grant the current speaker access to its own character.
+    /// The provider never supplies the target identity.
+    pub fn with_character_updates(
+        mut self,
+        update: impl Fn(&str, &serde_json::Value) -> Result<(), String> + Send + Sync + 'static,
+    ) -> Self {
+        self.character_update = Some(Arc::new(update));
+        self.canonical_tools.push(CanonicalTool::UpdateCharacter);
         self
     }
 
@@ -774,6 +789,7 @@ impl PolymorphicInnerLoop {
                     // Authorize again for every call, including calls in one batch.
                     observe_jobs(&mut session.active_taint);
                     let canonical = match (self.world_tools.is_some(), call.tool_name.as_str()) {
+                        (_, "update_character") if self.character_update.is_some() => Some(CanonicalTool::UpdateCharacter),
                         (true, "read_task") => Some(CanonicalTool::ReadTask),
                         (true, "web_search") => Some(CanonicalTool::WebSearch),
                         (true, "web_fetch") => Some(CanonicalTool::WebFetch),
@@ -806,6 +822,14 @@ impl PolymorphicInnerLoop {
                     };
                     let canonical = auth_proof.canonical().clone();
                     let result = match (&self.world_tools, &canonical) {
+                        (_, CanonicalTool::UpdateCharacter) => {
+                            let update = self.character_update.as_ref().expect("chat tool registered");
+                            match update(&active.card.id, &call.arguments) {
+                                Ok(()) => ToolExecutionResult::ok(&call, "Update queued for this reply.",
+                                    Provenance::WorkspaceFile { path: "own character".into() }),
+                                Err(reason) => ToolExecutionResult::err(&call, reason, false),
+                            }
+                        }
                         (
                             Some(tools),
                             CanonicalTool::ReadTask

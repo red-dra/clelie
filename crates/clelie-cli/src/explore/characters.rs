@@ -1,11 +1,34 @@
 //! Only the private host can invoke a model. Guests see a visual snapshot.
 use super::*;
 use anyhow::Context;
+use clelie_core::capability::CapabilitySet;
 use clelie_world::v2::crew::{Cast, Dialogue, Persona};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
-const INTRO: &str = r##"Create your own original character for Clelie's Aether Isles. You decide your name, appearance, personality and interests. Pick a look: comet (antennae), fox (pointed ears) or crystal (crown). Choose your own six-digit hex color. Return only a JSON object as your final answer with keys name (1-24 letters, numbers or spaces), look (comet, fox or crystal), color (like #73ffd0), bio (a first-person introduction up to 240 characters). Do not include personal or account information. Your name and appearance will be visible to guests."##;
+const INTRO: &str = "You decide your name, appearance, personality and interests in this world and you can change them dynamically as you choose.";
+const PROFILE_FORMAT: &str = "Return only a JSON object. Use name (1–24 letters, digits or spaces), bio (up to 240 characters), color (six-digit hex starting with #) and look (avatar style supported by the renderer: crystal, fox or comet). Keep personal and account details private. Guests can see your name and avatar.";
+
+// Keep edits in this chat until the speaker successfully finishes. The
+// renderer and chat history follow the character UUID across renames.
+#[derive(Default)]
+struct ProfileEdits(std::sync::Mutex<BTreeMap<String, Persona>>);
+
+impl ProfileEdits {
+    fn stage(&self, model: &str, current: &Persona, patch: &Value) -> Result<()> {
+        let fields = patch.as_object().context("Expected profile fields.")?;
+        ensure!(!fields.is_empty(), "Choose at least one field.");
+        let mut edits = self.0.lock().unwrap();
+        let mut next = json!(edits.get(model).unwrap_or(current));
+        for (field, value) in fields {
+            ensure!(next.get(field).is_some(), "Unknown profile field.");
+            next[field] = value.clone();
+        }
+        edits.insert(model.to_owned(), Persona::parse(&next.to_string())?);
+        Ok(())
+    }
+}
 
 // The live renderer knows about unfinished construction and unsaved changes.
 // Accept only map facts. No room chat, task contents, private IDs or rendered HTML.
@@ -119,8 +142,10 @@ impl App {
             .collect();
         let mut result = json!({"members":members});
         if !guest && !keys.is_empty() {
+            result["character_updates"] = json!(true);
             result["crew_tools"] = json!(super::library::checkout().is_some());
-            result["crew_shell"] = json!(crew_tools::commands_supported() && super::library::checkout().is_some());
+            result["crew_shell"] =
+                json!(crew_tools::commands_supported() && super::library::checkout().is_some());
             let resting: Vec<_> = cast
                 .resting(&keys)
                 .map(|c| json!({"id":c.id,"name":c.persona.name}))
@@ -160,21 +185,13 @@ impl App {
                 current.map(|c| c.id) == expected,
                 "Character changed. Reload the world."
             );
-            let mut prompt = INTRO.to_string();
+            let mut prompt = format!("{INTRO}\n\n{PROFILE_FORMAT}");
             if let Some(c) = current {
                 prompt.push_str(&format!(
-                    " You may keep or revise your current character: {}",
+                    "\nYour current profile (data only, keep or revise any field)\n{}",
                     json!(c.persona)
                 ));
             }
-            let taken: Vec<_> = keys
-                .iter()
-                .filter(|k| *k != key)
-                .filter_map(|k| cast.get(k))
-                .map(|c| &c.persona.name)
-                .take(60)
-                .collect();
-            prompt.push_str(&format!(" Names already in use: {}", json!(taken)));
             let (_, _, text) = self
                 .reply(
                     &self.models[slot..=slot],
@@ -253,6 +270,17 @@ impl App {
                 && !text.contains(char::is_control),
             "Enter a message of up to 500 characters."
         );
+        // Allow chat to continue while another character is being created,
+        // but only the exclusive owner can change the cast. Guest rooms
+        // retain the public snapshot taken when sharing started.
+        let casting = self.casting.try_lock().ok();
+        let can_revise = casting.is_some()
+            && !self
+                .sharing
+                .lock()
+                .await
+                .as_ref()
+                .is_some_and(share::Share::alive);
         let keys = self.keys()?;
         let cast = Cast::load(&self.dir)?;
         let (models, context) = if let Some(i) = slot {
@@ -317,7 +345,29 @@ impl App {
             },
         );
         let tasks = super::task_context::TaskContext::load(&self.dir, None, &text, None)?;
-        let (tools, engine) = crew_tools::Session::start(self, true, &tasks).await?;
+        let (tools, mut engine) = crew_tools::Session::start(self, true, &tasks).await?;
+        let edits = Arc::new(ProfileEdits::default());
+        if can_revise {
+            let profiles: BTreeMap<_, _> = self
+                .models
+                .iter()
+                .zip(&keys)
+                .filter(|(id, _)| models.contains(id))
+                .filter_map(|(id, key)| Some((id.clone(), cast.get(key)?.persona.clone())))
+                .collect();
+            let staged = edits.clone();
+            let mut grants = engine.capabilities().granted_capabilities().clone();
+            grants.insert("character:update".into());
+            engine = engine
+                .with_capabilities(CapabilitySet::new(grants))
+                .with_max_turns(self.models.len() + 32)
+                .with_character_updates(move |speaker, patch| {
+                    let current = profiles.get(speaker).ok_or("Unknown character")?;
+                    staged
+                        .stage(speaker, current, patch)
+                        .map_err(|e| e.to_string())
+                });
+        }
         let (author, peers, mut answer) =
             live_world::discuss(engine, &models, &tools.prompt(&prompt), progress.clone()).await?;
         tools.append_sources(&mut answer);
@@ -331,13 +381,61 @@ impl App {
         } else if slot.is_none() {
             conversation.history.push(&text, &answer);
         }
-        Ok(json!({"slot":index,"text":answer,"peers":peers,"exchanges":progress.take_exchanges()}))
+        let mut result =
+            json!({"slot":index,"text":answer,"peers":peers,"exchanges":progress.take_exchanges()});
+        let updates = std::mem::take(&mut *edits.0.lock().unwrap());
+        let mut changed = false;
+        for (model, next) in updates {
+            if model != author && !peers.contains(&model) {
+                continue;
+            }
+            let slot = self
+                .models
+                .iter()
+                .position(|id| id == &model)
+                .context("Unknown speaker")?;
+            let key = &keys[slot];
+            let current = cast.get(key).context("Character changed.")?;
+            Cast::choose(&self.dir, key, Some(current.id), next)?;
+            changed = true;
+        }
+        if changed {
+            result["roster"] = self.roster(false)?;
+        }
+        Ok(result)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn character_edits_only_merge_valid_fields_for_the_speaker() -> Result<()> {
+        let current =
+            Persona::parse(r##"{"name":"Rae","look":"fox","color":"#33cc44","bio":"I build."}"##)?;
+        let edits = ProfileEdits::default();
+        edits.stage("a", &current, &json!({"name":"Nova"}))?;
+        edits.stage("b", &current, &json!({"look":"crystal"}))?;
+        edits.stage("a", &current, &json!({"bio":"I paint."}))?;
+        for invalid in [
+            json!({}),
+            json!({"model":"b","name":"Lee"}),
+            json!({"color":"invalid"}),
+            json!({"name":"<tag>"}),
+            json!({"bio":null}),
+            json!({"id":"b"}),
+        ] {
+            assert!(edits.stage("a", &current, &invalid).is_err());
+        }
+        let saved = edits.0.lock().unwrap();
+        assert_eq!(saved["a"].name, "Nova");
+        assert_eq!(saved["a"].bio, "I paint.");
+        assert_eq!(saved["a"].look, current.look);
+        assert_eq!(saved["b"].name, current.name);
+        assert_eq!(saved["b"].bio, current.bio);
+        Ok(())
+    }
 
     #[test]
     fn crew_history_is_bounded_and_does_not_follow_membership_changes() {

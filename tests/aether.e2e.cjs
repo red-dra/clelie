@@ -9,6 +9,8 @@ const http = require('node:http')
 const assert = require('node:assert/strict')
 const { once } = require('node:events')
 
+const introduction = 'You decide your name, appearance, personality and interests in this world and you can change them dynamically as you choose.'
+
 const review = [
   '## Pass 2 — Prevent stalled improvement cycles',
   '**Status:** Ready for review  \n**Target:** Aether Isles',
@@ -45,7 +47,7 @@ async function main() {
     const input = messages.findLast((m) => m.role === 'user')?.content || ''
     if (
       (model === 'test2' && input.includes('idle-fixture')) ||
-      (model === 'test5' && data.includes('Create your own original character') && skipFixture)
+      (model === 'test5' && input.startsWith(introduction) && skipFixture)
     ) {
       res.writeHead(200, { 'Content-Type': 'text/event-stream' })
       res.write(': open\n\n')
@@ -74,7 +76,7 @@ async function main() {
       input.includes('Peer observations') &&
       !messages.some((m) => m.role === 'tool')
     const codeSample = input.includes('Player: fixture code sample')
-    const character = data.includes('Create your own original character')
+    const character = input.startsWith(introduction)
     const invalid = character && model === 'test2' && rejectFirst
     if (invalid) {
       rejectFirst = false
@@ -129,6 +131,16 @@ async function main() {
               ? text + '\n\n' + '```' + 'python\nprint("Hello")\n' + '```'
               : text,
         }
+    const peerEdit = model === 'test2' && input.endsWith('Player: revise in crew')
+    if ((peerEdit || input.endsWith('Player: revise during chat')) && !messages.some(m => m.role === 'tool')) {
+      delete delta.content
+      delta.tool_calls = [{
+        index: 0, id: 'own-character', type: 'function',
+        function: { name: 'update_character', arguments: JSON.stringify(peerEdit ? {bio: 'I draw.'} : {
+          name: 'Rowan', color: '#6833ac', look: 'crystal', bio: 'I restore old tools.',
+        }) },
+      }]
+    }
     if (!taskPlan && input.includes('Explain release and player inputs'))
       delta.content = 'Research\rRelease\r\nPlayer\u0000 inputs\u001b\u007f\u0081'
     if (input.includes('Improve the sky once') && input.includes('Propose a JavaScript'))
@@ -925,7 +937,30 @@ async function verifyCharacters(browser, host, d, requests, releaseChoice, relea
     await chat(1, 'do you remember')
     assert(requests.at(-1).includes('private-tangerine'))
     assert.equal(JSON.parse(requests.at(-1)).model, 'test5')
+    const intro = requests.map(r => JSON.parse(r).messages.at(-1).content)
+      .find(text => typeof text === 'string' && text.startsWith(introduction))
+    assert.equal(intro.split('\n')[0], introduction)
+    assert.doesNotMatch(intro, /antennae|Aether Isles|fictional|first-person|Names already in use/)
+    const profile = () => page.evaluate(() => window.isles.characters.roster.members[0])
+    const original = await profile()
+    await chat(1, 'revise during chat')
+    assert(JSON.parse(requests.at(-2)).tools.some(t => t.function.name === 'update_character'))
+    assert.equal(await page.textContent('#crewReply strong'), 'Rowan')
+    assert.equal(await page.textContent('#to option[value="1"]'), 'Rowan')
+    assert.deepEqual(await profile(), {
+      ...original, name: 'Rowan', color: '#6833ac', look: 'crystal', bio: 'I restore old tools.',
+    })
+    await page.reload()
+    await page.waitForFunction(() => window.isles.ready)
+    assert.equal((await profile()).id, original.id)
+    assert.equal((await profile()).name, 'Rowan')
+    await chat(1, 'still here')
+    assert(requests.at(-1).includes('private-tangerine'))
+    console.log('PASS neutral character prompt and live self-revision with identity and history preserved')
     await start('test5,test2')
+    await chat(0, 'revise in crew')
+    assert.equal(await page.evaluate(() => window.isles.characters.roster.members[1].bio), 'I draw.')
+    assert.equal((await profile()).bio, 'I restore old tools.')
     const { launch } = await import('../distribution/studio/server.mjs')
     const proposals = []
     const studio = await launch(
