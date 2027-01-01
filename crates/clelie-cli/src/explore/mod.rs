@@ -322,8 +322,8 @@ impl App {
             }
             Command::Control { task, action } => {
                 board::control(&self.dir, task, action)?;
-                if action != Control::Resume { self.jobs.cancel(Some(task)); }
                 self.runner.lock().await.cancel_pass(task);
+                if action != Control::Resume { self.jobs.cancel(Some(task)).await; }
             }
             Command::Start {
                 limit,
@@ -336,9 +336,9 @@ impl App {
                 .start(self.clone(), limit, world, access)?,
             Command::Stop => {
                 self.runner.lock().await.stop();
-                self.jobs.cancel(None);
+                self.jobs.cancel(None).await;
             }
-            Command::StopJob { id } => self.jobs.stop(id, None)?,
+            Command::StopJob { id } => self.jobs.stop(id, None).await?,
             Command::SkipModel { call } => self.runner.lock().await.skip(call),
             Command::StudioBegin { task } => {
                 let token = self.runner.lock().await.begin_studio(self, task)?;

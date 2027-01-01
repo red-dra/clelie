@@ -121,8 +121,11 @@ can install packages, download public files over HTTPS, run Git, Python and
 Metal workloads and save results. Each model starts in a fresh copy of
 committed sources. Ask the crew to use `$WORK` for a task or `$SHARED` for
 files other tasks should use. Parallel contributors have separate work
-directories. After receiving web or networked command output the model
-can inspect files offline for the rest of its request. Files persist across restarts. Keep
+directories. After a web lookup, the receiving model and the presenter
+have read-only, offline shells for the rest of the request. A public shell
+connection has the same effect across the crew, including when a background
+job is still running. You can still stop jobs from **Tasks**.
+Files persist across restarts. Keep
 secrets out of both directories. A model can change its working persona at
 any time. This leaves its island character and your saved work intact.
 

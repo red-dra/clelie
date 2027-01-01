@@ -35,7 +35,7 @@ impl Proxy {
         self.used.load(Ordering::Acquire)
     }
 
-    pub async fn open() -> Result<Self> {
+    pub async fn open(request: Arc<AtomicBool>, files: Option<Arc<AtomicBool>>) -> Result<Self> {
         let socket = TcpListener::bind("127.0.0.1:0").await?;
         let port = socket.local_addr()?.port();
         let key = uuid::Uuid::new_v4().simple().to_string();
@@ -52,7 +52,9 @@ impl Proxy {
                         let Ok((mut client, _)) = next else { break };
                         if tunnels.len() >= 32 { continue; }
                         let auth = auth.clone();
-                        let connected=connected.clone();
+                        let connected = connected.clone();
+                        let request = request.clone();
+                        let files = files.clone();
                         tunnels.spawn(async move {
                             match timeout(Duration::from_secs(20), connect(&mut client, &auth)).await {
                                 Ok(Ok(None)) => {
@@ -60,8 +62,11 @@ impl Proxy {
                                     let _ = client.write_all(b"HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"Clelie\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
                                 }
                                 Ok(Ok(Some(mut upstream))) => {
-                                    // Mark the command before it can receive any remote bytes.
-                                    connected.store(true,Ordering::Release);
+                                    // Publish all provenance BEFORE allowing bytes into a log,
+                                    // shared artifact or stdout, even if the job keeps running.
+                                    request.store(true, Ordering::Release);
+                                    if let Some(files) = files { files.store(true, Ordering::Release); }
+                                    connected.store(true, Ordering::Release);
                                     if client.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n").await.is_ok() {
                                         let _ = copy_bidirectional(&mut client, &mut upstream).await;
                                     }
@@ -163,7 +168,7 @@ mod tests {
     use super::*;
     #[tokio::test]
     async fn proxy_rejects_uncredentialed_local_and_non_https_connections() -> Result<()> {
-        let proxy = Proxy::open().await?;
+        let proxy = Proxy::open(Arc::default(), None).await?;
         let url = url::Url::parse(&proxy.url)?;
         let auth = STANDARD.encode(format!("crew:{}", url.password().unwrap()));
         for (target, key, expected) in [

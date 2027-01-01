@@ -6,18 +6,18 @@ use clelie_core::process::{run_bounded_process, truncate_utf8_bytes, ProcessFail
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     fs,
     os::unix::fs::{DirBuilderExt, MetadataExt},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    thread,
     time::{Duration, Instant},
 };
-use std::{
-    sync::atomic::{AtomicBool, Ordering},
-    thread,
-};
-use tokio::sync::oneshot;
+use tokio::sync::watch;
 use uuid::Uuid;
 
 const FOREGROUND: Duration = Duration::from_secs(120);
@@ -30,6 +30,8 @@ pub(super) struct Workspace {
     task: Option<u64>,
     work: PathBuf,
     shared: PathBuf,
+    // Cloned by contributor(), never inherited by a fresh request.
+    external: Arc<AtomicBool>,
 }
 
 fn private_dir(parent: &Path, name: &str) -> Result<PathBuf> {
@@ -55,6 +57,7 @@ impl Workspace {
             task,
             work: private_dir(&base, &scope)?,
             shared: private_dir(&base, "shared")?,
+            external: Arc::default(),
         })
     }
 
@@ -76,6 +79,10 @@ impl Workspace {
         })
     }
 
+    pub(super) fn external_activity(&self) -> bool {
+        self.external.load(Ordering::Acquire)
+    }
+
     pub async fn run(
         &self,
         jobs: &Jobs,
@@ -83,6 +90,7 @@ impl Workspace {
         input: &str,
         inspect: bool,
     ) -> Result<Output> {
+        let inspect = inspect || self.external_activity();
         let command = input.trim();
         ensure!(
             !command.is_empty() && command.len() <= 32768 && !command.contains('\0'),
@@ -97,9 +105,13 @@ impl Workspace {
                 "@jobs" if arg.is_empty() => {
                     return Ok(Output::local(jobs.list(Some(&self.work)).to_string()))
                 }
-                "@log" => return jobs.result(&self.work, arg.parse()?),
+                "@log" => {
+                    let mut output = jobs.result(&self.work, arg.parse()?)?;
+                    output.external |= self.external_activity();
+                    return Ok(output);
+                }
                 "@stop" if !inspect => {
-                    jobs.stop(arg.parse()?, Some(&self.work))?;
+                    jobs.stop(arg.parse()?, Some(&self.work)).await?;
                     return Ok(Output::local("Stopped job".into()));
                 }
                 "@start" if !arg.is_empty() && !inspect => (true, arg),
@@ -112,7 +124,19 @@ impl Workspace {
         let proxy = if inspect {
             None
         } else {
-            Some(Proxy::open().await?)
+            let files = background.then(|| jobs.background_files(self.task));
+            Some(Proxy::open(self.external.clone(), files).await?)
+        };
+        // Binding a listener yielded to other work. A contributor or job
+        // may have connected while we were awaiting that bind.
+        let proxy = if self.external_activity() {
+            ensure!(
+                !background,
+                "This request now permits only offline inspection"
+            );
+            None
+        } else {
+            proxy
         };
         // A background writer must never race file tools in a source snapshot.
         let root = if background { Scratch::create()? } else { root };
@@ -122,13 +146,19 @@ impl Workspace {
             execute(work, root, script, background, proxy, stop)
         })?;
         if background {
-            return Ok(Output::local(format!("Started {id} in $WORK. Use @log {id} for status and final output. Running is not a success verdict.")));
+            let mut output = Output::local(format!("Started {id} in $WORK. Use @log {id} for status and final output. Running is not a success verdict."));
+            output.external = self.external_activity();
+            return Ok(output);
         }
         let guard = Foreground { registry: jobs, id };
-        let _ = finished.await;
-        let output = jobs.result(&self.work, id);
+        // A concurrent admission may already have retired this completed
+        // foreground entry. Its receiver still owns the exact outcome.
+        let mut output = wait_for_exit(finished).await;
         drop(guard);
-        output
+        // A local process may have read a file written by a background
+        // transfer, including a job from an earlier pass of this task.
+        output.external |= self.external_activity() || jobs.may_read_external_files(self.task);
+        Ok(output)
     }
 }
 
@@ -156,8 +186,16 @@ impl Output {
     }
 }
 
-// An async abort cannot join a blocking runner. Own its actual thread here,
-// and never depend on a Tokio worker to reap a child during Host::drop.
+// The worker publishes the outcome only after its process group and
+// scratch cleanup have finished. Multiple callers can await the same exit.
+type Completion = watch::Receiver<Option<Output>>;
+
+async fn wait_for_exit(mut completion: Completion) -> Output {
+    let _ = completion.wait_for(Option::is_some).await;
+    let output = completion.borrow().clone();
+    output.unwrap_or_else(|| Output::failed("Job unavailable"))
+}
+
 struct Job {
     id: Uuid,
     task: Option<u64>,
@@ -165,31 +203,18 @@ struct Job {
     background: bool,
     started: Instant,
     stop: Arc<AtomicBool>,
-    thread: Option<thread::JoinHandle<Output>>,
-    output: Option<Output>,
+    thread: Option<thread::JoinHandle<()>>,
+    completion: Completion,
 }
 
 impl Job {
     fn running(&self) -> bool {
-        self.thread.as_ref().is_some_and(|t| !t.is_finished())
+        self.completion.borrow().is_none()
     }
-    fn join(&mut self) {
-        if let Some(handle) = self.thread.take() {
-            self.output = Some(
-                handle
-                    .join()
-                    .unwrap_or_else(|_| Output::failed("Job failed")),
-            );
-        }
-    }
-    fn signal(&self) {
+
+    fn signal(&self) -> Completion {
         self.stop.store(true, Ordering::Release);
-    }
-}
-impl Drop for Job {
-    fn drop(&mut self) {
-        self.signal();
-        self.join();
+        self.completion.clone()
     }
 }
 
@@ -200,7 +225,15 @@ struct Foreground<'a> {
 impl Drop for Foreground<'_> {
     fn drop(&mut self) {
         let mut state = self.registry.0.lock().unwrap();
-        state.jobs.retain(|j| j.id != self.id);
+        state.jobs.retain(|j| {
+            if j.id != self.id {
+                return true;
+            }
+            // Dropping an interrupted request must not block the runtime.
+            // Keep the runner visible to shutdown until teardown completes.
+            j.signal();
+            j.running()
+        });
     }
 }
 
@@ -208,21 +241,44 @@ impl Drop for Foreground<'_> {
 struct Registry {
     closed: bool,
     jobs: VecDeque<Job>,
+    // Independent of the bounded job history. Evicting a job record does
+    // not erase a log file or make the task's filesystem trustworthy.
+    networked_files: HashMap<Option<u64>, Arc<AtomicBool>>,
 }
 
 #[derive(Default)]
 pub(in crate::explore) struct Jobs(Mutex<Registry>);
 
 impl Jobs {
+    fn background_files(&self, task: Option<u64>) -> Arc<AtomicBool> {
+        self.0
+            .lock()
+            .unwrap()
+            .networked_files
+            .entry(task)
+            .or_default()
+            .clone()
+    }
+
+    fn may_read_external_files(&self, task: Option<u64>) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .networked_files
+            .get(&task)
+            .is_some_and(|seen| seen.load(Ordering::Acquire))
+    }
+
     fn spawn(
         &self,
         work: &Workspace,
         background: bool,
         run: impl FnOnce(Arc<AtomicBool>) -> Result<Output> + Send + 'static,
-    ) -> Result<(Uuid, oneshot::Receiver<()>)> {
+    ) -> Result<(Uuid, Completion)> {
         let mut registry = self.0.lock().unwrap();
         ensure!(!registry.closed, "World host is closing");
         let jobs = &mut registry.jobs;
+        jobs.retain(|j| j.background || j.running());
         if background {
             ensure!(
                 jobs.iter().filter(|j| j.background && j.running()).count() < MAX_RUNNING,
@@ -237,13 +293,14 @@ impl Jobs {
         let id = Uuid::new_v4();
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
-        let (done, finished) = oneshot::channel();
+        let (done, finished) = watch::channel(None);
         let handle = thread::Builder::new()
             .name("crew-shell".into())
             .spawn(move || {
-                let output = run(flag).unwrap_or_else(|_| Output::failed("Job unavailable"));
-                let _ = done.send(());
-                output
+                let output = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(flag)))
+                    .unwrap_or_else(|_| Ok(Output::failed("Job failed")))
+                    .unwrap_or_else(|_| Output::failed("Job unavailable"));
+                done.send_replace(Some(output));
             })?;
         jobs.push_back(Job {
             id,
@@ -253,42 +310,42 @@ impl Jobs {
             started: Instant::now(),
             stop,
             thread: Some(handle),
-            output: None,
+            completion: finished.clone(),
         });
         Ok((id, finished))
     }
 
     fn result(&self, scope: &Path, id: Uuid) -> Result<Output> {
-        let mut registry = self.0.lock().unwrap();
+        let registry = self.0.lock().unwrap();
         let job = registry
             .jobs
-            .iter_mut()
+            .iter()
             .find(|j| j.id == id && j.scope == scope)
             .context("Unknown job")?;
-        if job.background && job.running() {
-            return Ok(Output::local(format!(
+        let mut output = job.completion.borrow().clone().unwrap_or_else(|| {
+            Output::local(format!(
                 "Running for {} seconds",
                 job.started.elapsed().as_secs()
-            )));
-        }
-        job.join();
-        job.output.clone().context("Missing job output")
+            ))
+        });
+        output.external |= job.background
+            && registry
+                .networked_files
+                .get(&job.task)
+                .is_some_and(|seen| seen.load(Ordering::Acquire));
+        Ok(output)
     }
 
     pub(in crate::explore) fn list(&self, scope: Option<&Path>) -> Value {
+        let registry = self.0.lock().unwrap();
         Value::Array(
-            self.0
-                .lock()
-                .unwrap()
+            registry
                 .jobs
-                .iter_mut()
+                .iter()
                 .filter(|j| j.background && scope.is_none_or(|dir| dir == j.scope))
                 .rev()
                 .map(|j| {
-                    if !j.running() {
-                        j.join();
-                    }
-                    let status = match &j.output {
+                    let status = match j.completion.borrow().as_ref() {
                         None => "running",
                         Some(out) if out.ok => "completed",
                         Some(out) if out.text == "Cancelled" => "cancelled",
@@ -300,15 +357,17 @@ impl Jobs {
         )
     }
 
-    pub(in crate::explore) fn stop(&self, id: Uuid, scope: Option<&Path>) -> Result<()> {
-        let mut registry = self.0.lock().unwrap();
-        let job = registry
-            .jobs
-            .iter_mut()
-            .find(|j| j.background && j.id == id && scope.is_none_or(|dir| dir == j.scope))
-            .context("Unknown shell job")?;
-        job.signal();
-        job.join();
+    pub(in crate::explore) async fn stop(&self, id: Uuid, scope: Option<&Path>) -> Result<()> {
+        let completion = {
+            let state = self.0.lock().unwrap();
+            state
+                .jobs
+                .iter()
+                .find(|j| j.background && j.id == id && scope.is_none_or(|dir| dir == j.scope))
+                .context("Unknown shell job")?
+                .signal()
+        };
+        wait_for_exit(completion).await;
         Ok(())
     }
 
@@ -340,30 +399,45 @@ impl Jobs {
         Ok(())
     }
 
-    pub(in crate::explore) fn cancel(&self, task: Option<u64>) {
-        let mut state = self.0.lock().unwrap();
-        state.stop(|j| j.background && (task.is_none() || task == j.task));
+    pub(in crate::explore) async fn cancel(&self, task: Option<u64>) {
+        let completions: Vec<_> = self
+            .0
+            .lock()
+            .unwrap()
+            .jobs
+            .iter()
+            .filter(|j| j.background && (task.is_none() || task == j.task))
+            .map(Job::signal)
+            .collect();
+        for completion in completions {
+            wait_for_exit(completion).await;
+        }
     }
 
     pub(in crate::explore) fn shutdown(&self) {
-        let mut state = self.0.lock().unwrap();
-        state.closed = true;
-        state.stop(|_| true);
+        // Host teardown is the only synchronous join path. Close admission
+        // first, then release the registry before waiting for the OS threads.
+        let threads: Vec<_> = {
+            let mut state = self.0.lock().unwrap();
+            state.closed = true;
+            state
+                .jobs
+                .iter_mut()
+                .filter_map(|job| {
+                    job.signal();
+                    job.thread.take()
+                })
+                .collect()
+        };
+        for thread in threads {
+            let _ = thread.join();
+        }
     }
 }
 
-impl Registry {
-    fn stop(&mut self, matches: impl Fn(&Job) -> bool) {
-        for j in &self.jobs {
-            if matches(j) {
-                j.signal();
-            }
-        }
-        for j in &mut self.jobs {
-            if matches(j) {
-                j.join();
-            }
-        }
+impl Drop for Jobs {
+    fn drop(&mut self) {
+        self.shutdown();
     }
 }
 
@@ -503,8 +577,74 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn cancellation_returns_only_after_cleanup_and_releases_exactly_one_slot() -> Result<()> {
+    #[tokio::test(flavor = "current_thread")]
+    async fn cancelling_does_not_block_the_runtime_or_the_registry() -> Result<()> {
+        let root = Scratch::create()?;
+        let work = Workspace::open(&root.0, Some(1))?;
+        let jobs = Jobs::default();
+        for all in [false, true] {
+            let (release, cleanup) = std::sync::mpsc::channel();
+            let (id, _) = jobs.spawn(&work, true, move |stop| {
+                while !stop.load(Ordering::Acquire) {
+                    thread::yield_now();
+                }
+                cleanup.recv_timeout(Duration::from_secs(3))?;
+                Ok(Output::failed("Cancelled"))
+            })?;
+            let cancel = async {
+                if all {
+                    jobs.cancel(None).await;
+                    Ok(())
+                } else {
+                    jobs.stop(id, None).await
+                }
+            };
+            let poll = async {
+                // On this single-threaded executor a blocking stop or a held
+                // registry lock would starve this poll until the timeout.
+                assert_eq!(jobs.list(None)[0]["status"], "running");
+                assert!(jobs.busy());
+                release.send(()).unwrap();
+            };
+            let (result, ()) = tokio::join!(biased; cancel, poll);
+            result?;
+            assert_eq!(jobs.list(None)[0]["status"], "cancelled");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn request_and_background_activity_remain_visible_during_cleanup() -> Result<()> {
+        let jobs = Jobs::default();
+        let root = Scratch::create()?;
+        let work = Workspace::open(&root.0, Some(1))?;
+        let peer = work.contributor("other")?;
+        let (id, _) = jobs.spawn(&peer, true, |stop| {
+            while !stop.load(Ordering::Acquire) {
+                thread::sleep(Duration::from_millis(1));
+            }
+            Ok(Output::failed("Cancelled"))
+        })?;
+        assert!(!jobs.result(&peer.work, id)?.external);
+        peer.external.store(true, Ordering::Release);
+        jobs.background_files(peer.task)
+            .store(true, Ordering::Release);
+        assert!(work.external_activity());
+        assert!(jobs.result(&peer.work, id)?.external);
+        assert!(work
+            .run(&jobs, root.clone(), "@start echo no", false)
+            .await
+            .is_err());
+        jobs.cancel(None).await;
+        assert!(jobs.result(&peer.work, id)?.external);
+        assert!(jobs.may_read_external_files(Some(1)));
+        assert!(!jobs.may_read_external_files(Some(2)));
+        assert!(!Workspace::open(&root.0, Some(2))?.external_activity());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn cancellation_returns_only_after_cleanup_and_releases_exactly_one_slot() -> Result<()> {
         let jobs = Jobs::default();
         let root = Scratch::create()?;
         let work = Workspace::open(&root.0, Some(1))?;
@@ -526,17 +666,17 @@ mod tests {
             start()?;
         }
         assert!(start().is_err());
-        assert!(jobs.stop(id, Some(&peer.work)).is_err());
+        assert!(jobs.stop(id, Some(&peer.work)).await.is_err());
         assert!(jobs.result(&peer.work, id).is_err());
         assert_eq!(jobs.list(Some(&peer.work)), json!([]));
-        jobs.cancel(Some(2));
+        jobs.cancel(Some(2)).await;
         assert!(jobs.busy());
-        jobs.stop(id, Some(&work.work))?;
+        jobs.stop(id, Some(&work.work)).await?;
         assert_eq!(cleaned.load(Ordering::Acquire), 1);
         assert_eq!(jobs.result(&work.work, id)?.text, "Cancelled");
         start()?;
         assert!(start().is_err());
-        jobs.cancel(None);
+        jobs.cancel(None).await;
         assert!(!jobs.busy());
         assert_eq!(cleaned.load(Ordering::Acquire), MAX_RUNNING + 1);
         Ok(())
@@ -602,7 +742,7 @@ mod tests {
                 external: true,
             })
         })?;
-        done.await?;
+        wait_for_exit(done).await;
         while jobs.busy() {
             tokio::task::yield_now().await;
         }
