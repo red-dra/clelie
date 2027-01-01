@@ -51,6 +51,7 @@ struct App {
     calls: Arc<calls::Calls>,
     interactions: Arc<tokio::sync::RwLock<()>>,
     runner: Arc<Mutex<Runner>>,
+    jobs: Arc<crew_tools::Jobs>,
     feedback: Arc<std::sync::Mutex<feedback::Tracker>>,
     sharing: Arc<Mutex<Option<share::Share>>>,
 }
@@ -91,6 +92,7 @@ enum Command {
     },
     Read,
     RefreshReviews,
+    StopJob { id: uuid::Uuid },
     Share {
         reach: share::Reach,
         scene: room::Frame,
@@ -320,6 +322,7 @@ impl App {
             }
             Command::Control { task, action } => {
                 board::control(&self.dir, task, action)?;
+                if action != Control::Resume { self.jobs.cancel(Some(task)); }
                 self.runner.lock().await.cancel_pass(task);
             }
             Command::Start {
@@ -331,7 +334,11 @@ impl App {
                 .lock()
                 .await
                 .start(self.clone(), limit, world, access)?,
-            Command::Stop => self.runner.lock().await.stop(),
+            Command::Stop => {
+                self.runner.lock().await.stop();
+                self.jobs.cancel(None);
+            }
+            Command::StopJob { id } => self.jobs.stop(id, None)?,
             Command::SkipModel { call } => self.runner.lock().await.skip(call),
             Command::StudioBegin { task } => {
                 let token = self.runner.lock().await.begin_studio(self, task)?;
@@ -378,6 +385,7 @@ impl App {
             "current_call":runner.current_call(),
             "access":runner.access, "public_prs_supported":true, "log":runner.log,
             "crew_commands_supported":crew_tools::commands_supported(),
+            "crew_jobs":self.jobs.list(None),
             "task_references_supported":true,
             "running": runner.enabled, "active": runner.active,
             "remaining": runner.remaining, "message": runner.message,
@@ -646,6 +654,7 @@ impl Host {
                 calls: Arc::default(),
                 interactions: Arc::default(),
                 runner: Arc::default(),
+                jobs: Arc::default(),
                 feedback: Arc::default(),
             },
             disc,
@@ -712,5 +721,14 @@ pub async fn serve(
             eprintln!("{error}");
         }
     }
-    (&mut host.server).await?
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    tokio::select! {
+        result = &mut host.server => result?,
+        _ = term.recv() => { host.app.stop_jobs().await; Ok(()) }
+        signal = tokio::signal::ctrl_c() => {
+            signal?;
+            host.app.stop_jobs().await;
+            Ok(())
+        }
+    }
 }

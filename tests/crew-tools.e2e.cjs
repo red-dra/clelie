@@ -1,4 +1,4 @@
-// Run after cargo build -p clelie-cli. Only the optional live check uses the public web.
+// Run after cargo build -p clelie-cli. Web, download, MLX and browser checks are opt-in.
 const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
 const { once } = require('node:events')
@@ -10,6 +10,8 @@ const { setTimeout: sleep } = require('node:timers/promises')
 async function check() {
   const dir = fs.mkdtempSync(os.tmpdir() + '/clelie-tools-')
   const live = process.env.CLELIE_LIVE_WEB === '1'
+  const downloads = process.env.CLELIE_LIVE_SHELL === '1'
+  const mlx = process.env.CLELIE_TEST_MLX === '1'
   const mac = process.platform === 'darwin' && fs.existsSync('/usr/bin/sandbox-exec')
   const marker = 'scratch-' + process.pid + '.txt'
   const calls = [
@@ -20,7 +22,30 @@ async function check() {
         dir + '/private.txt" && node --test tests/circuit.test.mjs',
     }]] : []),
     ['web_fetch', { url: 'http://127.0.0.1/private' }],
+    ...(mac ? [
+      'cd "$WORK" && git init -q . && git status --short && python3 -m venv venv && venv/bin/python -m pip --version',
+      'test ! -e .git && test -d "$WORK/.git" && echo persisted > "$WORK/probe" && echo shared > "$SHARED/probe"',
+      'cat "$WORK/probe"; cat "$SHARED/probe"',
+      'if curl -fsS --max-time 3 https://127.0.0.1/; then exit 1; fi; echo blocked',
+      'if curl -sS --noproxy "*" --max-time 2 http://127.0.0.1:MOCK_PORT/; then exit 1; fi; echo isolated',
+      'python3 -c "import os; print(os.environ[\'WORK\'].endswith(\'task-1\'))"',
+      'test -z "$OPENAI_API_KEY" && echo command-seven',
+      ...(downloads ? [
+        'curl -fsS --max-time 30 https://pypi.org/simple/packaging/ -o "$WORK/page" && wc -c < "$WORK/page"',
+        'cd "$WORK" && venv/bin/python -m pip install --retries 0 --timeout 20 --only-binary=:all: --no-deps packaging==25.0 && venv/bin/python -c "import packaging; print(packaging.__version__)"',
+        'git ls-remote https://github.com/red-dra/clelie.git HEAD',
+      ] : []),
+      ...(mlx ? [
+        'cd "$WORK" && venv/bin/python -m pip install --only-binary=:all: --retries 1 mlx && ' +
+        'venv/bin/python -c "import mlx.core as m; m.set_default_device(m.gpu); ' +
+        'x = m.arange(512, dtype=m.float32).reshape(8, 64); q = m.quantize(x, group_size=64, bits=4); ' +
+        'm.eval(*q); print(list(q[0].shape), m.default_device())"',
+      ] : []),
+      '@start sleep 1 && echo finished > result',
+      '@start sleep 60 && echo should-not-exist > cancelled',
+    ].map(command => ['run_command', { command }]) : []),
     ...(live ? [['web_search', { query: 'site:doc.rust-lang.org cargo test Rust' }]] : []),
+    ...(live && mac ? [['run_command', { command: 'cat "$WORK/probe"' }]] : []),
   ]
   const replies = []
   let offered, answers, plan
@@ -29,6 +54,7 @@ async function check() {
   let attempts = 0
   let peerAttempts = 0
   const mock = http.createServer(async (req, res) => {
+    if (req.method === 'GET') return res.end('unexpected local access')
     let data = ''
     for await (const part of req) data += part
     const { messages, tools = [] } = JSON.parse(data)
@@ -94,6 +120,9 @@ async function check() {
   })
   mock.listen(0, '127.0.0.1')
   await once(mock, 'listening')
+  for (const [,args] of calls) {
+    if (args.command) args.command = args.command.replace('MOCK_PORT', mock.address().port)
+  }
   fs.mkdirSync(dir + '/cards')
   fs.writeFileSync(dir + '/private.txt', 'outside fixture marker')
   fs.writeFileSync(dir + '/cards/test.toml', fs.readFileSync('cards/gpt.toml', 'utf8')
@@ -120,7 +149,7 @@ async function check() {
     async function run(access, text) {
       await board('add', { mode: 'once', text })
       let b = await board('start', { limit: 1, access })
-      for (let tries = 0; b.running && tries < 450; tries++) {
+      for (let tries = 0; b.running && tries < (mlx || downloads ? 1800 : 450); tries++) {
         await sleep(100)
         b = await board('read')
       }
@@ -140,8 +169,48 @@ async function check() {
       assert.match(replies[2], /pass 4|4 pass/)
     }
     assert.match(replies[mac ? 3 : 2], /unsafe input/)
+    if (mac) {
+      const shell = replies.slice(4, live ? -2 : undefined)
+      for (const output of shell) assert.match(output, /Exit 0|Started [a-f0-9-]+ in \$WORK/, output)
+      assert.match(shell[0], /pip [\d.]+/)
+      assert.match(shell[2], /persisted\nshared/)
+      assert.match(shell[4], /isolated/)
+      assert.match(shell[5], /True/)
+      assert.match(shell[6], /command-seven/)
+      if (downloads) {
+        assert.match(shell[8], /25\.0/)
+        assert.match(shell[9], /[0-9a-f]{40}\s+HEAD/)
+      }
+      if (mlx) assert.match(shell.at(-3), /\[8, 8\].*gpu/)
+      const jobs = (await board('read')).crew_jobs
+      assert.equal(jobs.length, 2)
+      assert.equal(jobs[0].status, 'running')
+      if (process.env.CLELIE_SHELL_UI === '1') {
+        const browser = await require('playwright').chromium.launch({
+          channel: 'chrome', headless: true, args: ['--enable-unsafe-swiftshader'],
+        })
+        try {
+          const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
+          page.setDefaultTimeout(15000)
+          await page.goto(url)
+          await page.waitForFunction(() => window.isles.ready)
+          await page.click('#boardButton')
+          await page.click('#shellJobs summary')
+          assert.match(await page.innerText('#accessNote'), /public HTTPS/)
+          await page.click('#shellJobs button')
+          await page.waitForFunction(() => document.querySelector('#shellJobs').innerText.includes('cancelled'))
+          assert.equal(await page.locator('#shellJobs button').count(), 0)
+        } finally {
+          await browser.close()
+        }
+      } else await board('stop_job', { id: jobs[0].id })
+      for (let i = 0; i < 40 && (await board('read')).crew_jobs[1].status === 'running'; i++) await sleep(100)
+      assert.deepEqual((await board('read')).crew_jobs.map(j => j.status), ['cancelled', 'completed'])
+      assert.equal(fs.readFileSync(dir + '/world/crew-files/task-1/result', 'utf8').trim(), 'finished')
+    }
     if (live) {
-      assert.match(replies.at(-1), /rust-lang\.org/)
+      assert.match(replies.at(mac ? -2 : -1), /rust-lang\.org/)
+      if (mac) assert.match(replies.at(-1), /persisted/)
       assert.match(result, /Web sources/)
       const planned = await run('research', 'public page fixture')
       assert(planned.includes('page evidence delivered'))

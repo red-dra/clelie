@@ -49,7 +49,7 @@ impl PolymorphicInnerLoop {
             };
             self.workspace_root = dir;
             self.world_tools = Some(tools);
-            self.max_turns = Some(6);
+            self.max_turns = Some(16);
             self.event_sink = self
                 .event_sink
                 .take()

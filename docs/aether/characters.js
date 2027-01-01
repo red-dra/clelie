@@ -142,7 +142,8 @@ export class Characters {
       <p id="draftNotice" hidden></p>
       <button class="ghost" id="addModels">+ Add models</button>
       <p>${window.aetherOnline ? 'Crew chat sends your message to all joined models through Puter. They answer in turn and see earlier contributions in this round. Chat includes your island and up to four recent exchanges in that conversation. Reselect these models in this tab to resume their characters.' : 'Crew chat asks all joined models. They take turns presenting the answer and can consult each other or hand off. Read individual contributions in Trace. Chat includes your current map and up to four recent exchanges in that conversation.'}</p>
-      ${this.roster?.crew_tools ? '<p>Chat can use a temporary copy of project files. Public search terms and page URLs go to Exa. Keep private details out of lookups.</p>' : ''}
+      ${this.roster?.crew_shell ? '<p>Chat can run commands, download packages over public HTTPS and save files shared across crew chats. Check background jobs in Tasks. Keep secrets out of chat and files.</p>' : ''}
+      ${this.roster?.crew_tools ? '<p>Chat can inspect a temporary copy of project files. Public search terms and page URLs go to Exa. Keep private details out of lookups.</p>' : ''}
       <p>Each model picks its own name, look, color and personality. Choosing and chatting use your configured providers and may incur charges. Auto-build is simulated.</p>
       <button class="primary" id="chooseAll"></button>
       <button class="ghost" id="skipChoice" hidden>Skip this model</button>

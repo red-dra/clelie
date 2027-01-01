@@ -116,10 +116,18 @@ documentation and cite each source. The planner can search the web and read
 public HTTPS pages. [Exa](https://exa.ai/mcp) receives search terms and page
 URLs. Leave private details out of lookups. Crew chat has these tools too.
 
-The crew can inspect and edit a temporary copy of committed project sources.
-On a supported Mac each contributor can run sandboxed commands there, including
-Node tests. The copy has no Git credentials, network access or uncommitted
-work. It disappears when the request ends.
+On a supported Mac, the [crew shell](../distribution/studio/README.md#crew-shell)
+can install packages, download public files over HTTPS, run Git, Python and
+Metal workloads and save results. Each model starts in a fresh copy of
+committed sources. Ask the crew to use `$WORK` for a task or `$SHARED` for
+files other tasks should use. These files persist across restarts. Keep
+secrets out of both directories. A model can change its working persona at
+any time. This leaves its island character and your saved work intact.
+
+Open **Tasks → Background jobs** to see jobs and stop one. A job can
+continue after a reply or tab closure. Pausing or archiving its task
+cancels it. **Stop worker** also cancels all background jobs, including
+those started from chat. Stopping the host ends outstanding jobs.
 
 To refer to an earlier task, choose **Follow up** on a one-time result or
 write “Continue Tasks 7 and 8” in the task or a private crew message. The host

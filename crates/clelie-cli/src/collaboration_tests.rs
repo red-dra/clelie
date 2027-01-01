@@ -287,6 +287,46 @@ fn tool(name: &str, input: serde_json::Value) -> CompletionResponse {
 }
 
 #[tokio::test]
+async fn personas_can_change_mid_request_and_do_not_bind_the_next_one() {
+    let (mut engine, root) = engine(models().registry);
+    engine.register_provider("alpha", Arc::new(MockProvider::from_handlers(vec![
+        Box::new(|req| {
+            assert!(req.system_prefix.contains("Change or drop that perspective"));
+            assert!(req.system_prefix.contains("Personas are temporary and optional"));
+            let mut step = tool("list_files", json!({"path":"."}));
+            step.content.insert(0, ContentBlock::Text { text: "temporary lens A".into() });
+            step
+        }),
+        Box::new(|req| {
+            assert!(req.messages.iter().any(|m|m.text_summary().contains("temporary lens A")));
+            reply("temporary lens B")
+        }),
+        Box::new(|req| {
+            assert!(!req.system_prefix.contains("temporary lens"));
+            assert!(!req.messages.iter().any(|m|m.text_summary().contains("temporary lens")));
+            reply("fresh")
+        }),
+    ])));
+    let first = engine.run("alpha", "Inspect, then review", &SensorSuite::new()).await.unwrap();
+    assert_eq!(first.final_response, "temporary lens B");
+    let next = engine.run("alpha", "Start another request", &SensorSuite::new()).await.unwrap();
+    assert_eq!(next.final_response, "fresh");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn research_keeps_only_the_isolated_crew_shell_available() {
+    use clelie_core::{capability::Provenance, ir::CanonicalTool};
+    let caps = CapabilitySet::new(["exec:workspace", "fs:write"]);
+    let page = Provenance::UntrustedExternal { source: "public web".into() };
+    let allowed = |tool, tier| caps.authorize_canonical(&tool, tier, Some(&page)).is_ok();
+    assert!(allowed(CanonicalTool::WorkspaceCommand, PrivilegeTier::Privileged));
+    assert!(!allowed(CanonicalTool::WorkspaceCommand, PrivilegeTier::Quarantined));
+    assert!(!allowed(CanonicalTool::WriteFile, PrivilegeTier::Privileged));
+    assert!(!allowed(CanonicalTool::RunCommand, PrivilegeTier::Privileged));
+}
+
+#[tokio::test]
 async fn solo_keeps_tools_and_verification_after_sixteen_turns() {
     let (mut engine, root) = engine(models().registry);
     let mut responses = vec![reply("Check again"); 16];
