@@ -44,6 +44,11 @@ credentials and restricted networking.
   build scripts and hooks can influence that result. Only enable this mode for
   code you trust.
 
+In the linked Clelie checkout, granting `--allow-host-verifier` enables the
+[OpenSpec and Lean project checks](../verification/README.md). A custom
+command or reference check takes priority. The same project command works
+in a standalone checkout with `--allow-host-verifier --verify-cmd 'node verification/check.mjs'`.
+
 ## Independent file checks
 
 Use `--verify-file WORKSPACE_FILE REFERENCE` for a check that executes no project

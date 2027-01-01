@@ -182,3 +182,49 @@ impl CapabilitySet {
         })
     }
 }
+
+// Ordering and flags come from verification/Clelie.lean. The project check
+// regenerates the predictions before exercising the production authorizer.
+#[test]
+fn lean_agreement_authorization() {
+    use CanonicalTool::*;
+    let rows = include_str!("../../../verification/decisions.txt")
+        .lines()
+        .find_map(|s| s.strip_prefix("auth "))
+        .unwrap();
+    assert_eq!(rows.len(), 224);
+    let classes = [
+        vec![ReadFile, ListFiles, ReadTask, WebFetch, WebSearch, Team],
+        vec![WorkspaceInspect],
+        vec![WriteFile, EditFile, RunCommand],
+        vec![WorkspaceCommand],
+        vec![UpdateCharacter],
+        vec![EvalCode],
+        vec![McpTool {
+            server: "sample".into(),
+            name: "read".into(),
+        }],
+    ];
+    for (n, decision) in rows.bytes().enumerate() {
+        let flag = |mask: usize| n / 7 & mask != 0;
+        let tier = if flag(2) {
+            PrivilegeTier::Privileged
+        } else {
+            PrivilegeTier::Quarantined
+        };
+        let external = Provenance::UntrustedExternal {
+            source: if flag(16) { "run_command" } else { "web_fetch" }.into(),
+        };
+        for tool in &classes[n % 7] {
+            let mut capabilities =
+                CapabilitySet::new(flag(1).then(|| tool.capability_id()).into_iter().chain(
+                    (flag(8) && (flag(1) || *tool != RunCommand)).then(|| "exec:shell".into()),
+                ));
+            if flag(8) {
+                capabilities = capabilities.with_trusted_shell_output();
+            }
+            let actual = capabilities.authorize_canonical(tool, tier, flag(4).then_some(&external));
+            assert_eq!(actual.is_ok(), decision == b'1', "case {n}, {tool:?}");
+        }
+    }
+}

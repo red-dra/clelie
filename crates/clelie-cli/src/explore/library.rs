@@ -29,7 +29,7 @@ impl Access {
 
 // Never discover executable code via a player's working directory, a browser
 // parameter or the contents of a freshly fetched repository.
-pub(super) fn checkout() -> Option<PathBuf> {
+pub(crate) fn checkout() -> Option<PathBuf> {
     let configured = std::env::var_os("CLELIE_LIBRARY_ROOT")
         .or_else(|| option_env!("CLELIE_LIBRARY_ROOT").map(Into::into));
     let root = if let Some(path) = configured {

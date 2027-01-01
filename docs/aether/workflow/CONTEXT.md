@@ -19,6 +19,15 @@ Select **Follow up** on an earlier one-time result to prepare an assignment, or 
 
 In a linked checkout, the host supplies a snapshot of the referenced records to brief writers, planners, editors, independent reviewers and answer contributors. In Research and Auto, `read_task` returns the current task or one of the first eight tasks specifically named by the player in the task or approved brief. A model can page through the full goal, brief or previous result. Archived tasks are excluded. Treat previous answers as proposals until a receipt verifies publication. An answer without a PR ends a one-time pass and leaves a follow-up available.
 
+## Verification
+
+For game edits, open **Work files → Research** to see the OpenSpec proposal,
+design, acceptance scenarios, checklist and checked revision. The owner host
+runs Lean and compares the proposed game behavior against selected cases.
+A failed example returns to the editor within the existing call limit.
+The reviewer challenges the passing revision against the original goal.
+[Coverage and limits](../../../verification/README.md) explains which properties are proved.
+
 ## Stage map
 
 | Stage | Reads | Produces |

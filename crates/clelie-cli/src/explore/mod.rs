@@ -6,6 +6,7 @@ mod crew_tools;
 mod feedback;
 pub(crate) use feedback::sync_reviews;
 mod library;
+pub(crate) use library::checkout as linked_checkout;
 mod models;
 use models::Owner;
 mod room;

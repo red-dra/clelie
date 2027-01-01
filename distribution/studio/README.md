@@ -47,7 +47,8 @@ brief checkpoint is separate from independent code review and PR approval.
 
 Use a trusted Mac checkout with Git, Cargo, Xcode command line tools, Node
 22.12 or newer and the GitHub CLI signed in with push access to publish PRs.
-Run the checkout build directly or install the linked CLI from the root.
+For game edits, install [OpenSpec and Lean](../../verification/README.md) and run
+`node verification/check.mjs`. Run the checkout build directly or install the linked CLI from the root.
 
 ```sh
 CLELIE_LIBRARY_ROOT="$PWD" cargo install --locked --path crates/clelie-cli --force
@@ -133,7 +134,7 @@ Embedded image data is excluded from excerpts.
 
 When a task explicitly requests a PR, the planner takes the first edit
 and other editors can step in if needed. Once one author produces a valid
-game edit, it goes directly to review. A mismatched edit gets one chance
+game edit, it goes through implementation checks before review. A mismatched edit gets one chance
 for correction within the pass budget. In other tasks, editors can build
 on each other's work. A non-author checks the exact revision,
 with one revision round if requested. A failed model can hand off to another
@@ -230,12 +231,16 @@ It checks loop, catch and destructuring bindings and distinguishes numeric
 search results from strings used as property keys. The vendored
 module and [MIT license](./vendor/acorn.LICENSE) are the unmodified
 `dist/acorn.mjs` and `LICENSE` from `acorn@8.15.0`. No runtime install is needed.
-Manual proposals stay unexecuted. The Tasks worker also runs a smoke
-test in a fresh, time-limited JavaScriptCore process with no file, network
+Both manual and automated proposals use a scoped OpenSpec change. The
+host checks Lean proofs and compares each candidate with the appropriate
+predictions. The game checks run in a fresh, time-limited JavaScriptCore process with no file, network
 or process APIs exposed to JavaScript. The scene test uses Three.js core,
 mock drawing surfaces and a mock renderer. It constructs the city, steps
 through dawn and night, and checks movement and camera transforms. The
-gameplay test completes a circuit and round-trips its save.
+gameplay test completes a circuit and round-trips its save. Failed
+implementation examples go back to the automated editor within the call
+limit. **Work files → Research** shows the spec and verification evidence.
+See [coverage and limits](../../verification/README.md#coverage-and-limits).
 
 Only the local publisher uses GitHub CLI credentials. It verifies the
 source repository ID and main revision, writes a fresh `crew/` branch and

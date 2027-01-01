@@ -491,6 +491,8 @@ impl PolymorphicInnerLoop {
             }
         };
         observe_jobs(&mut session.active_taint);
+        let guided = sensors.guidance().map(|s| format!("{s}\n\n{task}"));
+        let task = guided.as_deref().unwrap_or(task);
         let opening_turns = discussion.invited.len();
         let mut turns_executed = opening_turns;
         let mut awaiting_first_reply = true;

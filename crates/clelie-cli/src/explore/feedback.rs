@@ -177,6 +177,7 @@ impl Tracker {
 
 async fn refresh(tracker: Arc<Mutex<Tracker>>, dir: PathBuf, root: PathBuf, pending: Vec<u64>) {
     let mut failed = false;
+    let mut merged = Vec::new();
     for batch in pending.chunks(10) {
         let Ok(repo) = fetch(&root, batch).await else {
             failed = true;
@@ -187,6 +188,9 @@ async fn refresh(tracker: Arc<Mutex<Tracker>>, dir: PathBuf, root: PathBuf, pend
                 review(&repo[format!("p{n}")], n).and_then(|r| board::record_review(&dir, n, r));
             match result {
                 Ok(value) => {
+                    if value.decision == Decision::Merged {
+                        merged.push(n.to_string());
+                    }
                     if let Some(entry) = tracker.lock().unwrap().pulls.get_mut(&n) {
                         entry.review = value;
                     }
@@ -195,10 +199,30 @@ async fn refresh(tracker: Arc<Mutex<Tracker>>, dir: PathBuf, root: PathBuf, pend
             }
         }
     }
-    let mut state = tracker.lock().unwrap();
-    state.offline = failed;
-    if let Some(ready) = state.checking.take() {
-        ready.notify_waiters();
+    {
+        let mut state = tracker.lock().unwrap();
+        state.offline = failed;
+        if let Some(ready) = state.checking.take() {
+            ready.notify_waiters();
+        }
+    }
+    // Never hold the board lock or delay credit while syncing a local spec.
+    if !merged.is_empty() {
+        let mut command = tokio::process::Command::new("node");
+        command
+            .current_dir(root)
+            .arg("distribution/studio/archive.mjs")
+            .args(merged)
+            .env("GH_PROMPT_DISABLED", "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
+        if !matches!(tokio::time::timeout(Duration::from_secs(90), command.status()).await,
+            Ok(Ok(status)) if status.success())
+        {
+            eprintln!("OpenSpec sync incomplete. Retry with node distribution/studio/archive.mjs");
+        }
     }
 }
 
@@ -505,5 +529,34 @@ mod tests {
         );
         std::fs::remove_dir_all(dir)?;
         Ok(())
+    }
+}
+
+#[test]
+fn lean_agreement_credit() {
+    use Decision::*;
+    let decisions = [Pending, Open, Approved, ChangesRequested, Closed, Merged];
+    let rows = include_str!("../../../../verification/decisions.txt")
+        .lines()
+        .find_map(|s| s.strip_prefix("points "))
+        .unwrap();
+    assert_eq!(rows.len(), 144);
+    for (n, expected) in rows.bytes().enumerate() {
+        let mut pulls = Pulls::new();
+        for (index, decision) in [decisions[n % 6], decisions[n / 6 % 6]]
+            .into_iter()
+            .enumerate()
+        {
+            let mut pull = Contribution::default();
+            pull.review.decision = decision;
+            if n / 36 & (1 << index) != 0 {
+                pull.authors.push("owner".into());
+            } else {
+                pull.reviewers.push("owner".into());
+            }
+            pulls.insert(index as u64 + 1, pull);
+        }
+        let actual = score(&pulls).get("owner").copied().unwrap_or(0);
+        assert_eq!(actual, usize::from(expected - b'0'), "credit case {n}");
     }
 }

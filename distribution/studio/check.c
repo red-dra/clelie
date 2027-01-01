@@ -19,6 +19,12 @@ int main(void) {
     JSValueRef error = NULL;
     JSValueRef result = JSEvaluateScript(ctx, script, NULL, NULL, 1, &error);
     int success = !error && result && JSValueIsBoolean(ctx, result) && JSValueToBoolean(ctx, result);
+    // Only bounded numeric case ids leave the sandbox. Never copy an
+    // exception, string, object or other candidate-controlled text out.
+    if (!error && result && JSValueIsNumber(ctx, result)) {
+        double n = JSValueToNumber(ctx, result, NULL);
+        if (n >= 0 && n <= 11000 && n == (int)n) printf("%d", (int)n);
+    }
     JSStringRelease(script);
     JSGlobalContextRelease(ctx);
     return success ? 0 : 1;

@@ -1,0 +1,20 @@
+schema: spec-driven
+context: |
+  Clelie's local owner host publishes one reviewed game section from a pinned main.
+  Only trusted host code can run verification or write a PR. Keep private inputs local.
+rules:
+  proposal:
+    - Identify the player or maintainer outcome and excluded changes.
+  specs:
+    - Include a positive scenario and a concrete failure or boundary case.
+  design:
+    - Distinguish mathematical guarantees, implementation comparisons and human judgement.
+  tasks:
+    - Include executable checks and state what must be rechecked after a revision.
+operations:
+  apply:
+    guidance:
+      - Run node verification/check.mjs before declaring verification complete.
+  archive:
+    guidance:
+      - Check the final diff, evidence and outstanding tasks before syncing specs.

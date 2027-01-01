@@ -626,3 +626,53 @@ mod tests {
         Ok(())
     }
 }
+
+// Compare the real status filters and tie-breaking for every pair of
+// representative task states, both permanent settings and three pass times.
+#[test]
+fn lean_agreement_scheduler() {
+    fn task(kind: usize, time: usize) -> Task {
+        let brief = (kind == 5).then(|| workspace::Brief {
+            text: "pending".into(),
+            author: "planner".into(),
+            peers: vec![],
+            approved: false,
+            reuse: false,
+            draft: 1,
+            pass: 1,
+        });
+        Task {
+            guided: brief.is_some(),
+            brief,
+            pulls: vec![],
+            deliveries: vec![],
+            event: 0,
+            revision: 0,
+            last_pass: (time > 0).then_some(time as u64),
+            mode: match kind {
+                1 => Mode::Permanent,
+                6 => Mode::Local,
+                _ => Mode::Once,
+            },
+            paused: kind == 2,
+            archived: kind == 3,
+            passes: u64::from(kind == 4),
+            text: "goal".into(),
+            phase: TaskPhase::Open,
+            result: None,
+            discussion: None,
+        }
+    }
+    let rows = include_str!("../../../../verification/decisions.txt")
+        .lines()
+        .find_map(|s| s.strip_prefix("pick "))
+        .unwrap();
+    assert_eq!(rows.len(), 882);
+    for (n, expected) in rows.bytes().enumerate() {
+        let mut state = State::default();
+        state.tasks.insert(1, task(n % 7, n / 49 % 3));
+        state.tasks.insert(2, task(n / 7 % 7, n / 147 % 3));
+        let actual = state.next(n >= 441).map_or(0, |(id, _)| id);
+        assert_eq!(actual, u64::from(expected - b'0'), "scheduler case {n}");
+    }
+}

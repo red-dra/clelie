@@ -69,7 +69,8 @@ export function pairStudio() {
 }
 
 class Studio {
-  constructor({ area, code }, send, automation) {
+  constructor({ area, code, openSpec }, send, automation) {
+    this.openSpec = openSpec
     this.automation = automation
     this.area = area
     this.original = code
@@ -79,7 +80,8 @@ class Studio {
     this.entries = []
   }
 
-  refresh({ area, code }) {
+  refresh({ area, code, openSpec }) {
+    if (area === this.area) this.openSpec = openSpec
     if (area !== this.area || code === this.original) return
     // The current round owns its source. Future drafts start from the new
     // section. Never discard a pending set of literal edits on a refresh.
@@ -231,6 +233,7 @@ class Studio {
         limit: joined.length + (this.task ? 2 : 0),
         cancelled: () => this.stop,
       })
+      round.openSpec = this.openSpec
       const result = await round.draft(joined)
       this.changes = result?.changes || []
       if (!this.stop)

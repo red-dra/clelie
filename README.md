@@ -8,6 +8,8 @@ Clelie is a Rust workspace for running AI models together. In the terminal, ask 
 
 Explore with a simulated crew in a WebGL 2 browser. The [hosted game with optional model sign-in](https://red-dra.github.io/clelie-play/live.html#models) uses Puter. Its tasks and saves stay separate from your local Clelie world.
 
+Game code PRs use [OpenSpec and Lean](verification/README.md). The local host checks a scoped plan, compares each proposed revision against executable cases and requires review before publication. **Work files → Research** shows the checked revision and coverage.
+
 ## Quick start
 
 Use Git and a current stable Rust toolchain with Cargo on a Unix system such as macOS. The first build downloads dependencies. The team demo uses mock models, so you can try it without a provider account or API key.
@@ -85,7 +87,7 @@ Clelie adapts one set of tools to different model APIs and edit formats. Rust ty
 
 ## Contributing
 
-Run `cargo test --locked --workspace` before submitting a change. For game changes, see the [browser test instructions](docs/aether-isles.md#browser-workflow-test) and [release guide](distribution/README.md). Include what you changed and how you checked it in your pull request. Keep private host URLs, credentials and raw traces out of public reports.
+Run [the project checks](verification/README.md) with `node verification/check.mjs --full` before submitting a change. For game changes, see the [browser test instructions](docs/aether-isles.md#browser-workflow-test) and [release guide](distribution/README.md). Include what you changed and how you checked it in your pull request. Keep private host URLs, credentials and raw traces out of public reports.
 
 ## License
 

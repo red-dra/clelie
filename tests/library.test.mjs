@@ -295,6 +295,13 @@ test('focus text is normalized before edits, review, artifacts and a verified PR
   assert.equal(writes, 1)
   assert.equal(result.focus, expected)
   assert.equal(result.artifacts.research.focus, expected)
+  const { openspec, verification } = result.artifacts.research
+  assert.equal(openspec.context.outcome, expected)
+  assert.equal(verification.spec, openspec.hash)
+  assert.equal(verification.change, openspec.id)
+  assert.equal(verification.review, 'Independent crew review')
+  assert.match(verification.file, /^[a-f0-9]{64}$/)
+  assert.equal(openspec.files['tasks.md'].match(/- \[x\]/g).length, 3)
   assert.deepEqual(goals, Array(2).fill('Fog\nFocus: ' + expected))
 })
 

@@ -7,6 +7,8 @@ import { pathToFileURL } from 'node:url'
 import { liveGame } from '../../docs/aether/release.js'
 import { areas } from '../../docs/aether/proposal.js'
 import { mainRevision, selectArea, review, submit, repository } from './review.mjs'
+import { specify } from './specification.mjs'
+import { inspect, confirmManual } from './evidence.mjs'
 import { Automation, gameClient } from './automation.mjs'
 import { WorldLibrary } from './library.mjs'
 
@@ -20,13 +22,13 @@ export async function launch(publish = submit, localHost = null, available, sour
   const auto = localHost ? new Automation(gameClient(localHost), publish, available) : null
   let submitting = false
   const root = '/' + randomUUID() + '/'
-  let snapshot, proposal, edits, origin, local, base
+  let snapshot, proposal, edits, origin, local, base, plan
   const consumeReview = () => {
     // Spending an id must not disconnect the paired editor. A new draft
     // can still use its source if the remote write cannot be confirmed.
     proposal = edits = null
   }
-  const preview = () => ({ id: proposal.id, diff: proposal.diff, file: snapshot.path })
+  const preview = () => ({ id: proposal.id, diff: proposal.diff, file: snapshot.path, checks: proposal.test, revision: proposal.revision })
   const server = createServer(async (req, res) => {
     const reply = (status, body, mime = 'application/json') => {
       res.writeHead(status, {
@@ -86,13 +88,15 @@ export async function launch(publish = submit, localHost = null, available, sour
           // Keep that revision until the local tracking ref actually moves.
           const current = source.local()
           if (current !== local) base = local = current
-          snapshot = source.select(data.area, base)
+          const selected = source.select(data.area, base)
+          plan = specify(selected)
+          snapshot = selected
         }
-        return reply(200, { area: snapshot.area, code: snapshot.code })
+        return reply(200, { area: snapshot.area, code: snapshot.code, openSpec: plan.context })
       }
       if (path === 'review' && snapshot) {
         if (proposal) throw Error('A different proposal is under review. Check the review tab.')
-        proposal = review(snapshot, data.changes)
+        proposal = inspect(review(snapshot, data.changes), plan)
         edits = data.changes
         return reply(200, preview())
       }
@@ -110,7 +114,7 @@ export async function launch(publish = submit, localHost = null, available, sour
         try {
           // Consume the id immediately before the first remote write. An
           // ambiguous response after that boundary must never enable replay.
-          const url = await publish(accepted, undefined, consumeReview)
+          const url = await publish(confirmManual(accepted), undefined, consumeReview)
           consumeReview()
           return reply(200, { url })
         } catch (error) {
@@ -121,7 +125,9 @@ export async function launch(publish = submit, localHost = null, available, sour
               // the pending snapshot intact until reapplication succeeds.
               local = source.local()
               base = latest.base
-              const updated = review(latest, edits)
+              const nextPlan = specify(latest)
+              const updated = inspect(review(latest, edits), nextPlan)
+              plan = nextPlan
               snapshot = latest
               proposal = updated
               return reply(409, {

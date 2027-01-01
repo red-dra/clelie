@@ -82,6 +82,8 @@ function displayDiff(result) {
     el('diff').append(row)
   }
   el('file').textContent = result.file
+  el('checks').textContent = 'OpenSpec · Lean · ' + result.checks +
+    ' · Revision ' + result.revision.slice(0, 12)
   el('review').hidden = false
 }
 const pending = await api('pending', {})

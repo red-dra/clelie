@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { areas, revise, sectionLimit, ProposalRound } from '../docs/aether/proposal.js'
 import { selectArea, review, submit, availableAreas, sourceHead } from '../distribution/studio/review.mjs'
+import { inspect, confirmManual } from '../distribution/studio/evidence.mjs'
+import { specify } from '../distribution/studio/specification.mjs'
 import { launch } from '../distribution/studio/server.mjs'
 import { manualSource } from './manual-source.mjs'
 import { hostCall } from '../docs/aether/calls.js'
@@ -173,7 +175,7 @@ test('briefs size optional context by bytes and never charge a model for oversiz
 
 test('the publisher detects stale main, uses fixed file and requires a ready PR', async () => {
   const sky = selectArea('sky')
-  const pr = review(sky, edits)
+  const pr = confirmManual(inspect(review(sky, edits), specify(sky)))
   const repo = { id: 1503745311, full_name: 'red-dra/clelie', private: true }
   await assert.rejects(() => submit(pr, () => ({ ...repo, id: 3 })), /repository/)
   await assert.rejects(() => submit(pr, () => ({ ...repo, private: false })), /visibility|cannot push/)
@@ -209,6 +211,9 @@ test('the publisher detects stale main, uses fixed file and requires a ready PR'
   assert.equal(calls[2].body.branch, calls[3].body.head)
   assert.equal(Buffer.from(calls[2].body.content, 'base64').toString(), pr.content)
   assert.equal(calls[3].body.draft, false)
+  assert(calls[3].body.body.includes(pr.evidence.file))
+  assert.match(calls[3].body.body, /Maintainer confirmed the diff/)
+  assert(!calls[3].body.body.includes('Independent crew review'))
   assert.equal(calls[3].body.base, 'main')
   for (const wrong of [{ sha: 'stale' }, { repo: { id: 4 } }, { ref: 'wrong-branch' }]) {
     await assert.rejects(

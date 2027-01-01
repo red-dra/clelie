@@ -6,7 +6,7 @@ async function test() {
   const { manualSource } = await import('./manual-source.mjs')
   const { playableCopy } = await import('../docs/aether/copy.js')
   const html = await playableCopy(
-    async (file) => fs.readFileSync('docs/aether/' + (file || 'index.html'), 'utf8'),
+    async (file) => fs.readFileSync(file === 'LICENSE' ? file : 'docs/aether/' + (file || 'index.html'), 'utf8'),
     undefined,
     true,
   )
@@ -141,12 +141,14 @@ async function test() {
     await game.waitForSelector('#reviewCode:visible')
     const reviews = await game.evaluate(() => window.reviews)
     assert.equal(reviews.length, 4)
+    assert(reviews.every((r) => r.text.includes('openSpec')))
     assert(reviews.every((r) => r.model === 'b' && r.text.includes('sunrise palette')))
     assert(reviews[2].text.includes('0x00aabb'))
     assert(reviews[3].text.includes('0xaa00ee'))
     await game.screenshot({ path: 'target/launch/studio.jpg' })
     await game.click('#reviewCode')
     await review.waitForSelector('#review:visible')
+    assert.match(await review.textContent('#checks'), /OpenSpec · Lean · .*128 movement/)
     assert.match(await review.textContent('#diff'), /0xaa00ee/)
     assert.equal(uploads.length, 0)
     await review.screenshot({ path: 'target/launch/review-studio.jpg' })
@@ -165,7 +167,9 @@ async function test() {
     await review.click('#submit')
     await review.waitForSelector('#status a')
     assert.equal(uploads.length, 1)
-    assert.equal(uploads[0].snapshot.base, 'rebased')
+    assert.equal(uploads[0].snapshot.testRevision, 'rebased')
+    assert.equal(uploads[0].evidence.base, uploads[0].snapshot.base)
+    assert.equal(uploads[0].evidence.review, 'Maintainer confirmed the diff')
     assert(uploads[0].content.includes('0xaa00ee'))
     const sendDraft = async () => {
       await game.click('#writeCode')

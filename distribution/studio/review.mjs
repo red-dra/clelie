@@ -6,6 +6,8 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { areas, section, revise } from '../../docs/aether/proposal.js'
+import { saveRecord } from './archive.mjs'
+import { publicChecks, requireEvidence } from './evidence.mjs'
 import { checkScope, reportTitle } from './validate.mjs'
 
 export const repository = 'red-dra/clelie'
@@ -138,25 +140,29 @@ export async function openAreas(call = api) {
 }
 
 export async function submit(proposal, call = api, beforeWrite = () => {}) {
-  const { snapshot, content, id, test } = proposal
+  const plan = requireEvidence(proposal)
+  const { snapshot, content, id } = proposal
   const { base, blob, name, area, path } = snapshot
   if (!(await availableAreas(base, call)).includes(area))
     throw Error('This area already has an open crew PR. Review it before submitting another.')
+  requireEvidence(proposal)
   await beforeWrite()
   const head = 'crew/' + area + '-' + id.slice(0, 12)
   const title = 'Aether Isles · ' + name
   const body =
     'Submitted through Clelie Crew Studio. Changes are confined to ' +
-    path +
-    '. ' +
-    (test
-      ? 'The crew independently reviewed the final revision. Automated checks compared the edited section and recognized signatures and screened for restricted identifiers. These checks cannot establish safety. An isolated JavaScriptCore smoke test passed — ' +
-        test +
-        '.'
-      : 'JavaScript syntax checked without executing the proposal.') +
+    path + '.\n\n' + publicChecks(proposal) +
     '\n\n- [ ] Inspect the full diff and review behavior, access to data and save compatibility.\n- [ ] Test the game with isolated credentials, check performance and include before/after captures for visual changes.\n- [ ] Approve and merge for the next release. No deployment is triggered here.'
-  const { pull } = await publishFile(call, { base, head, title, path, blob, content, body })
-  return 'https://github.com/' + repository + '/pull/' + pull
+  const receipt = await publishFile(call, { base, head, title, path, blob, content, body })
+  if (call === api) {
+    try {
+      saveRecord(receipt, proposal.evidence, plan)
+    } catch {
+      // The PR already exists. A local storage problem must not cause a retry.
+      console.warn('PR #' + receipt.pull + ' published. Could not save the local OpenSpec record.')
+    }
+  }
+  return 'https://github.com/' + repository + '/pull/' + receipt.pull
 }
 
 // Reports use the same repository, ready PR checks and single-file

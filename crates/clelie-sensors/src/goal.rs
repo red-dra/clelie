@@ -88,6 +88,7 @@ const _: () = {
 /// Runs a suite of sensors and aggregates all open goals deterministically.
 pub struct SensorSuite {
     sensors: Vec<Box<dyn Sensor>>,
+    guidance: Option<&'static str>,
 }
 
 impl Default for SensorSuite {
@@ -100,7 +101,19 @@ impl SensorSuite {
     pub fn new() -> Self {
         Self {
             sensors: Vec::new(),
+            guidance: None,
         }
+    }
+
+    /// Host instructions for the presenter and contributors. These are
+    /// guidance only. Passing still requires a real sensor.
+    pub fn with_guidance(mut self, text: &'static str) -> Self {
+        self.guidance = Some(text);
+        self
+    }
+
+    pub fn guidance(&self) -> Option<&'static str> {
+        self.guidance
     }
 
     pub fn is_empty(&self) -> bool {

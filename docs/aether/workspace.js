@@ -50,6 +50,26 @@ function displayFile(content, file) {
         ),
       )
       if (data.planner) content.append(node('p', 'Planned by ' + data.planner))
+      if (data.openspec?.files) {
+        const spec = data.openspec
+        content.append(node('h3', 'OpenSpec · ' + spec.id), node('p', spec.context.invariant))
+        for (const [file, text] of Object.entries(spec.files)) {
+          if (!file.endsWith('.md')) continue
+          const artifact = node('details', '')
+          artifact.append(node('summary', file), node('pre', text))
+          content.append(artifact)
+        }
+        const evidence = data.verification
+        if (evidence) {
+          content.append(node('h3', 'Verification'), node('p', evidence.review),
+            node('p', 'Lean ' + evidence.lean + ' · ' + evidence.test))
+          const receipt = node('details', '')
+          receipt.append(node('summary', 'Revision and checksums'), node('pre',
+            'Revision · ' + evidence.revision + '\nFile · ' + evidence.file +
+            '\nOpenSpec · ' + evidence.spec + '\nLean · ' + evidence.proof))
+          content.append(receipt)
+        } else content.append(node('p', 'No final verification recorded for this pass.'))
+      }
       if (data.sources.length) {
         const sources = node('div', '')
         renderMarkdown(sources, data.sources.map((s) => '- ' + s).join('\n'))
