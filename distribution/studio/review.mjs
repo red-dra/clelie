@@ -6,7 +6,7 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { areas, section, revise } from '../../docs/aether/proposal.js'
-import { checkScope } from './validate.mjs'
+import { checkScope, reportTitle } from './validate.mjs'
 
 export const repository = 'red-dra/clelie'
 const repositoryId = 1503745311
@@ -162,15 +162,12 @@ export async function submit(proposal, call = api, beforeWrite = () => {}) {
 // Reports use the same repository, ready PR checks and single-file
 // publisher as game edits. The report path is derived from its contents.
 export async function publishReport(text, call = api, beforeWrite) {
-  if (typeof text !== 'string' || !text.trim() || Buffer.byteLength(text) > 65536)
-    throw Error('Missing or oversized task report.')
+  const title = 'Crew report · ' + reportTitle(text)
   const content = text.trimEnd() + '\n'
   const id = createHash('sha256').update(content).digest('hex').slice(0, 20)
   const base = await sourceHead(call, true)
   const head = 'crew/report-' + id
   const path = 'docs/research/' + id + '.md'
-  const heading = content.match(/^# ([^\n]{1,95})\n/)?.[1]
-  const title = 'Crew report · ' + (heading?.replace(/[@#]/g, '').trim() || 'Aether Isles')
   const body =
     'The Aether Isles crew submitted a task report for human review. This PR adds one Markdown document. Recommendations and proposed tests still need review. No game code or releases are changed.'
   const file = { base, head, title, path, content, body }
