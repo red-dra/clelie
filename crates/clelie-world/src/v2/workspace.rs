@@ -348,6 +348,14 @@ pub fn report(dir: &Path, task: u64, pass: u64, reply: u64) -> Result<String> {
         delivery.pull.is_none(),
         "Already published. Reopen the pass for the link."
     );
+    // Keep a failed pass and its explanation visible locally. Stripping a
+    // diagnostic here would turn an answer into a publishable document.
+    ensure!(
+        !text
+            .lines()
+            .any(|line| line.trim_start().starts_with("**No PR submitted.**")),
+        "An answer with a publication warning cannot become a report."
+    );
     Ok(text.to_owned())
 }
 
@@ -467,6 +475,22 @@ mod tests {
         control(&dir, 1, Control::Resume)?;
         assert!(report(&dir, 1, 1, reply).is_err());
         assert!(list(&dir)?[0].pulls.is_empty());
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn failed_answer_stays_local_with_its_diagnostic() -> Result<()> {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        add(&dir, "Report".into(), Mode::Once)?;
+        let answer = "# Draft\n\nIncomplete.\n\n**No PR submitted.** No valid task plan.";
+        let reply =
+            claim(&dir, true)?
+                .unwrap()
+                .question
+                .publish(&dir, "writer".into(), vec![], answer)?;
+        assert!(report(&dir, 1, 1, reply).is_err());
+        assert_eq!(files(&dir, 1, 1)?["files"][0]["text"], answer);
         fs::remove_dir_all(dir)?;
         Ok(())
     }

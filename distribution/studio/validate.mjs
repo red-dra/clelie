@@ -8,6 +8,21 @@ import { section } from '../../docs/aether/proposal.js'
 
 const binary = fileURLToPath(new URL('../../target/debug/clelie-studio-check', import.meta.url))
 
+// Check the author's document before review, and again before any GitHub
+// request. Never promote a failed answer by just deleting its status line.
+export function reportTitle(text) {
+  if (typeof text !== 'string' || Buffer.byteLength(text) > 65536)
+    throw Error('Missing or oversized task report.')
+  if (/^[ \t]*\*\*No PR submitted\.\*\*/m.test(text))
+    throw Error('An answer with a publication warning cannot become a report.')
+  const document = text.split(/^\*\*World library\*\*\s*$/m, 1)[0]
+  const heading = document.match(/^# +([^\r\n]+)\r?\n/)
+  const title = heading?.[1].replace(/[@#]/g, '').trim()
+  if (!title || !document.slice(heading[0].length).trim())
+    throw Error('A report needs a Markdown title and a body before the source list.')
+  return Array.from(title).slice(0, 95).join('')
+}
+
 // The smoke tests run in a standalone JSContext with no host bindings.
 // Never load a proposed module in Node or in the player's browser.
 function check(source) {
