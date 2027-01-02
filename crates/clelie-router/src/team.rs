@@ -190,14 +190,22 @@ pub(crate) struct PeerNote {
     stage: usize,
     pub(super) card: String,
     text: String,
+    verbatim: bool,
 }
 
 impl PeerNote {
+    pub(super) fn verbatim(mut self) -> Self {
+        self.verbatim = true;
+        self
+    }
+
     pub(crate) fn new(stage: usize, card: &str, text: &str) -> Self {
         Self {
             stage,
             card: card.to_owned(),
             text: text.trim().chars().take(NOTE_BUDGET + 1).collect(),
+            // A longer report ends mid-record. It cannot be reinterpreted.
+            verbatim: text.trim().chars().nth(NOTE_BUDGET).is_some(),
         }
     }
 }
@@ -222,13 +230,17 @@ pub(crate) fn peer_notes(notes: &[PeerNote], per_note_cap: usize) -> String {
     let mut encoded = String::new();
     for note in notes {
         let mut chars = note.text.chars();
-        let body: String = chars.by_ref().take(limit).collect();
+        let excerpt = if note.verbatim { None } else {
+            clelie_core::handoff::compact(&note.text, limit)
+        };
+        let projected = excerpt.is_some();
+        let body = excerpt.unwrap_or_else(|| chars.by_ref().take(limit).collect::<String>());
         // JSON lines prevent embedded newlines from impersonating another speaker.
         let value = serde_json::json!({
             "stage": note.stage,
             "card": note.card,
             "note": body,
-            "truncated": chars.next().is_some(),
+            "truncated": projected || chars.next().is_some(),
         });
         encoded.push_str(&value.to_string());
         encoded.push('\n');

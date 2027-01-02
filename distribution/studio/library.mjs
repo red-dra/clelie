@@ -267,7 +267,10 @@ async function execute(
   workspace.files.research.excerpts = research
   const round = new TaskRound({
     goal: job.text,
-    task: { pass: job.passes, notes: taskNotes(job.discussion, job.previous) },
+    task: {
+      pass: job.passes,
+      notes: taskNotes(job.discussion, job.checkpoint?.previous_result ?? job.previous),
+    },
     limit: joined.length + 3,
     send: async (request) => {
       const reply = await send(request)

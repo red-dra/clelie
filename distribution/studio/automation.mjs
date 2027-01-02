@@ -1,3 +1,4 @@
+import { taskExcerpt } from '../../docs/aether/tasks.js'
 import { randomUUID } from 'node:crypto'
 import { hostCall } from '../../docs/aether/calls.js'
 import { areas, ProposalRound, taskReply } from '../../docs/aether/proposal.js'
@@ -133,7 +134,7 @@ export function taskNotes(...entries) {
   return (
     entries
       .filter(Boolean)
-      .map((text) => taskReply(text).slice(-800))
+      .map((text) => taskExcerpt(taskReply(text)))
       .join('\n') || undefined
   )
 }

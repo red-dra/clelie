@@ -9,6 +9,7 @@
 
 pub mod capability;
 pub mod card;
+pub mod handoff;
 pub mod ir;
 pub mod message;
 pub mod process;

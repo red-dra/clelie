@@ -160,7 +160,7 @@ impl Activity {
         let status_rows = lines.len();
         let tokens = &meter.tokens;
         lines.push(row(format!("{} in  ·  {} out", meter.count(tokens.input_tokens),
-            meter.count(tokens.output_tokens)), BONE_WHITE));
+            meter.output_count()), BONE_WHITE));
         lines.push(row(format!("{} cached  ·  {} turns", meter.count(tokens.cached_input_tokens), meter.turns), GHOST_MUTED));
         lines.push(row(format!("Tools {} · {} err {} blocked", meter.calls, summary.failed, summary.blocked),
             if summary.failed + summary.blocked > 0 { NEON_MAGENTA } else { SPORE_CYAN }));
@@ -265,6 +265,7 @@ mod tests {
         panel.begin();
         panel.session.agents.insert("alpha".into(), Meter::default());
         panel.observe(&TraceEvent::ThinkingStarted {
+            context: Default::default(),
             turn: 1,
             card_id: "zeta".into(),
             model: "test".into(),

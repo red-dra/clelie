@@ -1,0 +1,26 @@
+{
+  "typestrict/TS-Ettin-68M": {
+    "revision": "a2dd8caf9e4f8e1f7f61874f48bca65b165198c9",
+    "files": {
+      "onnx/model_8bit.onnx": "ae4d80a61f0c8a81d5cd859ca277d2f86669cb08e2321703481a46585edce3ab",
+      "tokenizer.json": "858fe1cd418807d6c71c01e24b6d3239a224a1e3c995472fef20841e09eab056"
+    }
+  },
+  "minishlab/blink-8M": {
+    "revision": "ba7762055430a762ddaa820f27ce1595a8832783",
+    "files": {
+      "model.safetensors": "9fb42e7cbc2991e70d8b0e617d5cd51a6f8acbef733a1c7ef86b458917ea870c",
+      "tokenizer.json": "37cd76732f3877bd1863b9dbc209984ebd70f8361e4e322f8d06426848e0ced1"
+    }
+  },
+  "cross-encoder/ettin-reranker-17m-v1": {
+    "revision": "9e4aa35321a6dd1a43ca313f500c4b4f7cfb5cc6",
+    "files": {
+      "2_Dense/model.safetensors": "85e9596d9250a871deb159fb5db6979e910b4cf181d05c806733c49bc43d47c8",
+      "3_LayerNorm/model.safetensors": "de99fa351fb4badb74b56e85fa70b5bbd3fcf4d0e74de79eb749dba1e9e28b4a",
+      "4_Dense/model.safetensors": "654827171b89c76d19d663162243f38d63d1ba812ac1ec9c1b36512f1a8e9ce8",
+      "onnx/model_qint8_arm64.onnx": "b485f6bf9da93544a6caee44c3170d12db4d5aa35350ea21d1dfd4a8281ed903",
+      "tokenizer.json": "28c5e078e4c52aa37cf0e6de1a212878f3dbd58dd1c70466298efe0b6b86db35"
+    }
+  }
+}

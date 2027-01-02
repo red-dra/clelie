@@ -82,3 +82,28 @@ pub fn build_provider_with_env(
 pub fn build_provider(card: &HarnessCard) -> Result<Arc<dyn ModelProvider>, ProviderError> {
     build_provider_with_env(card, |k| std::env::var(k).ok())
 }
+
+/// Size the same input the adapter constructs, without building a client,
+/// reading credentials or starting a process. Exclude transport IDs and
+/// credentials. Provider-internal framing and tokenization remain estimates.
+pub fn rendered_bytes(card: &HarnessCard, req: &traits::CompletionRequest) -> usize {
+    fn bytes(value: &impl serde::Serialize) -> usize {
+        // A serialization failure must not make a request look smaller.
+        serde_json::to_vec(value).map_or(usize::MAX, |v| v.len())
+    }
+    match card.provider {
+        ProviderKind::Chatgpt => {
+            let (thread, text) = chatgpt::render(req);
+            bytes(&thread).saturating_add(text.len())
+        }
+        ProviderKind::Agy => agy::render(req).map_or(usize::MAX, |(prompt, schema)| {
+            prompt.len().saturating_add(bytes(&schema))
+        }),
+        ProviderKind::OpenaiCompat => bytes(&openai_compat::OpenAiCompatProvider::render(
+            card.base_url.as_deref().unwrap_or("https://api.openai.com/v1"), req, true,
+        )),
+        ProviderKind::Gemini => bytes(&gemini::GeminiProvider::build_body(req)),
+        ProviderKind::Anthropic => bytes(&anthropic::AnthropicProvider::build_body(req, true)),
+        ProviderKind::Mock => bytes(req),
+    }
+}

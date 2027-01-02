@@ -126,6 +126,31 @@ theorem blocked (start finish : Nat) (samples : List Bool) (h : false ∈ sample
     contradiction
   simp [commit, rejected]
 
+def mayReduce (selected failed recent wrapped : Bool) : Bool :=
+  selected && !failed && !recent && wrapped
+
+theorem protectedEvidence (s f r w : Bool) (h : mayReduce s f r w = true) :
+    s = true ∧ f = false ∧ r = false ∧ w = true := by
+  cases s <;> cases f <;> cases r <;> cases w <;> simp_all [mayReduce]
+
+def acceptsExchange (incumbent challenger bounded guarded : Bool) : Bool :=
+  incumbent && challenger && bounded && !guarded
+
+theorem scopedExchange (drop take slots count : Nat) (guarded : Bool)
+    (h : acceptsExchange (decide (drop < slots)) (decide (slots ≤ take))
+         (decide (take < count ∧ count ≤ 64)) guarded = true) :
+    drop < take ∧ take < count ∧ count ≤ 64 ∧ guarded = false := by
+  simp [acceptsExchange] at h
+  obtain ⟨⟨⟨hd, hs⟩, ht, hc⟩, hg⟩ := h
+  exact ⟨Nat.lt_of_lt_of_le hd hs, ht, hc, hg⟩
+
+def mayOmit (interior boilerplate progress protectedLine : Bool) : Bool :=
+  interior && boilerplate && progress && !protectedLine
+
+theorem publicOmission (i b p g : Bool) (h : mayOmit i b p g = true) :
+    i = true ∧ b = true ∧ p = true ∧ g = false := by
+  cases i <;> cases b <;> cases p <;> cases g <;> simp_all [mayOmit]
+
 end Clelie
 open Clelie
 
@@ -138,6 +163,9 @@ open Clelie
 #print axioms noCredit
 #print axioms checkedRelease
 #print axioms retryBound
+#print axioms protectedEvidence
+#print axioms scopedExchange
+#print axioms publicOmission
 #print axioms cycleIff
 #print axioms cyclesBounded
 #print axioms routeOrder
@@ -161,6 +189,12 @@ def main : IO Unit := do
     point (n%6 == 5) (bit (n/36) 0) + point (n/6%6 == 5) (bit (n/36) 1))
   IO.println ("retry " ++ digits 8 fun n =>
     (retry (bit n 0) (bit n 1) (bit n 2)).toNat)
+  IO.println ("context " ++ digits 16 fun n =>
+    (mayReduce (bit n 0) (bit n 1) (bit n 2) (bit n 3)).toNat)
+  IO.println ("exchange " ++ digits 16 fun n =>
+    (acceptsExchange (bit n 0) (bit n 1) (bit n 2) (bit n 3)).toNat)
+  IO.println ("handoff " ++ digits 16 fun n =>
+    (mayOmit (bit n 0) (bit n 1) (bit n 2) (bit n 3)).toNat)
   IO.println ("release " ++ digits 64 fun n =>
     (release (bit n 0) (bit n 1) (bit n 2) (bit n 3) (bit n 4) (bit n 5)).toNat)
   IO.println ("spend " ++ digits 10000 fun n => source (n%10) (n/10%10) (n/100%10) (n/1000))

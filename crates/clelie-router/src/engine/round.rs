@@ -200,27 +200,7 @@ impl PolymorphicInnerLoop {
         for (index, card) in discussion.invited.iter().enumerate() {
             let turn = index + 1;
             let mut speaker = Speaker::new(card, history, task, "");
-            ContextEngine::compact_history(
-                card,
-                &mut speaker.messages,
-                task,
-                history,
-                &mut speaker.dropped,
-            );
-            tracer.record(TraceEvent::ThinkingStarted {
-                turn,
-                card_id: card.id.clone(),
-                model: card.model_name.clone(),
-                edit_grammar: speaker.grammar,
-                offered_peers: Vec::new(),
-                estimated_context_tokens: speaker
-                    .messages
-                    .iter()
-                    .map(Message::estimated_tokens)
-                    .sum(),
-                compaction_threshold_tokens: card.compaction_threshold_tokens(),
-            })?;
-            let request = CompletionRequest {
+            let mut request = CompletionRequest {
                 model: card.model_name.clone(),
                 system_prefix: format!(
                     "{}\nYou are {}. Give your own public contribution to this group request. \
@@ -237,9 +217,23 @@ impl PolymorphicInnerLoop {
                     .max_output_tokens
                     .max(MIN_RESPONSE_TOKENS),
             };
+            let estimate = speaker.window.prepare(card, &speaker.boundary, &mut request, 0);
+            tracer.record(TraceEvent::ThinkingStarted {
+                turn,
+                card_id: card.id.clone(),
+                model: card.model_name.clone(),
+                edit_grammar: speaker.grammar,
+                offered_peers: Vec::new(),
+                estimated_context_tokens: estimate.input,
+                compaction_threshold_tokens: estimate.threshold,
+                context: estimate.metrics,
+            })?;
             let engine = self.clone();
             jobs.spawn(async move {
-                let result = engine.request_turn(&speaker.card, &request, false).await;
+                let result = match estimate.check() {
+                    Ok(()) => engine.request_turn(&speaker.card, &request, false).await,
+                    Err(error) => Err(error),
+                };
                 (turn, result)
             });
         }

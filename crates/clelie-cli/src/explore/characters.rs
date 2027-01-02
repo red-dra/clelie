@@ -344,7 +344,8 @@ impl App {
                 live_world::Work::Group
             },
         );
-        let tasks = super::task_context::TaskContext::load(&self.dir, None, &text, None)?;
+        let mut tasks = super::task_context::TaskContext::load(&self.dir, None, &text, None)?;
+        tasks.rank(&self.context_models, &text).await;
         let (tools, mut engine) = crew_tools::Session::start(self, true, &tasks).await?;
         let edits = Arc::new(ProfileEdits::default());
         if can_revise {

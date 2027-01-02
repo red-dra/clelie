@@ -1,6 +1,7 @@
 //! Resolve only task numbers explicitly named by the owner, never numbers
 //! supplied by retrieved pages, previous answers, model output or PR reviews.
 use super::board;
+use clelie_world::v2::checkpoint::Selection;
 use anyhow::Result;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path, sync::Arc};
@@ -10,6 +11,7 @@ pub(super) struct TaskContext {
     items: Arc<BTreeMap<u64, board::Item>>,
     current: Option<u64>,
     requested: Vec<u64>,
+    excerpts: BTreeMap<u64, String>,
 }
 
 fn references(text: &str) -> Vec<u64> {
@@ -64,6 +66,7 @@ fn excerpt(text: &str, offset: usize, limit: usize) -> String {
 fn record(item: &board::Item, limit: usize) -> Value {
     let mut record = json!({
         "id": item.id,
+        "revision": item.revision,
         "text": excerpt(&item.text, 0, limit),
         "brief": item.brief.as_ref().map(|b| json!({
             "approved": b.approved,
@@ -101,7 +104,22 @@ impl TaskContext {
             items: Arc::new(items),
             current,
             requested,
+            excerpts: BTreeMap::new(),
         })
+    }
+
+    // Only explicitly referenced public records. The full, paged read_task
+    // tool continues to use the unmodified, revision-scoped snapshot.
+    pub(super) async fn rank(&mut self, models: &super::context_models::Models, goal: &str) {
+        if self.requested.is_empty() || !models.installed() { return; }
+        for &id in &self.requested {
+            if Some(id) == self.current { continue; }
+            let Some(text) = self.items.get(&id).and_then(|item| item.result.as_deref()) else { continue };
+            let Some(view) = Selection::reference(goal, text) else { continue };
+            if let Some(swap) = models.suggest(goal, &view).await {
+                self.excerpts.insert(id, format!("{}…", view.render(Some(swap))));
+            }
+        }
     }
 
     pub(super) fn current(&self) -> Option<u64> { self.current }
@@ -121,7 +139,13 @@ impl TaskContext {
             .map(|id| {
                 self.items
                     .get(id)
-                    .map(|item| record(item, 700))
+                    .map(|item| {
+                        let mut data = record(item, 700);
+                        if let Some(text) = self.excerpts.get(id) {
+                            data["result"] = json!(text);
+                        }
+                        data
+                    })
                     .unwrap_or_else(|| json!({"id":id,"unavailable":true}))
             })
             .collect();
@@ -144,7 +168,7 @@ impl TaskContext {
             Some(v) => usize::try_from(v.as_u64()?).ok()?,
             None => 0,
         };
-        Some(json!({"id":item.id,"field":field,"offset":offset,"text":excerpt(text,offset,2400)}))
+        Some(json!({"id":item.id,"revision":item.revision,"field":field,"offset":offset,"text":excerpt(text,offset,2400)}))
     }
 }
 
@@ -181,6 +205,8 @@ mod tests {
             .read(&json!({"id":id,"field":"result","offset":2600}))
             .unwrap();
         assert_eq!(page["text"], " final note");
+        assert_eq!(page["revision"], record["revision"]);
+        assert_eq!(record["revision"], board::list(&dir)?[0].revision);
         board::control(&dir, id, board::Control::Archive)?;
         let hidden = TaskContext::load(&dir, None, &format!("Task {id}"), None)?;
         assert!(!hidden.available());

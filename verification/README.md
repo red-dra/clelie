@@ -29,6 +29,7 @@ For the full project check, install Chrome and make Playwright available to Node
 | Scheduler | One-time work has priority. With permanent work enabled, a ready permanent task rules out an idle choice and the oldest pass wins between permanent tasks | 882 cases against the Rust selector and all 441 cases with permanent work enabled against the browser selector |
 | Author points | Merged status is absorbing and a non-author or unmerged PR earns zero | 144 combinations of two PR decisions and authorship against the Rust score function |
 | DeepSeek retry | Only a transient failure before any output and before a previous retry qualifies | All eight combinations of transient error, previous retry and output against the Rust decision. Separate stream and crew tests exercise classification and tool effects |
+| Working context | Only a selected, wrapped, older result from a successful batch may shrink | All 16 policy inputs against Rust, plus multi-call failures, role order, instruction retention and a mock external tool loop |
 | Publication | Approval implies valid checks and a matching revision, with independent review on automatic submissions | The host uses the 64-entry Lean table. Tests cover all rows, missing tools, stale revisions and replay |
 | Circuit | Route order, cycle completion, cycle bounds, energy cap and maximum-balance spending | 576 activations without custom buildings plus all 10,000 legal spend balances, a save round trip and 64 guidance cases |
 | Movement | A rejected sample prevents a partial commit | All 128 acceptance masks for seven samples of a 1.32-unit movement, plus scene and camera smoke checks |
@@ -36,6 +37,50 @@ For the full project check, install Chrome and make Playwright available to Node
 The Rust cases live in [decisions.txt](decisions.txt). The checker compares this fixture to fresh Lean output before testing the implementations. To change a rule, update the spec and both implementations, inspect `lean --run verification/Clelie.lean` and review any fixture change. Keep counterexamples as regressions.
 
 Lean checks mathematical definitions. The bounded comparisons exercise real code and can find drift. They do not prove full implementation equivalence, visual quality, continuous collision detection or the correctness of every new feature. The proof checker, toolchain, local test harness and host remain trusted. See Lean's [proof validation guide](https://lean-lang.org/doc/reference/latest/ValidatingProofs/) and [axiom reference](https://lean-lang.org/doc/reference/latest/Axioms/).
+
+## Reproduce the context experiments
+
+Run these fixtures from the project root. Both use synthetic data and local code.
+
+```sh
+cargo test --locked -p clelie-cli context_replay -- --nocapture
+cargo test --locked -p clelie-world checkpoint_benchmark -- --nocapture
+```
+
+The first compares rendered bytes before and after reduction for the same 16
+requests. It checks that an external observation still restricts execution
+when the observation becomes an excerpt. Bytes measure request size. Cache
+hits, token charges and answer quality need separate provider measurements.
+
+The second trains a five-feature logistic classifier on four tasks and ranks
+six candidate passages per held-out task. Recall at three measures how many
+of the 18 labeled passages survive selection. Timings cover scoring and
+sorting precomputed features. The sample is a regression fixture. It cannot
+establish a benefit in real work. Deterministic ranking remains the default.
+Consider making learned selection standard only after paired, task-separated evaluations show at least
+15% lower end-to-end cost or latency including inference, with no quality,
+privacy or delivery regressions. Such a selector may rank optional notes
+only. It has no role in tool grants, review or publication.
+
+### Public handoffs
+
+The [handoff experiment](handoffs.md) covers the four-byte local channel, structured evidence, adverse cases and real-model measurements. Lean checks the four conditions required to omit a visible progress line, with a 16-row Rust agreement test. It cannot prove that a classifier understands an arbitrary line. The full suite uses a temporary board with scripted providers. Actual model measurements are separate.
+
+### Local model checks
+
+See the [pack instructions](../distribution/context/README.md) to run the optional tests separately. The normal verification command never downloads models. Lean proves the bounded index exchange and exclusion of protected ties. The Rust agreement test checks all 16 Boolean inputs. Neither verifies semantic relevance or the classifier used to recognize protected text.
+
+On an Apple Silicon M5 Max the pinned pack loaded in 339 ms and the benchmark process peaked at 404 MB. A separate host run measured about 392,000 KiB resident for one shared helper. Across 360 short selections the median was 0.04 ms and p95 was 41.51 ms. The median includes many early abstentions. Timings exclude provider generation and are sensitive to input length. A scalar implementation of the three scoring layers differed from the vectorized logit by less than 0.000001 on the reference input.
+
+| Evidence check | Rules | With pack |
+| --- | ---: | ---: |
+| Distinct synthetic options, both orders | 12/24 | 18/24 |
+| Confusable options, both orders | 24/48 | 24/48 |
+| Separate server handoffs, both orders | 12/24 | 15/24 |
+
+The first two groups guided development. In the difficult examples the original helpers sometimes preferred a word-matching label over evidence of a defect. The final selector preserves literal task matches and requires cosine similarity to cross zero. It abstained on all 48 difficult examples. The server group used separate examples selected after that revision. Each trial ran two complete board passes and checked the text delivered to a loopback provider. Three handoffs improved and none lost their labeled passage. These are small, manually labeled fixtures with a scripted main speaker and real local weights. They measure passage selection only. They do not demonstrate better generated answers or lower real-world costs.
+
+The host fixture also exercises named-task scope, intact journal results, explicit corrections, absent and corrupted assets, stale duplicate frames, a frozen helper, Stop, backoff, idle release and a subsequent reload.
 
 ## Maintainer workflow
 
