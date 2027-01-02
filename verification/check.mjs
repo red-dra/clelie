@@ -18,7 +18,7 @@ function run(command, ...args) {
   if (result.status !== 0) throw Error(command + ' failed.')
   if (rustTests) {
     // A cargo filter matching zero tests also exits successfully.
-    for (const name of ['credit', 'authorization', 'scheduler', 'retry', 'context', 'exchange']) {
+    for (const name of ['credit', 'authorization', 'scheduler', 'retry', 'context', 'exchange', 'handoff']) {
       if (!result.stdout.includes('::lean_agreement_' + name + ' ... ok'))
         throw Error('Missing Rust agreement test for ' + name)
     }
@@ -40,6 +40,6 @@ if (full) {
   run(process.execPath, '--test', ...readdirSync(join(root, 'tests'))
     .filter((f) => f.endsWith('.test.mjs')).map((f) => 'tests/' + f))
   run('cargo', 'build', '--locked', '-p', 'clelie-cli')
-  for (const suite of ['studio', 'aether', 'crew-tools'])
+  for (const suite of ['studio', 'aether', 'crew-tools', 'handoff'])
     run(process.execPath, 'tests/' + suite + '.e2e.cjs')
 }

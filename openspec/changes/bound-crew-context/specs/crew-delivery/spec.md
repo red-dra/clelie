@@ -51,3 +51,22 @@ A host with the pinned local runtime SHALL use a shared, offline worker only for
 #### Scenario: Unavailable or cancelled worker
 - **WHEN** a pack is absent, corrupt or incompatible, a decision is ambiguous, an answer is invalid, a pass is stopped or a worker times out
 - **THEN** retain the original deterministic behavior or stop the pass as requested, and prevent any pending decision from affecting another task
+
+### Requirement: Bounded public handoffs
+The local harness SHALL support a hybrid of structured public reports and a learned signal between local components. The receiver SHALL only consume a bounded four-byte signal for line classification. External providers SHALL receive readable excerpts with the original attribution and trust boundary. The learned channel SHALL have no authority to change task state, grant access or authorize publication.
+
+#### Scenario: Long peer report
+- **WHEN** public findings compete for the existing character allowance
+- **THEN** the host may condense simple presentation markup and omit eligible interior progress narration, retain visible substantive wording and recover complete lines without increasing the allowance or serialized note size
+
+#### Scenario: Conflicting or protected content
+- **WHEN** a question, transfer instruction, provider failure or verification failure crosses a speaker boundary
+- **THEN** the existing delivery path applies without learned projection and no predicted label is asserted as a fact
+
+#### Scenario: Communication evidence
+- **WHEN** the hybrid is evaluated for rollout
+- **THEN** compare identical inputs with the original cutoff, structured rules, learned selection, the combination and disrupted signals, and report downstream performance separately from data volume
+
+#### Scenario: Permanent task
+- **WHEN** the host projects a short previous result for another pass
+- **THEN** full journal text, paged reads, task identity, delivery receipts and owner instructions remain unchanged

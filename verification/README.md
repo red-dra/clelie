@@ -62,6 +62,10 @@ Consider making learned selection standard only after paired, task-separated eva
 privacy or delivery regressions. Such a selector may rank optional notes
 only. It has no role in tool grants, review or publication.
 
+### Public handoffs
+
+The [handoff experiment](handoffs.md) covers the four-byte local channel, structured evidence, adverse cases and real-model measurements. Lean checks the four conditions required to omit a visible progress line, with a 16-row Rust agreement test. It cannot prove that a classifier understands an arbitrary line. The full suite uses a temporary board with scripted providers. Actual model measurements are separate.
+
 ### Local model checks
 
 See the [pack instructions](../distribution/context/README.md) to run the optional tests separately. The normal verification command never downloads models. Lean proves the bounded index exchange and exclusion of protected ties. The Rust agreement test checks all 16 Boolean inputs. Neither verifies semantic relevance or the classifier used to recognize protected text.

@@ -164,6 +164,12 @@ answer. A model can request another range with `read_task` for the assigned
 task or one explicitly referenced by the owner. A review still receives
 the exact proposed revision and findings, independently of optional notes.
 
+The [public handoff experiment](../../verification/handoffs.md) runs locally on
+eligible peer reports and short previous results. It can remove formatting
+and repetitive progress text to recover complete findings. A small learned
+message is used only between local components. Providers see the selected
+text. Original records, explicit requests and failure reports stay separate.
+
 By default, equally ranked passages favor the most recent evidence. An
 [optional offline pack](../context/README.md) can break a tie between
 unprotected excerpts on the local Apple Silicon host. A named task retains

@@ -144,6 +144,13 @@ theorem scopedExchange (drop take slots count : Nat) (guarded : Bool)
   obtain ⟨⟨⟨hd, hs⟩, ht, hc⟩, hg⟩ := h
   exact ⟨Nat.lt_of_lt_of_le hd hs, ht, hc, hg⟩
 
+def mayOmit (interior boilerplate progress protectedLine : Bool) : Bool :=
+  interior && boilerplate && progress && !protectedLine
+
+theorem publicOmission (i b p g : Bool) (h : mayOmit i b p g = true) :
+    i = true ∧ b = true ∧ p = true ∧ g = false := by
+  cases i <;> cases b <;> cases p <;> cases g <;> simp_all [mayOmit]
+
 end Clelie
 open Clelie
 
@@ -158,6 +165,7 @@ open Clelie
 #print axioms retryBound
 #print axioms protectedEvidence
 #print axioms scopedExchange
+#print axioms publicOmission
 #print axioms cycleIff
 #print axioms cyclesBounded
 #print axioms routeOrder
@@ -185,6 +193,8 @@ def main : IO Unit := do
     (mayReduce (bit n 0) (bit n 1) (bit n 2) (bit n 3)).toNat)
   IO.println ("exchange " ++ digits 16 fun n =>
     (acceptsExchange (bit n 0) (bit n 1) (bit n 2) (bit n 3)).toNat)
+  IO.println ("handoff " ++ digits 16 fun n =>
+    (mayOmit (bit n 0) (bit n 1) (bit n 2) (bit n 3)).toNat)
   IO.println ("release " ++ digits 64 fun n =>
     (release (bit n 0) (bit n 1) (bit n 2) (bit n 3) (bit n 4) (bit n 5)).toNat)
   IO.println ("spend " ++ digits 10000 fun n => source (n%10) (n/10%10) (n/100%10) (n/1000))

@@ -75,7 +75,8 @@ fn score([reference, topic, action, evidence, noise]: [u8; 5]) -> i32 {
 
 fn notes(goal: &str, source: &str) -> String {
     let Some(selection) = Selection::new(goal, source, LIMIT) else {
-        return source.to_owned();
+        // Full publication and review records remain outside this excerpt.
+        return clelie_core::handoff::compact(source, LIMIT).unwrap_or_else(|| source.to_owned());
     };
     selection.render(None)
 }

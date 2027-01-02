@@ -328,7 +328,7 @@ impl<'a> Discussion<'a> {
         if !self.calls.insert((active.card.id.clone(), call.call_id.clone(), call.arguments.to_string())) {
             return Err("This team call was already handled.");
         }
-        let note = PeerNote::new(turn, &active.card.id, &message);
+        let note = PeerNote::new(turn, &active.card.id, &message).verbatim();
         // Only the question goes to a consultant. A new owner also gets prior public findings.
         let notes = if handoff {
             self.owners.insert(card.id.clone());
@@ -383,6 +383,7 @@ impl<'a> Discussion<'a> {
         let is_reply = matches!(answer, PeerResult::Reply(_));
         self.record(tracer, turn, &call, &active.card.id, &caller.card.id, Some((action, text)))?;
         let note = PeerNote::new(turn, &active.card.id, text);
+        let note = if is_reply { note } else { note.verbatim() };
         let data = peer_notes(std::slice::from_ref(&note), NOTE_BUDGET);
         if handoff {
             self.owners.remove(&active.card.id);

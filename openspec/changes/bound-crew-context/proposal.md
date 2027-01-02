@@ -5,6 +5,7 @@ A contributor can spend every turn reading an unchanged task, while the host est
 - Estimate the assembled request and protect output capacity on every route.
 - Reduce old tool data in batches, interrupt unchanged task read loops and preserve exact review material.
 - Derive small, revision-scoped handoffs from saved work. Compare evidence selectors offline. Support three owner-installed local models for optional ties without giving them decision authority.
+- Test compact public handoffs with a local neural sender and receiver, while keeping provider inputs readable and authority in the host.
 
 ## Capabilities
 ### Modified Capabilities
