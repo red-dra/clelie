@@ -18,8 +18,7 @@ pub(super) fn from_task(id: u64, task: &Task) -> serde_json::Value {
     })
 }
 
-const LIMIT: usize = 1200;
-const SEGMENT: usize = 220;
+pub const LIMIT: usize = 1200;
 
 fn words(s: &str) -> impl Iterator<Item = &str> {
     s.split(|c: char| !c.is_alphanumeric() && !matches!(c, '#' | '_' | '.'))
@@ -75,47 +74,205 @@ fn score([reference, topic, action, evidence, noise]: [u8; 5]) -> i32 {
 }
 
 fn notes(goal: &str, source: &str) -> String {
-    if source.chars().nth(LIMIT).is_none() {
+    let Some(selection) = Selection::new(goal, source, LIMIT) else {
         return source.to_owned();
-    }
-    let query = Query::new(goal);
-    let mut parts = vec![];
-    for mut line in source.lines().map(str::trim).filter(|s| !s.is_empty()) {
-        while let Some((at, _)) = line.char_indices().nth(SEGMENT) {
-            parts.push(&line[..at]);
-            line = &line[at..];
+    };
+    selection.render(None)
+}
+
+/// All strings and positions stay under host control. A model may only
+/// nominate a single exchange at the cutoff, never supply replacement text.
+pub struct Selection<'a> {
+    parts: Vec<&'a str>,
+    chosen: Vec<usize>,
+    tied: Vec<usize>,
+    slots: usize,
+    guarded: bool,
+}
+
+#[derive(serde::Deserialize, Debug, Clone, Copy)]
+#[serde(deny_unknown_fields)]
+pub struct Swap {
+    pub drop: usize,
+    pub take: usize,
+}
+
+// A tie in relevance is never authority to overrule an action, a
+// receipt-like reference or an explicit correction. This lexical guard
+// is deliberately conservative. It cannot recognize every contradiction.
+fn guard(q: &Query, text: &str) -> bool {
+    let [reference, topic, action, evidence, _] = q.features(text);
+    reference + topic + action + evidence > 0
+        || words(&text.to_lowercase()).any(|w| {
+            w.starts_with('#')
+                || matches!(
+                    w.trim_end_matches('.'),
+                    "not"
+                        | "no"
+                        | "never"
+                        | "now"
+                        | "instead"
+                        | "correction"
+                        | "corrected"
+                        | "resolved"
+                        | "fixed"
+                        | "obsolete"
+                        | "superseded"
+                        | "reverted"
+                        | "revoked"
+                        | "stale"
+                        | "wrong"
+                        | "outdated"
+                        | "ignore"
+                        | "denied"
+                        | "invalid"
+                        | "rejected"
+                )
+        })
+}
+
+fn accepts_exchange(incumbent: bool, challenger: bool, bounded: bool, guarded: bool) -> bool {
+    incumbent && challenger && bounded && !guarded
+}
+
+impl<'a> Selection<'a> {
+    pub fn new(goal: &str, source: &'a str, limit: usize) -> Option<Self> {
+        if limit < 100 {
+            return None;
         }
-        parts.push(line);
-    }
-    if parts.is_empty() {
-        return String::new();
+        source.chars().nth(limit)?;
+        let segment = (limit / 5 - 4).min(220);
+        let query = Query::new(goal);
+        let mut parts = vec![];
+        for mut line in source.lines().map(str::trim).filter(|s| !s.is_empty()) {
+            while let Some((at, _)) = line.char_indices().nth(segment) {
+                parts.push(&line[..at]);
+                line = &line[at..];
+            }
+            parts.push(line);
+        }
+
+        // Pin both ends. Preserve the original recency tie-break and keep
+        // only the newest occurrence of each distinct passage.
+        let mut selected = Self {
+            parts,
+            chosen: vec![],
+            tied: vec![],
+            slots: 0,
+            guarded: false,
+        };
+        let Some(last) = selected.parts.len().checked_sub(1) else {
+            return Some(selected);
+        };
+        selected.chosen = vec![0, last];
+        let mut seen = BTreeSet::from([selected.parts[0], selected.parts[last]]);
+        let mut ranked: Vec<_> = selected
+            .parts
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, text)| seen.insert(**text))
+            .map(|(i, text)| (score(query.features(text)), i))
+            .collect();
+        ranked.sort_unstable_by(|a, b| b.cmp(a));
+        selected.chosen.extend(ranked.iter().take(3).map(|p| p.1));
+
+        if ranked.len() > 3 && ranked[2].0 == ranked[3].0 {
+            let cutoff = ranked[2].0;
+            selected.tied = ranked
+                .iter()
+                .filter(|p| p.0 == cutoff)
+                .map(|p| p.1)
+                .collect();
+            selected.slots = ranked.iter().take(3).filter(|p| p.0 == cutoff).count();
+        }
+        selected.guarded = selected
+            .tied
+            .iter()
+            .any(|&i| guard(&query, selected.parts[i]));
+        Some(selected)
     }
 
-    // Pin the opening and next step. Select three distinct passages, favor
-    // recent ties, then restore original order. Excerpts are never summaries.
-    let last = parts.len() - 1;
-    let mut chosen = vec![0, last];
-    let mut ranked: Vec<_> = parts
-        .iter()
-        .enumerate()
-        .map(|(i, part)| (score(query.features(part)), i))
-        .collect();
-    ranked.sort_unstable();
-    for (_, i) in ranked.into_iter().rev() {
-        if !chosen.iter().any(|&n| parts[n] == parts[i]) {
-            chosen.push(i);
-            if chosen.len() == 5 {
-                break;
+    /// Named tasks normally show the first 700 characters. Preserve the
+    /// opening verbatim. Only the last optional fragment competes against
+    /// the unseen tail. Never reuse the standing-task layout for a prefix.
+    pub fn reference(goal: &str, source: &'a str) -> Option<Self> {
+        let boundary = source.char_indices().nth(700)?.0;
+        // Keep complete lines at the cut. Reserve the gap marker and
+        // final ellipsis within the existing preview budget.
+        let earliest = source.char_indices().nth(563)?.0;
+        let start = earliest + source[earliest..boundary].find('\n')? + 1;
+        let prefix = &source[..start];
+        let room = 694usize.checked_sub(prefix.chars().count())?.min(128);
+        let recent = &source[start..boundary];
+        let query = Query::new(goal);
+        if recent.trim().is_empty() || guard(&query, recent) {
+            return None;
+        }
+        let cutoff = score(query.features(recent));
+        let mut parts = vec![prefix, recent];
+        // Never promote half a sentence split at the preview boundary.
+        let partial = usize::from(!source[..boundary].ends_with('\n'));
+        for line in source[boundary..].lines().skip(partial).map(str::trim) {
+            if !line.is_empty()
+                && line.chars().nth(room).is_none()
+                && !source[..boundary].contains(line)
+                && !parts.contains(&line)
+                && !guard(&query, line)
+                && score(query.features(line)) == cutoff
+            {
+                parts.push(line);
+                if parts.len() > 65 {
+                    return None;
+                }
             }
         }
+        Some(Self {
+            tied: (1..parts.len()).collect(),
+            parts,
+            chosen: vec![0, 1],
+            slots: 1,
+            guarded: false,
+        })
     }
-    chosen.sort_unstable();
-    chosen.dedup();
-    chosen
-        .into_iter()
-        .map(|i| parts[i])
-        .collect::<Vec<_>>()
-        .join("\n[…]\n")
+
+    pub fn accepts(&self, s: Swap) -> bool {
+        accepts_exchange(
+            s.drop < self.slots,
+            s.take >= self.slots,
+            s.take < self.tied.len() && self.tied.len() <= 64,
+            self.guarded,
+        )
+    }
+
+    pub fn contest(&self) -> Option<(Vec<&str>, usize)> {
+        if self.guarded || !(2..=64).contains(&self.tied.len()) {
+            return None;
+        }
+        Some((
+            self.tied.iter().map(|&i| self.parts[i]).collect(),
+            self.slots,
+        ))
+    }
+
+    pub fn render(mut self, swap: Option<Swap>) -> String {
+        if let Some(s) = swap {
+            if self.accepts(s) {
+                let old = self.tied[s.drop];
+                let new = self.tied[s.take];
+                if let Some(slot) = self.chosen.iter_mut().find(|i| **i == old) {
+                    *slot = new;
+                }
+            }
+        }
+        self.chosen.sort_unstable();
+        self.chosen.dedup();
+        self.chosen
+            .into_iter()
+            .map(|i| self.parts[i])
+            .collect::<Vec<_>>()
+            .join("\n[…]\n")
+    }
 }
 
 #[cfg(test)]

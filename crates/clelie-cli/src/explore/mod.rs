@@ -3,6 +3,7 @@ mod assets;
 mod calls;
 mod characters;
 mod crew_tools;
+mod context_models;
 mod feedback;
 pub(crate) use feedback::sync_reviews;
 mod library;
@@ -52,6 +53,7 @@ struct App {
     calls: Arc<calls::Calls>,
     interactions: Arc<tokio::sync::RwLock<()>>,
     runner: Arc<Mutex<Runner>>,
+    context_models: context_models::Models,
     jobs: Arc<crew_tools::Jobs>,
     feedback: Arc<std::sync::Mutex<feedback::Tracker>>,
     sharing: Arc<Mutex<Option<share::Share>>>,
@@ -664,6 +666,7 @@ impl Host {
                 calls: Arc::default(),
                 interactions: Arc::default(),
                 runner: Arc::default(),
+                context_models: context_models::Models::default(),
                 jobs: jobs.clone(),
                 feedback: Arc::default(),
             },

@@ -56,11 +56,27 @@ The second trains a five-feature logistic classifier on four tasks and ranks
 six candidate passages per held-out task. Recall at three measures how many
 of the 18 labeled passages survive selection. Timings cover scoring and
 sorting precomputed features. The sample is a regression fixture. It cannot
-establish a benefit in real work. Only deterministic ranking ships. Consider
-a learned selector after paired, task-separated evaluations show at least
+establish a benefit in real work. Deterministic ranking remains the default.
+Consider making learned selection standard only after paired, task-separated evaluations show at least
 15% lower end-to-end cost or latency including inference, with no quality,
 privacy or delivery regressions. Such a selector may rank optional notes
 only. It has no role in tool grants, review or publication.
+
+### Local model checks
+
+See the [pack instructions](../distribution/context/README.md) to run the optional tests separately. The normal verification command never downloads models. Lean proves the bounded index exchange and exclusion of protected ties. The Rust agreement test checks all 16 Boolean inputs. Neither verifies semantic relevance or the classifier used to recognize protected text.
+
+On an Apple Silicon M5 Max the pinned pack loaded in 339 ms and the benchmark process peaked at 404 MB. A separate host run measured about 392,000 KiB resident for one shared helper. Across 360 short selections the median was 0.04 ms and p95 was 41.51 ms. The median includes many early abstentions. Timings exclude provider generation and are sensitive to input length. A scalar implementation of the three scoring layers differed from the vectorized logit by less than 0.000001 on the reference input.
+
+| Evidence check | Rules | With pack |
+| --- | ---: | ---: |
+| Distinct synthetic options, both orders | 12/24 | 18/24 |
+| Confusable options, both orders | 24/48 | 24/48 |
+| Separate server handoffs, both orders | 12/24 | 15/24 |
+
+The first two groups guided development. In the difficult examples the original helpers sometimes preferred a word-matching label over evidence of a defect. The final selector preserves literal task matches and requires cosine similarity to cross zero. It abstained on all 48 difficult examples. The server group used separate examples selected after that revision. Each trial ran two complete board passes and checked the text delivered to a loopback provider. Three handoffs improved and none lost their labeled passage. These are small, manually labeled fixtures with a scripted main speaker and real local weights. They measure passage selection only. They do not demonstrate better generated answers or lower real-world costs.
+
+The host fixture also exercises named-task scope, intact journal results, explicit corrections, absent and corrupted assets, stale duplicate frames, a frozen helper, Stop, backoff, idle release and a subsequent reload.
 
 ## Maintainer workflow
 

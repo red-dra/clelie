@@ -164,6 +164,12 @@ answer. A model can request another range with `read_task` for the assigned
 task or one explicitly referenced by the owner. A review still receives
 the exact proposed revision and findings, independently of optional notes.
 
+By default, equally ranked passages favor the most recent evidence. An
+[optional offline pack](../context/README.md) can break a tie between
+unprotected excerpts on the local Apple Silicon host. A named task retains
+the opening of its preview. Original records, approvals, personas and access
+remain independent of the selected text.
+
 Every local router request reserves the configured output allowance and
 estimates the assembled input, including instructions and tool schemas.
 The estimate uses three rendered bytes per token, rounded up, plus the

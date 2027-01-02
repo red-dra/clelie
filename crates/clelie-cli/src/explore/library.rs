@@ -423,12 +423,24 @@ pub(super) async fn work(
     if access != Access::Answers {
         app.prepare_reviews().await;
     }
-    let tasks = task_context::TaskContext::load(
+    let mut tasks = task_context::TaskContext::load(
         &app.dir,
         Some(pass.id),
         &pass.text,
         pass.brief.as_deref(),
     )?;
+    use clelie_world::v2::checkpoint::{Selection, LIMIT};
+    if let Some(source) = pass.previous.as_deref().filter(|_| pass.permanent && app.context_models.installed()) {
+        if let Some(view) = Selection::new(&pass.text, source, LIMIT) {
+            if let Some(swap) = app.context_models.suggest(&pass.text, &view).await {
+                pass.apply_exchange(swap);
+            }
+        }
+    }
+    tasks.rank(&app.context_models, &pass.text).await;
+    if let Some(reason) = pass.interruption(&app.dir)? {
+        return Ok(Break(reason));
+    }
     // A brief can use tools but has no publication path.
     if pass.planning || pass.brief.is_some() {
         let instructions = contract(pass.planning)?;

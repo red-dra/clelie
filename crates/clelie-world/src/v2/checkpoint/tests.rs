@@ -177,3 +177,78 @@ fn checkpoint_benchmark() {
     assert_eq!(baseline.0, 18);
     assert!(candidate.0 >= 15);
 }
+
+#[test]
+fn lean_agreement_exchange() {
+    let cases = include_str!("../../../../../verification/decisions.txt")
+        .lines()
+        .find_map(|l| l.strip_prefix("exchange "))
+        .unwrap();
+    assert_eq!(cases.len(), 16);
+    for (mask, expected) in cases.bytes().enumerate() {
+        assert_eq!(
+            accepts_exchange(mask & 1 != 0, mask & 2 != 0, mask & 4 != 0, mask & 8 != 0),
+            expected == b'1'
+        );
+    }
+}
+
+#[test]
+fn only_a_tied_optional_fragment_may_change() {
+    let make = |recent: &str| {
+        format!(
+            "Start\nOlder passage\n{}\nTests ran\nNext inspect\n{recent}\nEnd",
+            "maybe background\n".repeat(90)
+        )
+    };
+    let text = make("Newer passage");
+    let view = || Selection::new("", &text, LIMIT).unwrap();
+    assert_eq!(
+        view().contest().unwrap(),
+        (vec!["Newer passage", "Older passage"], 1)
+    );
+    for (drop, take) in [(0, 0), (0, 2), (1, 0), (1, 1), (usize::MAX, usize::MAX)] {
+        assert_eq!(
+            view().render(Some(Swap { drop, take })),
+            view().render(None)
+        );
+    }
+    let valid = Some(Swap { drop: 0, take: 1 });
+    assert_eq!(
+        view().render(valid),
+        ["Start", "Older passage", "Tests ran", "Next inspect", "End"].join("\n[…]\n")
+    );
+    for recent in [
+        "Correction: obsolete",
+        "Now resolved",
+        "No longer needed",
+        "Fixed in #52",
+    ] {
+        let source = make(recent);
+        let guarded = Selection::new("", &source, LIMIT).unwrap();
+        assert!(guarded.contest().is_none());
+        assert_eq!(guarded.render(valid), notes("", &source));
+    }
+    let too_many = (0..80).map(|n| format!("{n} newer\n")).collect::<String>();
+    assert!(Selection::new("", &make(&too_many), LIMIT)
+        .unwrap()
+        .contest()
+        .is_none());
+    for bad in [
+        r#"{"drop":0,"take":1,"text":"fake"}"#,
+        r#"{"drop":-1,"take":0}"#,
+    ] {
+        assert!(serde_json::from_str::<Swap>(bad).is_err());
+    }
+}
+
+#[test]
+fn references_preserve_the_opening_and_skip_protected_information() {
+    let prefix = "島".repeat(563) + "\n";
+    let text = format!("{}{}\n{}", prefix, "z".repeat(136), "x".repeat(128));
+    let view = Selection::reference("work", &text).unwrap();
+    let result = view.render(Some(Swap { drop: 0, take: 1 }));
+    assert!(result.starts_with(&prefix) && result.ends_with(&"x".repeat(128)));
+    assert!(result.chars().count() < 700);
+    assert!(Selection::reference("work", &text.replacen('z', "Next ", 1)).is_none());
+}

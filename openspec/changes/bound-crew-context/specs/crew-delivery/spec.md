@@ -32,3 +32,22 @@ The host SHALL derive bounded, untrusted working notes from the assigned task wi
 #### Scenario: Ranking experiment
 - **WHEN** candidate ranking is evaluated
 - **THEN** an offline comparison reports evidence selection quality without enabling a model to alter access or review decisions
+
+### Requirement: Local selection of optional evidence
+A host with the pinned local runtime SHALL use a shared, offline worker only for bounded, tied excerpts from the current standing task or an explicitly named task. It SHALL accept at most one exchange of original passages per record. It SHALL preserve pinned information and leave authority, revision, review, original records and receipts under host control.
+
+#### Scenario: Agreement on a tie
+- **WHEN** vector similarity crosses from negative to positive and pair ranking and a two-option decision in both orders agree
+- **THEN** the host may exchange an eligible incumbent for a tied alternative after validating both indices and the protection rules
+
+#### Scenario: Ineligible evidence
+- **WHEN** the text is short, a tie is absent or exceeds 64 candidates, or a standing tie contains a protected topic, action, evidence marker or explicit correction
+- **THEN** deterministic ranking remains in effect
+
+#### Scenario: Named record
+- **WHEN** a prompt explicitly references another task with a long result
+- **THEN** preserve the initial 564 characters, restrict selection to the remaining preview budget and keep the full original accessible through the scoped task reader
+
+#### Scenario: Unavailable or cancelled worker
+- **WHEN** a pack is absent, corrupt or incompatible, a decision is ambiguous, an answer is invalid, a pass is stopped or a worker times out
+- **THEN** retain the original deterministic behavior or stop the pass as requested, and prevent any pending decision from affecting another task

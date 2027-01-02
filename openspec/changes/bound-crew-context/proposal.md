@@ -4,7 +4,7 @@ A contributor can spend every turn reading an unchanged task, while the host est
 ## What Changes
 - Estimate the assembled request and protect output capacity on every route.
 - Reduce old tool data in batches, interrupt unchanged task read loops and preserve exact review material.
-- Derive small, revision-scoped handoffs from saved work. Compare a tiny learned evidence selector with deterministic selection offline.
+- Derive small, revision-scoped handoffs from saved work. Compare evidence selectors offline. Support three owner-installed local models for optional ties without giving them decision authority.
 
 ## Capabilities
 ### Modified Capabilities
