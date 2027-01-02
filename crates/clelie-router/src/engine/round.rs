@@ -19,6 +19,10 @@ pub(super) fn needs_repair(response: &CompletionResponse, final_turn: bool) -> b
 // Parallel streams must not overwrite the presenter's live answer.
 struct ContributionSink(Arc<dyn EventSink>);
 impl EventSink for ContributionSink {
+    fn on_inference_retry(&self, card: &str, reason: &str) {
+        self.0.on_inference_retry(card, reason);
+    }
+
     fn on_event(&self, event: &TraceEvent) {
         if !matches!(
             event,
@@ -29,9 +33,8 @@ impl EventSink for ContributionSink {
     }
 }
 
-#[derive(Default)]
 struct Contribution {
-    text: Option<String>,
+    result: Result<String, String>,
     taint: Option<Provenance>,
 }
 
@@ -49,14 +52,19 @@ impl PolymorphicInnerLoop {
         Box::pin(async move {
             let prompt = if let Some(parent) = &self.world_tools {
                 let Some((dir, tools)) = parent.fork(&id).await else {
-                    return Ok(Contribution::default());
+                    return Ok(Contribution {
+                        result: Err("Contributor workspace unavailable.".into()),
+                        taint: session.active_taint,
+                    });
                 };
                 self.workspace_root = dir;
                 self.world_tools = Some(tools);
                 self.max_turns = Some(16);
                 format!("Contribute your own verified findings to the presenter. Use the offered tools as needed. Your private scratch edits are not shared. Describe the exact changes and checks in your public contribution. Do not claim publication.\n{task}")
             } else {
-                self.capabilities = self.capabilities.attenuate(["character:update"])
+                self.capabilities = self
+                    .capabilities
+                    .attenuate(["character:update"])
                     .map_err(|e| RouterError::SecurityPolicy(e.to_string()))?;
                 self.disable_env_snapshot = true;
                 self.max_turns = Some(3);
@@ -71,16 +79,19 @@ impl PolymorphicInnerLoop {
                 .await
             {
                 Ok(out) => Ok(Contribution {
-                    text: (out.success && !out.final_response.trim().is_empty())
-                        .then_some(out.final_response),
+                    result: if out.success && !out.final_response.trim().is_empty() {
+                        Ok(out.final_response)
+                    } else {
+                        Err(format!("No usable answer after {} turns.", out.total_turns))
+                    },
                     taint: out.final_taint,
                 }),
                 // An unavailable peer can be skipped. A peer stuck in the
                 // same invalid tool loop must stop the repeating worker.
                 Err(error @ RouterError::InvalidCrewReply(_)) => Err(error),
                 // A peer can affect shared files before an interrupted reply.
-                Err(_) => Ok(Contribution {
-                    text: None,
+                Err(error) => Ok(Contribution {
+                    result: Err(error.public_reason()),
                     taint: session.active_taint,
                 }),
             }
@@ -116,8 +127,16 @@ impl PolymorphicInnerLoop {
             }
             result = async {
                 let provider = self.resolve_provider(card)?;
-                clelie_providers::idle::guard(provider.complete_stream(req, &on_delta))
-                    .await.map_err(RouterError::Provider)
+                let result = if clelie_providers::deepseek::applies(card) {
+                    clelie_providers::deepseek::stream(provider.as_ref(), req, &on_delta, |reason| {
+                        if let Some(sink) = &self.event_sink {
+                            sink.on_inference_retry(&card.id, reason);
+                        }
+                    }).await
+                } else {
+                    clelie_providers::idle::guard(provider.complete_stream(req, &on_delta)).await
+                };
+                result.map_err(RouterError::Provider)
             } => result,
         }
     }
@@ -172,7 +191,7 @@ impl PolymorphicInnerLoop {
                     index + 1,
                     &card.id,
                     &presenter.id,
-                    reply.text.as_deref(),
+                    reply.result.as_deref().map_err(String::as_str),
                 )?;
             }
             return Ok(());
@@ -221,7 +240,7 @@ impl PolymorphicInnerLoop {
             let engine = self.clone();
             jobs.spawn(async move {
                 let result = engine.request_turn(&speaker.card, &request, false).await;
-                (turn, result.ok())
+                (turn, result)
             });
         }
         while let Some(job) = jobs.join_next().await {
@@ -233,24 +252,50 @@ impl PolymorphicInnerLoop {
                 return Ok(());
             }
             let card = discussion.invited[turn - 1];
-            let mut reply = None;
-            if let Some(response) = response {
+            let response = match response {
+                Ok(response) => response,
+                Err(error) => {
+                    discussion.contribute(
+                        tracer,
+                        turn,
+                        &card.id,
+                        &presenter.id,
+                        Err(&error.public_reason()),
+                    )?;
+                    continue;
+                }
+            };
+            let reply = {
                 let text = response.text();
                 let calls = response.tool_invocations().len();
-                if calls == 0 && !response.truncated_by_max_tokens && !text.trim().is_empty() {
-                    reply = Some(text);
-                }
+                let markup = contains_raw_tool_call(&text);
+                let reply = if markup || calls != 0 {
+                    Err("Unexpected tool request in an answer-only contribution.".to_string())
+                } else if response.truncated_by_max_tokens {
+                    Err("Contribution exceeded the output limit.".to_string())
+                } else if text.trim().is_empty() {
+                    Err("The model returned an empty response.".to_string())
+                } else {
+                    Ok(text)
+                };
                 tracer.record(TraceEvent::ModelTurn {
                     turn,
                     card_id: card.id.clone(),
                     model: card.model_name.clone(),
                     edit_grammar: card.tool_projection.primary_edit_grammar,
                     tool_calls: calls,
-                    content: response.content,
+                    content: if markup { vec![] } else { response.content },
                     usage: response.usage,
                 })?;
-            }
-            discussion.contribute(tracer, turn, &card.id, &presenter.id, reply.as_deref())?;
+                reply
+            };
+            discussion.contribute(
+                tracer,
+                turn,
+                &card.id,
+                &presenter.id,
+                reply.as_deref().map_err(String::as_str),
+            )?;
         }
         Ok(())
     }

@@ -147,6 +147,7 @@ export async function submit(proposal, call = api, beforeWrite = () => {}) {
     throw Error('This area already has an open crew PR. Review it before submitting another.')
   requireEvidence(proposal)
   await beforeWrite()
+  requireEvidence(proposal)
   const head = 'crew/' + area + '-' + id.slice(0, 12)
   const title = 'Aether Isles · ' + name
   const body =

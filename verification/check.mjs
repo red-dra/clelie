@@ -18,7 +18,7 @@ function run(command, ...args) {
   if (result.status !== 0) throw Error(command + ' failed.')
   if (rustTests) {
     // A cargo filter matching zero tests also exits successfully.
-    for (const name of ['credit', 'authorization', 'scheduler']) {
+    for (const name of ['credit', 'authorization', 'scheduler', 'retry']) {
       if (!result.stdout.includes('::lean_agreement_' + name + ' ... ok'))
         throw Error('Missing Rust agreement test for ' + name)
     }

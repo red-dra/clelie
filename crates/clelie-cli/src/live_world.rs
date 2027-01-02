@@ -76,6 +76,10 @@ struct RunProgress {
     ticket: Option<crate::usage::Ticket>,
 }
 impl EventSink for RunProgress {
+    fn on_inference_retry(&self, card: &str, reason: &str) {
+        self.progress.provider_note(card, "retry", reason);
+    }
+
     fn on_stream_delta(&self, card_id: &str, delta: &str, is_thinking: bool) {
         if let Some(ticket) = &self.ticket {
             let public = if !is_thinking && self.progress.work.shared() {
@@ -96,10 +100,23 @@ impl EventSink for RunProgress {
 }
 
 impl Progress {
+    fn provider_note(&self, card: &str, action: &str, reason: &str) {
+        if self.work.shared() || matches!(self.work, Work::Design(_)) {
+            if let Some(usage) = &self.usage {
+                usage.crew.note(&self.work, card, "", action, reason);
+            }
+        }
+    }
+
     fn observe(&self, event: &TraceEvent) {
         match event {
             TraceEvent::ThinkingStarted { card_id, turn, .. } => {
                 *self.active.lock().unwrap() = format!("{card_id} · turn {turn}");
+            }
+            TraceEvent::RunFinished { success: false, final_card, stop_reason: Some(reason), .. }
+                if reason.starts_with("DeepSeek unavailable · ") =>
+            {
+                self.provider_note(final_card, "unavailable", reason);
             }
             TraceEvent::ModelTurn { card_id, .. } => {
                 let mut ids = self.contributors.lock().unwrap();
@@ -186,11 +203,21 @@ pub async fn ask(
 /// Only a failed model response can be delegated. Configuration, journal,
 /// policy and transport errors must still stop a Studio submission.
 #[derive(Debug)]
-pub struct Unavailable;
+pub struct Unavailable(Option<clelie_providers::deepseek::Failure>);
+
+impl Unavailable {
+    // Only provider-authored safe summaries may cross the Studio pipe.
+    pub fn diagnostic(&self) -> Option<String> {
+        self.0.as_ref().map(ToString::to_string)
+    }
+}
 
 impl std::fmt::Display for Unavailable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Model unavailable")
+        match &self.0 {
+            Some(failure) => write!(f, "{failure}"),
+            None => f.write_str("Model unavailable"),
+        }
     }
 }
 impl std::error::Error for Unavailable {}
@@ -220,9 +247,12 @@ pub async fn discuss(
     )
     .await;
     // Never expose raw provider bodies or request URLs in a shared feed.
-    let unavailable = |message: String| anyhow::Error::new(Unavailable).context(message);
+    let unavailable = |message: String| anyhow::Error::new(Unavailable(None)).context(message);
     let out = match result {
         Ok(out) => out,
+        Err(RouterError::Provider(ProviderError::DeepSeek(failure))) => {
+            return Err(anyhow::Error::new(Unavailable(Some(failure))))
+        }
         Err(RouterError::Provider(ProviderError::ApiError { status, .. })) => {
             return Err(unavailable(format!(
                 "Model service returned HTTP {status}. Check the selected account."

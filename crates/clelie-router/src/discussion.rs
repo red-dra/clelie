@@ -152,13 +152,13 @@ impl<'a> Discussion<'a> {
     }
 
     pub fn contribute(&mut self, tracer: &mut TraceRecorder, turn: usize, from: &str,
-                      to: &str, reply: Option<&str>) -> Result<(), RouterError> {
+                      to: &str, reply: Result<&str, &str>) -> Result<(), RouterError> {
         let (action, text) = match reply {
-            Some(text) => {
+            Ok(text) => {
                 self.public.push(PeerNote::new(turn, from, text));
                 ("contribution", text)
             }
-            None => ("unavailable", "No complete contribution received."),
+            Err(reason) => ("unavailable", reason),
         };
         self.publish_event(tracer, turn, format!("round-{turn}"), from, to, (action, text))
     }

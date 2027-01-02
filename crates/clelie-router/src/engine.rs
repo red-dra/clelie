@@ -37,6 +37,20 @@ pub enum RouterError {
     InvalidCrewReply(String),
 }
 
+impl RouterError {
+    // Trace and collaboration diagnostics cannot include raw transport errors.
+    fn public_reason(&self) -> String {
+        match self {
+            Self::Provider(error) => error.public_reason(),
+            Self::MissingProvider(_) => "Model provider unavailable".into(),
+            Self::InvalidCrewReply(_) => "Invalid final answer after a tool-free correction".into(),
+            Self::SecurityPolicy(_) => "Crew request stopped by the host".into(),
+            Self::Trace(_) => "Local trace unavailable".into(),
+            Self::Card(_) => "Model profile unavailable".into(),
+        }
+    }
+}
+
 /// Persistent interactive session memory carrying BOTH conversation history and
 /// monotonic CaMeL taint state across turns so untrusted taint is never laundered.
 #[derive(Debug, Clone, Default)]
@@ -638,7 +652,8 @@ impl PolymorphicInnerLoop {
                 }
                 match stream_res {
                     Ok(r) => {
-                        if self.world_tools.is_some() && round::needs_repair(&r, wrap_up || repairing)
+                        if (self.world_tools.is_some() || clelie_providers::deepseek::applies(&active.card))
+                            && round::needs_repair(&r, wrap_up || repairing)
                         {
                             // Charge the failed attempt, but never replay the
                             // malformed turn or execute any part of its batch.
@@ -680,43 +695,37 @@ impl PolymorphicInnerLoop {
                         continue;
                     }
                     Err(failure) => {
+                        let reason = failure.public_reason();
                         if let Some(previous) = pending_rollback.take() {
                             tracer.record(TraceEvent::EscalationRolledBack {
                                 turn,
                                 failed_card: active.card.id.clone(),
                                 restored_card: previous.card.id.clone(),
-                                reason: failure.to_string(),
+                                reason: reason.clone(),
                             })?;
                             active = previous;
                             model_escalations = model_escalations.saturating_sub(1);
                             continue;
                         }
                         if discussion.resume(&mut active, &mut tracer, turn,
-                            PeerResult::Unavailable("Peer unavailable. Disclose the missing contribution."))? {
+                            PeerResult::Unavailable(&format!("Peer unavailable. {reason}. Disclose the missing contribution.")))? {
                             continue 'turns;
                         }
                         if awaiting_first_reply && remaining != Some(0) {
                             if let Some(peer) = discussion.alternate(&active.card) {
-                                discussion.contribute(&mut tracer, turn, &active.card.id, &peer.id, None)?;
+                                discussion.contribute(&mut tracer, turn, &active.card.id, &peer.id, Err(&reason))?;
                                 active = Speaker::new(peer, &prior_history, task, notes);
                                 visited_cards.insert(peer.id.clone());
                                 continue 'turns;
                             }
                         }
-                        // Only the CLI adapters' local diagnostics are safe to
-                        // persist here. Other providers may include raw HTTP bodies.
-                        if matches!(&failure, RouterError::Provider(
-                            ProviderError::Codex(_) | ProviderError::ChatGptSignInRequired
-                            | ProviderError::Agy(_) | ProviderError::AgySignInRequired | ProviderError::InvalidAgyResult
-                        )) {
-                            tracer.record(TraceEvent::RunFinished {
-                                run_id: tracer.run_id().to_owned(),
-                                success: false,
-                                total_turns: turns_executed,
-                                final_card: active.card.id.clone(),
-                                stop_reason: Some(failure.to_string()),
-                            })?;
-                        }
+                        tracer.record(TraceEvent::RunFinished {
+                            run_id: tracer.run_id().to_owned(),
+                            success: false,
+                            total_turns: turns_executed,
+                            final_card: active.card.id.clone(),
+                            stop_reason: Some(reason),
+                        })?;
                         return Err(failure);
                     }
                 }

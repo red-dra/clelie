@@ -1073,3 +1073,203 @@ async fn malformed_agy_world_turn_gets_one_tool_free_correction() {
         fs::remove_dir_all(root).unwrap();
     }
 }
+
+#[tokio::test]
+async fn task_contribution_reports_safe_deepseek_status_without_repeating_the_tool() {
+    use clelie_core::{
+        capability::{AuthorizedToolCall, Provenance},
+        ir::{CanonicalTool, ToolExecutionResult},
+    };
+    use clelie_providers::{
+        discovery::synthesize_card,
+        traits::{ModelProvider, ProviderError},
+    };
+    use clelie_router::engine::WorldTools;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Peer(AtomicUsize);
+    #[async_trait::async_trait]
+    impl ModelProvider for Peer {
+        async fn complete(
+            &self,
+            request: &CompletionRequest,
+        ) -> Result<CompletionResponse, ProviderError> {
+            let n = self.0.fetch_add(1, Ordering::SeqCst);
+            if n == 0 {
+                return Ok(tool("web_search", json!({"query":"fixture"})));
+            }
+            assert!(request.messages.iter().flat_map(|m| &m.content).any(|c| matches!(c, ContentBlock::ToolResult { content, is_error: false, .. } if content.contains("checked source"))));
+            Err(ProviderError::ApiError {
+                status: 524,
+                body: "SECRET_URL_AND_BODY".into(),
+            })
+        }
+    }
+    struct World(PathBuf, Arc<AtomicUsize>);
+    #[async_trait::async_trait]
+    impl WorldTools for World {
+        async fn fork(&self, _: &str) -> Option<(PathBuf, Arc<dyn WorldTools>)> {
+            Some((
+                self.0.clone(),
+                Arc::new(Self(self.0.clone(), self.1.clone())),
+            ))
+        }
+        async fn execute(&self, call: AuthorizedToolCall<'_>) -> ToolExecutionResult {
+            assert_eq!(call.canonical(), &CanonicalTool::WebSearch);
+            self.1.fetch_add(1, Ordering::SeqCst);
+            ToolExecutionResult::ok(
+                call.invocation(),
+                "checked source",
+                Provenance::UntrustedExternal {
+                    source: "fixture".into(),
+                },
+            )
+        }
+    }
+    let mut registry = models().registry;
+    let card = synthesize_card("deepseek/deepseek-flash").unwrap();
+    let id = card.id.clone();
+    registry.register(card);
+    let (engine, root) = engine(registry);
+    let tools = Arc::new(AtomicUsize::new(0));
+    let mut engine = engine
+        .with_world_tools(Arc::new(World(root.clone(), tools.clone())))
+        .with_capabilities(CapabilitySet::new([
+            "web:read",
+            "exec:workspace",
+            "exec:inspect",
+        ]));
+    let peer = Arc::new(Peer(AtomicUsize::new(0)));
+    engine.register_provider(&id, peer.clone());
+    engine.register_provider(
+        "alpha",
+        responder(|request| {
+            assert!(request
+                .tools
+                .iter()
+                .any(|t| t.canonical == CanonicalTool::WorkspaceInspect));
+            assert!(!request
+                .messages
+                .iter()
+                .any(|m| m.text_summary().contains("SECRET_URL_AND_BODY")));
+            reply("Presenter completed")
+        }),
+    );
+    let usage = Arc::new(crate::usage::WorldUsage::default());
+    let progress = live_world::Progress::default().track(&usage, live_world::Work::Task(11));
+    let (author, peers, answer) =
+        live_world::discuss(engine, &["alpha".into(), id.clone()], "Check", progress)
+            .await
+            .unwrap();
+    assert_eq!(author, "alpha");
+    assert!(peers.is_empty());
+    assert_eq!(answer, "Presenter completed");
+    assert_eq!(tools.load(Ordering::SeqCst), 1);
+    assert_eq!(peer.0.load(Ordering::SeqCst), 3);
+    let state = usage.crew.changes(None).await;
+    let message = state.to_string();
+    assert_eq!(message.matches("Retrying this request once.").count(), 1);
+    assert!(
+        message.contains("HTTP 524")
+            && message.contains("2 attempts")
+            && message.contains("unavailable")
+    );
+    assert!(!message.contains("SECRET_URL_AND_BODY"));
+    let mut found = false;
+    for entry in fs::read_dir(root.join("traces")).unwrap() {
+        let trace = fs::read_to_string(entry.unwrap().path().join("trace.jsonl")).unwrap();
+        assert!(!trace.contains("SECRET_URL_AND_BODY"));
+        let last: serde_json::Value = serde_json::from_str(trace.lines().last().unwrap()).unwrap();
+        assert_eq!(last["event"], "run_finished");
+        if last["final_card"] == id {
+            assert_eq!(last["success"], false);
+            assert!(last["stop_reason"].as_str().unwrap().contains("HTTP 524"));
+            found = true;
+        }
+    }
+    assert!(found);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn deepseek_markup_discards_the_entire_batch_and_uses_only_the_answer_repair() {
+    let mut registry = models().registry;
+    let card = clelie_providers::discovery::synthesize_card("deepseek/deepseek-v4-pro").unwrap();
+    let id = card.id.clone();
+    registry.register(card);
+    let (mut engine, root) = engine(registry);
+    engine.register_provider(
+        &id,
+        Arc::new(MockProvider::from_handlers(vec![
+            Box::new(|_| {
+                let mut invalid = tool(
+                    "write_file",
+                    json!({"path":"unexpected","content":"example"}),
+                );
+                invalid.content.push(ContentBlock::Text {
+                    text: "<｜DSML｜tool_calls>".into(),
+                });
+                invalid
+            }),
+            Box::new(|req| {
+                assert!(req.tools.is_empty());
+                assert!(req.system_prefix.contains("No further tools"));
+                assert!(!req
+                    .messages
+                    .iter()
+                    .any(|m| m.text_summary().contains("DSML")));
+                reply("Corrected contribution")
+            }),
+        ])),
+    );
+    let result = engine.run(&id, "Test", &SensorSuite::new()).await.unwrap();
+    assert_eq!(result.final_response, "Corrected contribution");
+    assert!(!root.join("unexpected").exists());
+    let trace = fs::read_to_string(result.trace_file).unwrap();
+    assert!(!trace.contains("DSML"));
+    assert!(!trace.contains("tool_executed"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn deepseek_studio_failure_exposes_only_sanitized_diagnostic() {
+    use clelie_providers::traits::{ModelProvider, ProviderError};
+
+    struct Rejected;
+    #[async_trait::async_trait]
+    impl ModelProvider for Rejected {
+        async fn complete(
+            &self,
+            _: &CompletionRequest,
+        ) -> Result<CompletionResponse, ProviderError> {
+            Err(ProviderError::ApiError {
+                status: 401,
+                body: "private payload".into(),
+            })
+        }
+    }
+    let mut registry = models().registry;
+    let card = clelie_providers::discovery::synthesize_card("deepseek/deepseek-v4-pro").unwrap();
+    let id = card.id.clone();
+    registry.register(card);
+    let (mut engine, root) = engine(registry);
+    engine.register_provider(&id, Arc::new(Rejected));
+    let usage = Arc::new(crate::usage::WorldUsage::default());
+    let progress =
+        live_world::Progress::default().track(&usage, live_world::Work::Design("Review".into()));
+    let error = live_world::discuss(engine, &[id], "Review", progress)
+        .await
+        .unwrap_err();
+    let reason = error
+        .downcast_ref::<live_world::Unavailable>()
+        .unwrap()
+        .diagnostic()
+        .unwrap();
+    assert!(reason.contains("HTTP 401") && reason.contains("1 attempt"));
+    assert_eq!(error.to_string(), reason);
+    assert!(!reason.contains("private payload"));
+    let feed = usage.crew.changes(None).await.to_string();
+    assert!(feed.contains(&reason), "{feed}");
+    assert!(!feed.contains("private payload"));
+    fs::remove_dir_all(root).unwrap();
+}

@@ -6,6 +6,7 @@
 pub mod agy;
 pub mod anthropic;
 pub mod chatgpt;
+pub mod deepseek;
 pub mod discovery;
 pub mod gemini;
 pub mod idle;

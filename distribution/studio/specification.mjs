@@ -45,7 +45,7 @@ function validatePlan(plan, complete) {
   }
 }
 
-const plans = new WeakSet()
+const plans = new WeakMap()
 export function specify(snapshot, focus) {
   const { area, path, base, name } = snapshot
   if (!Object.hasOwn(areas, area) || 'docs/aether/' + areas[area][1] !== path)
@@ -79,13 +79,17 @@ export function specify(snapshot, focus) {
       '- [ ] 1.3 Review the final revision against the player outcome\n',
   })
   const plan = validatePlan({ id, files, baseline: current, context, base, area }, false)
-  plans.add(plan)
+  plans.set(plan, digest(read('openspec/config.yaml')))
   return plan
 }
 
-export function completePlan(plan, snapshot) {
-  if (!plans.has(plan) || plan.base !== snapshot.base || plan.area !== snapshot.area ||
+export function assertCurrentPlan(plan, snapshot) {
+  if (plans.get(plan) !== digest(read('openspec/config.yaml')) || plan.base !== snapshot.base || plan.area !== snapshot.area ||
       plan.baseline !== baselineText()) throw Error('OpenSpec plan changed. Prepare the edit again.')
+}
+
+export function completePlan(plan, snapshot) {
+  assertCurrentPlan(plan, snapshot)
   const files = Object.freeze({
     ...plan.files, 'tasks.md': plan.files['tasks.md'].replaceAll('- [ ]', '- [x]'),
   })

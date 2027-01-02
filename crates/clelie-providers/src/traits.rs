@@ -6,6 +6,16 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum ProviderError {
+    #[error("{0}")]
+    DeepSeek(crate::deepseek::Failure),
+    #[error("Provider stream interrupted before completion.")]
+    StreamInterrupted,
+    #[error("The provider rejected the stream.")]
+    StreamRejected,
+    #[error("The provider was overloaded.")]
+    Overloaded,
+    #[error("HTTP {status}. The server requested a later retry.")]
+    Backoff { status: u16 },
     #[error("Model made no progress for {0} seconds.")]
     Idle(u64),
     #[error("missing API key in environment variable '{env_var}'")]
@@ -28,6 +38,28 @@ pub enum ProviderError {
     InvalidAgyResult,
     #[error("Antigravity via agy: {0}")]
     Agy(&'static str),
+}
+
+impl ProviderError {
+    /// Never format an arbitrary HTTP error, request URL, response body,
+    /// provider configuration or parser input for another participant.
+    pub fn public_reason(&self) -> String {
+        match self {
+            Self::DeepSeek(_) | Self::StreamInterrupted | Self::StreamRejected |
+            Self::Overloaded | Self::Backoff { .. } | Self::AgySignInRequired |
+            Self::ChatGptSignInRequired | Self::InvalidAgyResult => self.to_string(),
+            Self::Idle(n) => format!("Request timed out after {n}s without output"),
+            Self::Http(e) if e.is_timeout() => "Request timed out".into(),
+            Self::Http(e) if e.is_connect() => "Connection failed".into(),
+            Self::Http(_) => "Connection interrupted".into(),
+            Self::ApiError { status, .. } => format!("HTTP {status}"),
+            Self::Parse(_) => "Invalid provider response".into(),
+            Self::MissingApiKey { .. } => "Missing provider credential".into(),
+            Self::UnsupportedProvider(_) => "Provider configuration unavailable".into(),
+            Self::Agy(_) => "Antigravity request failed".into(),
+            Self::Codex(_) => "ChatGPT request failed".into(),
+        }
+    }
 }
 
 #[derive(Deserialize)]

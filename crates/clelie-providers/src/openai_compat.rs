@@ -272,9 +272,26 @@ impl ModelProvider for OpenAiCompatProvider {
             req = req.bearer_auth(key);
         }
 
-        let mut resp = req.send().await?;
+        let deepseek = crate::discovery::is_deepseek_api(&self.base_url);
+        Self::read_stream(req.send().await?, deepseek, on_delta).await
+    }
+}
+
+impl OpenAiCompatProvider {
+    async fn read_stream(
+        mut resp: reqwest::Response,
+        deepseek: bool,
+        on_delta: DeltaCallback<'_>,
+    ) -> Result<CompletionResponse, ProviderError> {
         let status = resp.status();
         if !status.is_success() {
+            if deepseek {
+                // Never consume an error body or retry against a server cooldown.
+                if resp.headers().contains_key(reqwest::header::RETRY_AFTER) {
+                    return Err(ProviderError::Backoff { status: status.as_u16() });
+                }
+                return Err(ProviderError::ApiError { status: status.as_u16(), body: String::new() });
+            }
             let text = resp.text().await.unwrap_or_default();
             return Err(ProviderError::ApiError {
                 status: status.as_u16(),
@@ -296,6 +313,7 @@ impl ModelProvider for OpenAiCompatProvider {
         let mut usage = TokenUsage::default();
         let mut stream_done = false;
         let mut saw_finish_reason = false;
+        let mut completed_tools = false;
         let mut truncated_by_max_tokens = false;
 
         drain_sse_lines(&mut resp, |raw_line| {
@@ -312,11 +330,18 @@ impl ModelProvider for OpenAiCompatProvider {
             }
 
             let Ok(val) = serde_json::from_str::<Value>(payload) else {
+                if deepseek {
+                    return Err(ProviderError::Parse("Invalid DeepSeek stream frame".into()));
+                }
                 return Ok(false);
             };
 
             if let Some(err_val) = val.get("error") {
                 if !err_val.is_null() {
+                    if deepseek {
+                        // An error event within HTTP 200 is not HTTP 500.
+                        return Err(ProviderError::StreamRejected);
+                    }
                     return Err(ProviderError::ApiError {
                         status: 500,
                         body: err_val.to_string(),
@@ -324,11 +349,24 @@ impl ModelProvider for OpenAiCompatProvider {
                 }
             }
 
+            // A usage trailer may follow the terminal choice. More output
+            // cannot extend a batch the server already marked as complete.
+            if deepseek && saw_finish_reason && val.pointer("/choices/0").is_some() {
+                return Err(ProviderError::StreamRejected);
+            }
             if let Some(fr) = val
                 .pointer("/choices/0/finish_reason")
                 .and_then(|v| v.as_str())
             {
                 if !fr.is_empty() {
+                    if deepseek {
+                        match fr {
+                            "insufficient_system_resource" => return Err(ProviderError::Overloaded),
+                            "tool_calls" => completed_tools = true,
+                            "stop" | "length" => (),
+                            _ => return Err(ProviderError::StreamRejected),
+                        }
+                    }
                     saw_finish_reason = true;
                     if fr == "length" {
                         truncated_by_max_tokens = true;
@@ -466,6 +504,25 @@ impl ModelProvider for OpenAiCompatProvider {
         })
         .await?;
 
+        if deepseek && !saw_finish_reason {
+            return Err(ProviderError::StreamInterrupted);
+        }
+        if deepseek {
+            if clelie_core::message::contains_raw_tool_call(&text_acc) {
+                // Let the router request its single answer-only correction,
+                // even when the server mislabeled plain DSML as tool_calls.
+                tool_slots.clear();
+            } else {
+                let has_tools = !tool_slots.is_empty();
+                if completed_tools != has_tools || tool_slots.iter().any(|slot| {
+                    slot.name.trim().is_empty()
+                        || !matches!(serde_json::from_str::<Value>(&slot.raw_args), Ok(Value::Object(_)))
+                }) {
+                    // Reject the whole batch before any of its calls run.
+                    return Err(ProviderError::StreamRejected);
+                }
+            }
+        }
         if !stream_done && !saw_finish_reason {
             return Err(ProviderError::Parse(
                 "OpenAI-compatible SSE stream ended prematurely before [DONE] or finish_reason"
@@ -549,5 +606,110 @@ mod deepseek_tests {
                 assert!(build(base).get("thinking").is_none());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod deepseek_stream_tests {
+    use super::*;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+
+    // A real HTTP response, with no credentials and no non-loopback endpoint.
+    async fn response(
+        status: &str,
+        data: &str,
+        deepseek: bool,
+    ) -> Result<CompletionResponse, ProviderError> {
+        let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/chat/completions", server.local_addr().unwrap());
+        let bytes = format!("HTTP/1.1 {status}\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{data}", data.len());
+        let write = tokio::spawn(async move {
+            let (mut stream, _) = server.accept().await.unwrap();
+            let mut buf = [0; 1024];
+            stream.read(&mut buf).await.unwrap();
+            stream.write_all(bytes.as_bytes()).await.unwrap();
+        });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let reply = client.get(url).send().await.unwrap();
+        write.await.unwrap();
+        OpenAiCompatProvider::read_stream(reply, deepseek, &|_| {}).await
+    }
+
+    #[tokio::test]
+    async fn deepseek_stream_distinguishes_status_eof_error_events_and_valid_tools() {
+        let http = response("524 Timeout", "PRIVATE", true).await.unwrap_err();
+        assert!(matches!(http, ProviderError::ApiError { status: 524, .. }));
+        assert!(!http.to_string().contains("PRIVATE"));
+        let cooldown = response("503 Busy\r\nRetry-After: 9", "PRIVATE", true)
+            .await
+            .unwrap_err();
+        assert!(matches!(cooldown, ProviderError::Backoff { status: 503 }));
+        let embedded = "data: {\"error\":{\"message\":\"PRIVATE\"}}\n\n";
+        assert!(matches!(
+            response("200 OK", embedded, true).await,
+            Err(ProviderError::StreamRejected)
+        ));
+        let call = json!({"index":0,"id":"a","function":{"name":"read_file","arguments":"{}"}});
+        let start = format!(
+            ": keep-alive\n\ndata: {}\n\n",
+            json!({"choices":[{"delta":{"tool_calls":[call]}}]})
+        );
+        for end in ["", "data: [DONE]\n"] {
+            assert!(matches!(
+                response("200 OK", &format!("{start}{end}"), true).await,
+                Err(ProviderError::StreamInterrupted)
+            ));
+        }
+        let end = |reason: &str| {
+            format!(
+                "{start}data: {}\n\ndata: [DONE]\n",
+                json!({"choices":[{"delta":{},"finish_reason":reason}]})
+            )
+        };
+        assert!(matches!(
+            response("200 OK", &end("length"), true).await,
+            Err(ProviderError::StreamRejected)
+        ));
+        assert!(matches!(
+            response("200 OK", &end("insufficient_system_resource"), true).await,
+            Err(ProviderError::Overloaded)
+        ));
+        let ok = response("200 OK", &end("tool_calls"), true).await.unwrap();
+        assert_eq!(ok.tool_invocations().len(), 1);
+        let unfinished = end("tool_calls").replace(r#""arguments":"{}""#, r#""arguments":"{""#);
+        let late = end("tool_calls").replace("data: [DONE]", &start);
+        for invalid in [unfinished, late] {
+            assert!(matches!(
+                response("200 OK", &invalid, true).await,
+                Err(ProviderError::StreamRejected)
+            ));
+        }
+        let markup = format!(
+            "data: {}\n\n",
+            json!({"choices":[{"delta":{"content":"<｜DSML｜tool_calls>"}}]})
+        );
+        let mixed = markup + &end("tool_calls");
+        let repair = response("200 OK", &mixed, true).await.unwrap();
+        assert!(repair.tool_invocations().is_empty());
+        assert!(clelie_core::message::contains_raw_tool_call(&repair.text()));
+        let trailer = end("tool_calls").replace(
+            "data: [DONE]",
+            "data: {\"choices\":[],\"usage\":{\"completion_tokens\":12}}\n\ndata: [DONE]",
+        );
+        assert_eq!(
+            response("200 OK", &trailer, true)
+                .await
+                .unwrap()
+                .usage
+                .output_tokens,
+            12
+        );
+        // Other compatible servers may terminate only with [DONE].
+        assert!(response("200 OK", &format!("{start}data: [DONE]\n"), false)
+            .await
+            .is_ok());
     }
 }

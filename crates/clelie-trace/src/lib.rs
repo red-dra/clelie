@@ -21,6 +21,8 @@ pub trait EventSink: Send + Sync {
     fn on_event(&self, event: &TraceEvent);
     /// Live token delta streamed from a model (ephemeral: not written line-by-line to JSONL).
     fn on_stream_delta(&self, _card_id: &str, _delta: &str, _is_thinking: bool) {}
+    /// Ephemeral retry notice. This must never be treated as model output.
+    fn on_inference_retry(&self, _card_id: &str, _reason: &str) {}
 }
 
 #[derive(Debug, Error)]

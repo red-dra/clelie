@@ -14,7 +14,7 @@ async function receive() {
 async function request(data) {
   emit(data)
   const reply = await receive()
-  if (reply.unavailable) throw Error('Model unavailable.')
+  if (reply.unavailable) throw Error(reply.reason || 'Model unavailable.')
   if (reply.ok !== true) throw Object.assign(Error('Task stopped.'), { fatal: true })
   return reply
 }

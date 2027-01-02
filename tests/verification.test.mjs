@@ -56,6 +56,10 @@ test('the original checks and the current file bytes are required even with posi
   assert.throws(() => confirmCrew(checked, { code, reviewer: { ...author } }, new Set([author])), /approval/)
   assert.throws(() => confirmCrew(checked, { code: code + ' ', reviewer: { name: 'b' } },
     new Set([author])), /revision/)
+  const noVote = inspect(review(rules, harmless), plan, code)
+  const invented = { code, reviewer: { name: 'b' }, approve: true }
+  assert.throws(() => confirmCrew(noVote, invented, new Set([author])), /approval/)
+  assert.throws(() => confirmManual(noVote), /approval/)
   const valid = confirmManual(checked)
   assert(!publicChecks(valid).includes('private player goal'))
   let calls = 0
@@ -90,8 +94,25 @@ test('a failed implementation is repaired and tested before review, inside the s
   assert.equal(prompts.length, 3)
   assert.equal(result.proposal.evidence.revision, prompts[2].verification.revision)
   assert.equal(result.proposal.evidence.review, 'Independent crew review')
+  const replayed = inspect(review(rules, result.changes),
+    specify(rules, 'Keep the existing highest-balance energy debit.'), result.code)
+  assert.equal(replayed.revision, round.candidate.revision)
+  assert.throws(() => confirmCrew(replayed, result, round.authors), /approval/)
+  assert.throws(() => confirmCrew(round.candidate, { ...result, reviewer: { ...result.reviewer } },
+    round.authors), /approval/)
   result.changes[0][0].replace = 'other text'
   await assert.rejects(publishReviewed(rules, result, () => {}, () => {}, () => assert.fail()), /changed/)
+  // A second verdict during preflight must invalidate an already issued proposal.
+  const preflight = (endpoint, method) => {
+    assert(!method, 'unexpected write')
+    if (!endpoint) return { id: 1503745311, full_name: 'red-dra/clelie', private: true }
+    if (endpoint === 'git/ref/heads/main') return { object: { sha: rules.base } }
+    if (endpoint.startsWith('pulls?')) return []
+    assert.fail(endpoint)
+  }
+  round.send = async () => ({ text: '{"approve":false,"finding":"Needs another revision."}' })
+  await assert.rejects(submit(result.proposal, preflight, () =>
+    round.review(result.reviewer, result.code, 1)), /Review changed after approval/)
 })
 
 test('an archive needs the exact merged head and file, then syncs once in the private record', async (t) => {

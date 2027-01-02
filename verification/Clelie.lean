@@ -55,6 +55,15 @@ theorem checkedRelease (s c r m a i : Bool) (h : release s c r m a i) :
   simp [release, and_assoc] at h
   exact h
 
+-- Recovery retries a single inference, never the surrounding tool loop.
+def retry (transient retried delivered : Bool) :=
+  transient && !retried && !delivered
+
+theorem retryBound (t r d : Bool) (h : retry t r d) :
+    t = true ∧ r = false ∧ d = false ∧ retry t true d = false := by
+  simp [retry, and_assoc] at h ⊢
+  exact h
+
 -- Circuit without custom buildings. Index by site id, not route position.
 def target (site : Nat) : Nat := [3, 2, 0, 1][site]?.getD 2
 def streak (chain next site : Nat) : Nat :=
@@ -122,6 +131,7 @@ open Clelie
 #print axioms onceMerged
 #print axioms noCredit
 #print axioms checkedRelease
+#print axioms retryBound
 #print axioms cycleIff
 #print axioms cyclesBounded
 #print axioms routeOrder
@@ -143,6 +153,8 @@ def main : IO Unit := do
     pick (n%7) (n/7%7) (n/49%3) (n/147%3) (n >= 441))
   IO.println ("points " ++ digits (6*6*4) fun n =>
     point (n%6 == 5) (bit (n/36) 0) + point (n/6%6 == 5) (bit (n/36) 1))
+  IO.println ("retry " ++ digits 8 fun n =>
+    (retry (bit n 0) (bit n 1) (bit n 2)).toNat)
   IO.println ("release " ++ digits 64 fun n =>
     (release (bit n 0) (bit n 1) (bit n 2) (bit n 3) (bit n 4) (bit n 5)).toNat)
   IO.println ("spend " ++ digits 10000 fun n => source (n%10) (n/10%10) (n/100%10) (n/1000))

@@ -152,6 +152,23 @@ reviews and failed checks cannot issue a PR. Later passes retain the latest
 discussion alongside the PR checkpoint. The host reduces optional context
 when necessary to fit the 20,000-byte brief without cutting reviewed code.
 
+For DeepSeek, the host can retry the same inference once after 750 ms if
+the connection fails, the stream ends early, the model stalls, or HTTP
+408, 429 or 5xx arrives before text or reasoning. A server cooldown
+(`Retry-After`), partial text or a credential failure prevents automatic
+retry. An extra inference may use provider quota. Previous tool results
+stay in the request and the host does not rerun the tools. See
+[DeepSeek's error guidance](https://api-docs.deepseek.com/quick_start/error_codes/).
+
+Crew activity shows **Retrying** when the host starts recovery. If the
+request still fails, the crew activity and trace show the failure
+category, elapsed time and attempts. Provider error bodies and URLs stay
+out of these diagnostics. The per-attempt inactivity limit defaults to
+900 seconds and can be set with `CLELIE_MODEL_IDLE_SECS`. Streaming
+keep-alives do not count as progress. A reply containing raw DSML tool
+tags discards the entire tool batch. The tool loop asks for one corrected
+answer with tools disabled.
+
 ## Crew shell
 
 On linked Macs with `sandbox-exec`, the existing `run_command` tool supports

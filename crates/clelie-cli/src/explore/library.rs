@@ -336,10 +336,10 @@ async fn consult(
                     _ = skipped => json!({"unavailable":true}),
                     result = live_world::discuss(engine, &app.models[slot..=slot], &brief, progress) => match result {
                         Ok((_, _, text)) => json!({"ok":true, "text":text, "evidence":tools.evidence()}),
-                        Err(error) if error.is::<live_world::Unavailable>() => {
-                            json!({"unavailable":true})
-                        }
-                        Err(error) => return Err(error),
+                        Err(error) => match error.downcast_ref::<live_world::Unavailable>() {
+                            Some(e) => json!({"unavailable":true, "reason":e.diagnostic()}),
+                            None => return Err(error),
+                        },
                     }
                 };
                 send(&mut input, response).await?;

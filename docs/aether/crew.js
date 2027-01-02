@@ -7,6 +7,7 @@ const labels = {
   ask: 'Question',
   handoff: 'Handoff',
   unavailable: 'Unavailable',
+  retry: 'Retrying',
   answer: 'Answer',
   plan: 'Plan',
   approved: 'Approved',

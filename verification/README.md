@@ -28,6 +28,7 @@ For the full project check, install Chrome and make Playwright available to Node
 | Authorization | External crew effects and quarantined effects are denied under the modeled policy | 224 combinations of grant, tier, origin, trust and tool class against the Rust authorizer |
 | Scheduler | One-time work has priority and permanent tasks favor the oldest pass | 882 pairs of task states, pass times and scheduling settings against the Rust selector |
 | Author points | Merged status is absorbing and a non-author or unmerged PR earns zero | 144 combinations of two PR decisions and authorship against the Rust score function |
+| DeepSeek retry | Only a transient failure before any output and before a previous retry qualifies | All eight combinations of transient error, previous retry and output against the Rust decision. Separate stream and crew tests exercise classification and tool effects |
 | Publication | Approval implies valid checks and a matching revision, with independent review on automatic submissions | The host uses the 64-entry Lean table. Tests cover all rows, missing tools, stale revisions and replay |
 | Circuit | Route order, cycle completion, cycle bounds, energy cap and maximum-balance spending | 576 activations without custom buildings plus all 10,000 legal spend balances, a save round trip and 64 guidance cases |
 | Movement | A rejected sample prevents a partial commit | All 128 acceptance masks for seven samples of a 1.32-unit movement, plus scene and camera smoke checks |

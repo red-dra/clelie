@@ -72,6 +72,16 @@ export function revise(source, edits) {
   return source
 }
 
+// A positive decision is local to the reviewed host object. A serialized
+// vote, identical replacement object or stale reviewer cannot stand in for it.
+const approvals = new WeakMap()
+export function approvalFor(candidate, reviewer, code) {
+  const vote = approvals.get(candidate)
+  if (vote?.approved && vote.reviewer === reviewer && vote.code === code &&
+      vote.identity === (reviewer.model || reviewer.name) &&
+      vote.revision === candidate.revision) return vote
+}
+
 // The interactive game and the local maintainer worker share the same
 // editor, independent review and revision loop. No GitHub access here.
 export class ProposalRound {
@@ -209,6 +219,10 @@ export class ProposalRound {
   }
 
   async review(reviewer, code, round, priorFinding) {
+    const candidate = this.candidate
+    const revision = this.verification?.revision
+    const pending = {}
+    if (candidate) approvals.set(candidate, pending)
     this.status(reviewer.name + ' · checking revision ' + (round + 1) + '…')
     const criteria =
       this.reviewCriteria ||
@@ -226,6 +240,12 @@ export class ProposalRound {
       !review.finding.trim()
     )
       throw Error('No valid independent review.')
+    if (candidate && approvals.get(candidate) === pending &&
+        review.approve && revision === candidate.revision &&
+        candidate === this.candidate && !this.authors.has(reviewer))
+      approvals.set(candidate, Object.freeze({
+        approved: true, reviewer, identity: reviewer.model || reviewer.name, code, revision,
+      }))
     const finding = review.finding.trim().slice(0, 650)
     this.workspace?.review(reviewer.name, review.approve, finding)
     this.status(
