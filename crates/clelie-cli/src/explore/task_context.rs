@@ -64,6 +64,7 @@ fn excerpt(text: &str, offset: usize, limit: usize) -> String {
 fn record(item: &board::Item, limit: usize) -> Value {
     let mut record = json!({
         "id": item.id,
+        "revision": item.revision,
         "text": excerpt(&item.text, 0, limit),
         "brief": item.brief.as_ref().map(|b| json!({
             "approved": b.approved,
@@ -144,7 +145,7 @@ impl TaskContext {
             Some(v) => usize::try_from(v.as_u64()?).ok()?,
             None => 0,
         };
-        Some(json!({"id":item.id,"field":field,"offset":offset,"text":excerpt(text,offset,2400)}))
+        Some(json!({"id":item.id,"revision":item.revision,"field":field,"offset":offset,"text":excerpt(text,offset,2400)}))
     }
 }
 
@@ -181,6 +182,8 @@ mod tests {
             .read(&json!({"id":id,"field":"result","offset":2600}))
             .unwrap();
         assert_eq!(page["text"], " final note");
+        assert_eq!(page["revision"], record["revision"]);
+        assert_eq!(record["revision"], board::list(&dir)?[0].revision);
         board::control(&dir, id, board::Control::Archive)?;
         let hidden = TaskContext::load(&dir, None, &format!("Task {id}"), None)?;
         assert!(!hidden.available());

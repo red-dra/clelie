@@ -152,6 +152,42 @@ reviews and failed checks cannot issue a PR. Later passes retain the latest
 discussion alongside the PR checkpoint. The host reduces optional context
 when necessary to fit the 20,000-byte brief without cutting reviewed code.
 
+### What the crew carries forward
+
+The local worker starts a fresh conversation for each stage. The owner’s
+goal and the approved brief stay intact. A permanent task carries its own
+revision, pass count and last matching publication receipt. Prior answers
+are untrusted notes. For a long answer the host keeps the opening, ending
+and up to three passages selected for references, relevance, evidence and
+remaining work. The view fits 1,200 characters. The journal keeps the full
+answer. A model can request another range with `read_task` for the assigned
+task or one explicitly referenced by the owner. A review still receives
+the exact proposed revision and findings, independently of optional notes.
+
+Every local router request reserves the configured output allowance and
+estimates the assembled input, including instructions and tool schemas.
+The estimate uses three rendered bytes per token, rounded up, plus the
+largest observed shortfall on that speaker's current model. It cannot see
+private provider instructions or the provider's exact tokenizer.
+If protected content cannot fit the estimated window, the host reports
+the shortfall before sending the request. Missing input usage remains
+unknown. Trace sizing counters contain no prompt text.
+
+After eight tool turns, five older batches become eligible for shortening.
+After another five, the next five become eligible. At the lower of the
+model's compaction threshold and 70% of the usable input window, earlier
+assistant replies and eligible older results can shrink sooner. The latest
+three batches, failed batches, calls, signatures, user instructions and
+access restrictions survive. A second identical successful task read
+prompts the speaker to use the evidence. A third asks for a conclusion
+without tools. Changing a field, offset or result resets that sequence.
+Shell commands and edits are never reused by this rule.
+
+Hosted browser tasks keep bounded excerpts of the previous answer in the
+browser. The local router budget and journal receipts apply to the Mac host.
+
+### Provider recovery
+
 For DeepSeek, the host can retry the same inference once after 750 ms if
 the connection fails, the stream ends early, the model stalls, or HTTP
 408, 429 or 5xx arrives before text or reasoning. A server cooldown

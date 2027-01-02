@@ -55,8 +55,17 @@ export class TaskWorkspace {
     try {
       if (!this.contracts.has(stage)) this.contracts.set(stage, contract(stage))
       const { names, guidance } = this.contracts.get(stage)
+      const checkpoint = this.job.checkpoint
       return {
         guidance,
+        // Keep journal identifiers separate from optional untrusted text.
+        taskState: names.includes('taskNotes') && checkpoint ? {
+          task: checkpoint.task,
+          revision: checkpoint.revision,
+          completed_passes: checkpoint.completed_passes,
+          last_pass: checkpoint.last_pass,
+          delivery: checkpoint.delivery,
+        } : undefined,
         approvedBrief: this.job.brief || undefined,
         world: names.includes('world') ? this.job.world : undefined,
         taskNotes: names.includes('taskNotes') ? notes : undefined,

@@ -29,6 +29,7 @@ For the full project check, install Chrome and make Playwright available to Node
 | Scheduler | One-time work has priority. With permanent work enabled, a ready permanent task rules out an idle choice and the oldest pass wins between permanent tasks | 882 cases against the Rust selector and all 441 cases with permanent work enabled against the browser selector |
 | Author points | Merged status is absorbing and a non-author or unmerged PR earns zero | 144 combinations of two PR decisions and authorship against the Rust score function |
 | DeepSeek retry | Only a transient failure before any output and before a previous retry qualifies | All eight combinations of transient error, previous retry and output against the Rust decision. Separate stream and crew tests exercise classification and tool effects |
+| Working context | Only a selected, wrapped, older result from a successful batch may shrink | All 16 policy inputs against Rust, plus multi-call failures, role order, instruction retention and a mock external tool loop |
 | Publication | Approval implies valid checks and a matching revision, with independent review on automatic submissions | The host uses the 64-entry Lean table. Tests cover all rows, missing tools, stale revisions and replay |
 | Circuit | Route order, cycle completion, cycle bounds, energy cap and maximum-balance spending | 576 activations without custom buildings plus all 10,000 legal spend balances, a save round trip and 64 guidance cases |
 | Movement | A rejected sample prevents a partial commit | All 128 acceptance masks for seven samples of a 1.32-unit movement, plus scene and camera smoke checks |
@@ -36,6 +37,30 @@ For the full project check, install Chrome and make Playwright available to Node
 The Rust cases live in [decisions.txt](decisions.txt). The checker compares this fixture to fresh Lean output before testing the implementations. To change a rule, update the spec and both implementations, inspect `lean --run verification/Clelie.lean` and review any fixture change. Keep counterexamples as regressions.
 
 Lean checks mathematical definitions. The bounded comparisons exercise real code and can find drift. They do not prove full implementation equivalence, visual quality, continuous collision detection or the correctness of every new feature. The proof checker, toolchain, local test harness and host remain trusted. See Lean's [proof validation guide](https://lean-lang.org/doc/reference/latest/ValidatingProofs/) and [axiom reference](https://lean-lang.org/doc/reference/latest/Axioms/).
+
+## Reproduce the context experiments
+
+Run these fixtures from the project root. Both use synthetic data and local code.
+
+```sh
+cargo test --locked -p clelie-cli context_replay -- --nocapture
+cargo test --locked -p clelie-world checkpoint_benchmark -- --nocapture
+```
+
+The first compares rendered bytes before and after reduction for the same 16
+requests. It checks that an external observation still restricts execution
+when the observation becomes an excerpt. Bytes measure request size. Cache
+hits, token charges and answer quality need separate provider measurements.
+
+The second trains a five-feature logistic classifier on four tasks and ranks
+six candidate passages per held-out task. Recall at three measures how many
+of the 18 labeled passages survive selection. Timings cover scoring and
+sorting precomputed features. The sample is a regression fixture. It cannot
+establish a benefit in real work. Only deterministic ranking ships. Consider
+a learned selector after paired, task-separated evaluations show at least
+15% lower end-to-end cost or latency including inference, with no quality,
+privacy or delivery regressions. Such a selector may rank optional notes
+only. It has no role in tool grants, review or publication.
 
 ## Maintainer workflow
 

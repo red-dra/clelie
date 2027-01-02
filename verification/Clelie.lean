@@ -126,6 +126,13 @@ theorem blocked (start finish : Nat) (samples : List Bool) (h : false ∈ sample
     contradiction
   simp [commit, rejected]
 
+def mayReduce (selected failed recent wrapped : Bool) : Bool :=
+  selected && !failed && !recent && wrapped
+
+theorem protectedEvidence (s f r w : Bool) (h : mayReduce s f r w = true) :
+    s = true ∧ f = false ∧ r = false ∧ w = true := by
+  cases s <;> cases f <;> cases r <;> cases w <;> simp_all [mayReduce]
+
 end Clelie
 open Clelie
 
@@ -138,6 +145,7 @@ open Clelie
 #print axioms noCredit
 #print axioms checkedRelease
 #print axioms retryBound
+#print axioms protectedEvidence
 #print axioms cycleIff
 #print axioms cyclesBounded
 #print axioms routeOrder
@@ -161,6 +169,8 @@ def main : IO Unit := do
     point (n%6 == 5) (bit (n/36) 0) + point (n/6%6 == 5) (bit (n/36) 1))
   IO.println ("retry " ++ digits 8 fun n =>
     (retry (bit n 0) (bit n 1) (bit n 2)).toNat)
+  IO.println ("context " ++ digits 16 fun n =>
+    (mayReduce (bit n 0) (bit n 1) (bit n 2) (bit n 3)).toNat)
   IO.println ("release " ++ digits 64 fun n =>
     (release (bit n 0) (bit n 1) (bit n 2) (bit n 3) (bit n 4) (bit n 5)).toNat)
   IO.println ("spend " ++ digits 10000 fun n => source (n%10) (n/10%10) (n/100%10) (n/1000))

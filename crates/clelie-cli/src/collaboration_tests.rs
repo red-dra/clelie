@@ -185,15 +185,29 @@ async fn consult_then_transfer_preserves_public_evidence_and_one_final_reply() {
             team_call("handoff", "m2", "Resolve it")
         }),
     ])));
+    // The projected history keeps original roles and order instead of
+    // flattening all instructions into the first message of the handoff.
+    fn check_history(req: &CompletionRequest) {
+        use clelie_core::message::Role;
+        assert_eq!(req.messages[0].text_summary(), "Review this.");
+        assert_eq!(req.messages[1].role, Role::Assistant);
+        assert!(req.messages[1].text_summary().contains("bytes omitted"));
+        assert!(req.messages[1].text_summary().len() < 640);
+        assert_eq!(req.messages[2].role, Role::User);
+        assert_eq!(req.messages[2].text_summary(), "Do not add dependencies.");
+        assert_eq!(req.messages[7].text_summary(), "Implementation.");
+        assert_eq!(req.messages[8].role, Role::User);
+        assert!(req.messages[8].text_summary().contains("Implement."));
+        assert!(!serde_json::to_string(req).unwrap().contains("private marker"));
+    }
     engine.register_provider("gamma", responder(|req| {
         assert!(req.tools.iter().all(|tool| !tool.canonical.is_side_effecting()));
-        assert!(!serde_json::to_string(req).unwrap().contains("private marker"));
-        assert!(req.messages[0].text_summary().contains("Do not add dependencies."));
+        check_history(req);
         reply("Found issue")
     }));
     engine.register_provider("beta", responder(|req| {
-        let text = req.messages[0].text_summary();
-        assert!(text.contains("Do not add dependencies.") && text.contains("Found issue"));
+        check_history(req);
+        assert!(req.messages[8].text_summary().contains("Found issue"));
         assert!(req.tools.iter().any(|t| t.name == "write_file"));
         reply("Done")
     }));
@@ -1271,5 +1285,162 @@ async fn deepseek_studio_failure_exposes_only_sanitized_diagnostic() {
     let feed = usage.crew.changes(None).await.to_string();
     assert!(feed.contains(&reason), "{feed}");
     assert!(!feed.contains("private payload"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn repeated_task_reads_conclude_a_peer_without_limiting_the_presenter() {
+    use clelie_core::{
+        capability::{AuthorizedToolCall, Provenance},
+        ir::{CanonicalTool, ToolExecutionResult},
+    };
+    use clelie_router::engine::WorldTools;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Snapshot(PathBuf, Arc<AtomicUsize>);
+    #[async_trait::async_trait]
+    impl WorldTools for Snapshot {
+        async fn fork(&self, _: &str) -> Option<(PathBuf, Arc<dyn WorldTools>)> {
+            Some((self.0.clone(), Arc::new(Self(self.0.clone(), self.1.clone()))))
+        }
+        async fn execute(&self, call: AuthorizedToolCall<'_>) -> ToolExecutionResult {
+            assert_eq!(call.canonical(), &CanonicalTool::ReadTask);
+            self.1.fetch_add(1, Ordering::SeqCst);
+            ToolExecutionResult::ok(
+                call.invocation(),
+                "task 7, revision 9",
+                Provenance::WorkspaceFile { path: "task record".into() },
+            )
+        }
+    }
+    let (engine, root) = engine(models().registry);
+    let reads = Arc::new(AtomicUsize::new(0));
+    let mut engine = engine
+        .with_world_tools(Arc::new(Snapshot(root.clone(), reads.clone())))
+        .with_capabilities(CapabilitySet::new(["tasks:read"]));
+    let ask = || tool("read_task", json!({"id": 7}));
+    engine.register_provider("beta", Arc::new(MockProvider::from_handlers(vec![
+        Box::new(move |_| ask()),
+        Box::new(move |_| ask()),
+        Box::new(move |r| {
+            assert!(r.system_prefix.contains("same task read"));
+            assert!(r.tools.iter().any(|t| t.name == "read_task"));
+            ask()
+        }),
+        Box::new(|r| {
+            assert!(r.tools.is_empty());
+            assert!(r.messages.iter().flat_map(|m| &m.content).any(|c| matches!(c, ContentBlock::ToolResult { content, .. } if content.contains("revision 9"))));
+            reply("Peer saw revision 9")
+        }),
+    ])));
+    engine.register_provider("alpha", responder(|r| {
+        assert!(r.tools.iter().any(|t| t.name == "read_task"));
+        assert!(!r.system_prefix.contains("same task read"));
+        assert!(r.messages.iter().any(|m| m.text_summary().contains("Peer saw revision 9")));
+        reply("Delivered")
+    }));
+    let (_, peers, answer) = live_world::discuss(
+        engine, &["alpha".into(), "beta".into()], "Check Task 7", Arc::default()
+    ).await.unwrap();
+    assert_eq!(peers, ["beta"]);
+    assert_eq!(answer, "Delivered");
+    assert_eq!(reads.load(Ordering::SeqCst), 3);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn required_revision_that_cannot_fit_never_reaches_provider() {
+    let (mut engine, root) = engine(models().registry);
+    let mut session = SessionMemory::new();
+    session.active_taint = Some(clelie_core::capability::Provenance::UntrustedExternal {
+        source: "fixture".into(),
+    });
+    engine.register_provider("alpha", responder(|r| {
+        assert_eq!(r.messages[0].text_summary(), "Short follow-up");
+        reply("Recovered")
+    }));
+    let result = engine.run_with_session(
+        "alpha", &mut session, &"revision".repeat(50_000), &SensorSuite::new()
+    ).await;
+    assert!(matches!(result, Err(clelie_router::engine::RouterError::ContextLimit { .. })));
+    assert!(session.messages.is_empty());
+    assert!(session.active_taint.is_some());
+    let result = engine.run_with_session("alpha", &mut session, "Short follow-up", &SensorSuite::new()).await.unwrap();
+    assert_eq!(result.final_response, "Recovered");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn context_replay_keeps_external_restrictions_after_masking() {
+    use clelie_core::{
+        capability::{AuthorizedToolCall, Provenance},
+        ir::{CanonicalTool, ToolExecutionResult},
+    };
+    use clelie_router::engine::WorldTools;
+    use clelie_trace::TraceEvent;
+
+    struct Tools;
+    #[async_trait::async_trait]
+    impl WorldTools for Tools {
+        async fn fork(&self, _: &str) -> Option<(PathBuf, Arc<dyn WorldTools>)> {
+            None
+        }
+        async fn execute(&self, call: AuthorizedToolCall<'_>) -> ToolExecutionResult {
+            let (source, text) = match call.canonical() {
+                CanonicalTool::WebSearch => (
+                    Provenance::UntrustedExternal { source: "fixture".into() },
+                    format!("https://example.org/ {} external-marker {} end", "a".repeat(1500), "b".repeat(1500)),
+                ),
+                CanonicalTool::ReadTask => (
+                    Provenance::WorkspaceFile { path: "task record".into() },
+                    format!("page {} {}", call.invocation().arguments["offset"], "x".repeat(3000)),
+                ),
+                _ => panic!("unexpected action"),
+            };
+            ToolExecutionResult::ok(call.invocation(), text, source)
+        }
+    }
+    let (engine, root) = engine(models().registry);
+    let mut engine = engine
+        .with_world_tools(Arc::new(Tools))
+        .with_capabilities(CapabilitySet::new([
+            "tasks:read", "web:read", "exec:workspace", "exec:inspect", "fs:write",
+        ]));
+    let mut script = vec![tool("web_search", json!({"query": "fixture"}))];
+    for offset in 1..15 {
+        let mut action = tool("read_task", json!({"id": 7, "field":"result", "offset":offset}));
+        if let ContentBlock::ToolUse { id, .. } = &mut action.content[0] {
+            *id = format!("read-{offset}");
+        }
+        script.push(action);
+    }
+    script.push(reply("Checked"));
+    engine.register_provider("alpha", Arc::new(MockProvider::from_handlers(script.into_iter().enumerate()
+        .map(|(turn, response)| Box::new(move |request: &CompletionRequest| {
+            if turn > 0 {
+                assert!(request.tools.iter().any(|t| t.canonical == CanonicalTool::WorkspaceInspect));
+                assert!(!request.tools.iter().any(|t| t.canonical.is_side_effecting()));
+                let text = serde_json::to_string(&request.messages).unwrap();
+                assert!(text.contains("https://example.org/"));
+                assert_eq!(text.contains("external-marker"), turn < 8);
+                if turn > 1 { assert!(text.contains(&format!("page {} ", turn-1))); }
+            }
+            response.clone()
+        }) as Box<dyn Fn(&CompletionRequest) -> CompletionResponse + Send + Sync>).collect())));
+    let result = engine.run("alpha", "Inspect task 7", &SensorSuite::new()).await.unwrap();
+    assert_eq!(result.final_response, "Checked");
+    assert!(result.final_taint.as_ref().is_some_and(Provenance::is_tainted));
+    let mut totals = (0,0,0);
+    let input = std::io::BufReader::new(fs::File::open(&result.trace_file).unwrap());
+    clelie_trace::replay(input, |entry| {
+        if let TraceEvent::ThinkingStarted { context, .. } = entry.event {
+            totals.0 += 1;
+            totals.1 += context.before_bytes;
+            totals.2 += context.rendered_bytes;
+        }
+    }).unwrap();
+    assert_eq!(totals.0, 16);
+    assert!(totals.2 > 0 && totals.2 < totals.1);
+    println!("16 synthetic requests, rendered bytes before {} after {}", totals.1, totals.2);
     fs::remove_dir_all(root).unwrap();
 }

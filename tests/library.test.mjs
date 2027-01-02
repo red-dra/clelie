@@ -69,7 +69,11 @@ test('planner, editor and reviewer receive distinct context and a shared accepta
     passes: 0,
     brief: 'Keep paths visible.',
     world: { marker: 'island-only' },
-    previous: 'discussion-only',
+    previous: 'stale checkpoint',
+    checkpoint: {
+      task: 4, revision: 8, completed_passes: 1, last_pass: 7,
+      delivery: { reply: 7, pull: 13 }, previous_result: 'discussion-only',
+    },
   }
   const result = await runTask(job, {
     library,
@@ -116,7 +120,10 @@ test('planner, editor and reviewer receive distinct context and a shared accepta
   assert(inputs.every((p) => p.approvedBrief === job.brief && p.guidance.process))
   const [planner, edit, reviewer] = inputs
   assert.equal(planner.world.marker, 'island-only')
-  assert.equal(planner.taskNotes, job.previous)
+  assert.equal(planner.taskNotes, job.checkpoint.previous_result)
+  assert.equal(planner.taskState.revision, 8)
+  assert.equal(planner.taskState.delivery.pull, 13)
+  assert(!edit.taskState && !reviewer.taskState)
   assert(!planner.code && !planner.research)
   assert(edit.research.length && !edit.world && !edit.taskNotes && edit.guidance.rules)
   assert(!reviewer.research && !reviewer.taskNotes && !reviewer.world)

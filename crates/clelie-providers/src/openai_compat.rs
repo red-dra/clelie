@@ -42,6 +42,10 @@ impl OpenAiCompatProvider {
     }
 
     pub fn build_request_body(&self, request: &CompletionRequest, stream: bool) -> Value {
+        Self::render(&self.base_url, request, stream)
+    }
+
+    pub(crate) fn render(base_url: &str, request: &CompletionRequest, stream: bool) -> Value {
         let mut messages = Vec::new();
         let ordered_system = if request.dynamic_suffix.is_empty() {
             request.system_prefix.clone()
@@ -131,10 +135,10 @@ impl OpenAiCompatProvider {
         });
         // Thinking-mode tool calls require replaying the provider's reasoning.
         // Clelie only replays text and tool calls in conversation history.
-        if crate::discovery::is_deepseek_api(&self.base_url) {
+        if crate::discovery::is_deepseek_api(base_url) {
             body["thinking"] = json!({ "type": "disabled" });
         }
-        if Self::uses_max_completion_tokens(&self.base_url, &request.model) {
+        if Self::uses_max_completion_tokens(base_url, &request.model) {
             body["max_completion_tokens"] = json!(request.max_tokens);
         } else {
             body["max_tokens"] = json!(request.max_tokens);
@@ -629,7 +633,12 @@ mod deepseek_stream_tests {
         let write = tokio::spawn(async move {
             let (mut stream, _) = server.accept().await.unwrap();
             let mut buf = [0; 1024];
-            stream.read(&mut buf).await.unwrap();
+            let mut used = 0;
+            while !buf[..used].ends_with(b"\r\n\r\n") {
+                let count = stream.read(&mut buf[used..]).await.unwrap();
+                assert!(count > 0, "incomplete mock request headers");
+                used += count;
+            }
             stream.write_all(bytes.as_bytes()).await.unwrap();
         });
         let client = reqwest::Client::builder().no_proxy().build().unwrap();

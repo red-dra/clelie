@@ -10,7 +10,7 @@ import { specify, completePlan } from '../distribution/studio/specification.mjs'
 import { inspect, confirmCrew, confirmManual, publicChecks, requireEvidence } from '../distribution/studio/evidence.mjs'
 import { proofs, permit, parseProof } from '../distribution/studio/formal.mjs'
 import { validate } from '../distribution/studio/validate.mjs'
-import { nextTask } from '../docs/aether/tasks.js'
+import { nextTask, taskExcerpt } from '../docs/aether/tasks.js'
 
 const rules = selectArea('rules')
 const harmless = [[{ find: 'spark trail', replace: 'spark path' }]]
@@ -153,4 +153,14 @@ test('an archive needs the exact merged head and file, then syncs once in the pr
   assert.equal(await archiveMerged(42, api, dir), true)
   assert.equal(await archiveMerged(42, api, dir), false)
   assert.match(readFileSync(join(dir, '42/openspec/specs/island-contracts/spec.md'), 'utf8'), /Local outcome/)
+})
+
+test('browser handoffs keep the goal, evidence and next action within the excerpt budget', () => {
+  const full = 'Overview\n' + '🌊'.repeat(2200) + '\nBlocked on route tests\n' +
+    '🌐'.repeat(3000) + '\nNext check rails'
+  const notes = taskExcerpt(full)
+  assert(Array.from(notes).length <= 1200)
+  assert(!notes.includes('\uFFFD'))
+  assert.match(notes, /^Overview[^]*Blocked on route tests[^]*Next check rails$/)
+  assert.equal(taskExcerpt('small'), 'small')
 })

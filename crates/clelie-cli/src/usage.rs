@@ -10,6 +10,8 @@ use std::{
 pub(crate) struct Meter {
     pub(crate) turns: usize,
     pub(crate) missing: usize,
+    // Some managed tool turns report an output count without input usage.
+    pub(crate) missing_input: usize,
     pub(crate) tokens: TokenUsage,
     pub(crate) calls: usize,
     pub(crate) context: usize,
@@ -20,6 +22,7 @@ impl Meter {
     fn record(&mut self, usage: &TokenUsage, calls: usize) {
         self.turns += 1;
         self.calls += calls;
+        self.missing_input += usize::from(usage.input_tokens == 0);
         self.missing += usize::from(usage.input_tokens == 0 && usage.output_tokens == 0);
         self.tokens.input_tokens += usage.input_tokens;
         self.tokens.output_tokens += usage.output_tokens;
@@ -31,9 +34,17 @@ impl Meter {
     }
 
     pub(crate) fn count(&self, n: usize) -> String {
-        if self.missing == self.turns {
+        self.format_count(n, self.missing_input)
+    }
+
+    pub(crate) fn output_count(&self) -> String {
+        self.format_count(self.tokens.output_tokens, self.missing)
+    }
+
+    fn format_count(&self, n: usize, missing: usize) -> String {
+        if missing == self.turns && n == 0 {
             "—".into()
-        } else if self.missing > 0 {
+        } else if missing > 0 {
             format!("{n}+")
         } else {
             n.to_string()
@@ -265,6 +276,16 @@ mod tests {
             }],
             usage,
         }
+    }
+
+    #[test]
+    fn output_without_input_is_only_a_lower_bound() {
+        let mut meter = Meter::default();
+        meter.record(&TokenUsage { output_tokens: 30, ..Default::default() }, 1);
+        assert_eq!(meter.missing_input, 1);
+        assert_eq!(meter.count(meter.total_tokens()), "30+");
+        assert_eq!(meter.count(meter.tokens.input_tokens), "—");
+        assert_eq!(meter.output_count(), "30");
     }
 
     #[test]

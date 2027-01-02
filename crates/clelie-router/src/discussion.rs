@@ -27,7 +27,7 @@ pub(crate) struct Speaker {
     pub prefix: String,
     pub boundary: PpaBoundary,
     pub grammar: EditGrammar,
-    pub dropped: usize,
+    pub window: crate::window::WorkingSet,
     pub edit_failures: usize,
 }
 
@@ -48,7 +48,7 @@ impl Speaker {
             prefix,
             boundary,
             grammar: card.tool_projection.primary_edit_grammar,
-            dropped: 0,
+            window: crate::window::WorkingSet::new(history.len()),
             edit_failures: 0,
         }
     }

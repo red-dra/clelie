@@ -2,6 +2,7 @@
 //! events never calls a provider. The original scripted step remains offline.
 
 pub mod board;
+mod checkpoint;
 pub mod crew;
 pub mod isles;
 pub mod workspace;

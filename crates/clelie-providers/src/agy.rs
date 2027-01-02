@@ -177,13 +177,7 @@ fn decode(result: &Value, req: &CompletionRequest) -> Result<CompletionResponse>
     })
 }
 
-async fn infer(req: &CompletionRequest) -> Result<CompletionResponse> {
-    let dir = Scratch::new()?;
-    let settings = json!({
-        "modelProvider": "", "useG1Credits": false,
-        "permissions": {"deny": ["read_file(*)", "write_file(*)", "command(*)",
-            "read_url(*)", "execute_url(*)", "mcp(*)"]}
-    });
+pub(crate) fn render(req: &CompletionRequest) -> Result<(String, Value)> {
     let actions: Vec<_> = std::iter::once("answer").chain(req.tools.iter().map(|t| t.name.as_str())).collect();
     let schema = json!({
         "type":"object", "required":["action","value"], "properties":{
@@ -199,6 +193,17 @@ async fn infer(req: &CompletionRequest) -> Result<CompletionResponse> {
          send the result on the next turn.\n{}",
         serde_json::to_string(req).map_err(|_| INVALID)?
     );
+    Ok((prompt, schema))
+}
+
+async fn infer(req: &CompletionRequest) -> Result<CompletionResponse> {
+    let dir = Scratch::new()?;
+    let settings = json!({
+        "modelProvider": "", "useG1Credits": false,
+        "permissions": {"deny": ["read_file(*)", "write_file(*)", "command(*)",
+            "read_url(*)", "execute_url(*)", "mcp(*)"]}
+    });
+    let (prompt, schema) = render(req)?;
     let event = json!({"event":"user", "message":{"content":prompt}});
     let mut child = dir.command()
         .args(["--no-server", "--disable-slash-commands", "--model", &req.model,

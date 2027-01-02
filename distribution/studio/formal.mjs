@@ -11,7 +11,7 @@ export const digest = (bytes) => createHash('sha256').update(bytes).digest('hex'
 const proof = join(root, 'verification/Clelie.lean')
 const theorems = [
   'externalCrew', 'quarantine', 'queueFirst', 'oldestFirst', 'permanentReady', 'onceMerged', 'noCredit',
-  'checkedRelease', 'retryBound', 'cycleIff', 'cyclesBounded', 'routeOrder', 'energyCap', 'spendMax', 'blocked',
+  'checkedRelease', 'retryBound', 'protectedEvidence', 'cycleIff', 'cyclesBounded', 'routeOrder', 'energyCap', 'spendMax', 'blocked',
 ]
 const foundations = new Set(['propext', 'Classical.choice', 'Quot.sound'])
 const failure = (message) => Object.assign(Error(message), { fatal: true })
@@ -37,12 +37,12 @@ export function parseProof(log) {
     const proof = line.match(/^'Clelie\.(\w+)' (?:does not depend on any axioms|depends on axioms: \[([^\]]*)\])$/)
     if (proof && required.delete(proof[1]) &&
         (!proof[2] || proof[2].split(', ').every((name) => foundations.has(name)))) continue
-    const row = line.match(/^(auth|pick|points|retry|release|moves|spend|activate) (.+)$/)
+    const row = line.match(/^(auth|pick|points|retry|context|release|moves|spend|activate) (.+)$/)
     if (!row || Object.hasOwn(rows, row[1])) throw failure('Unexpected Lean output or axiom.')
     rows[row[1]] = row[2]
   }
   if (required.size) throw failure('Missing checked theorem ' + [...required][0])
-  const predictions = ['auth', 'pick', 'points', 'retry'].map((key) => key + ' ' + rows[key] + '\n').join('')
+  const predictions = ['auth', 'pick', 'points', 'retry', 'context'].map((key) => key + ' ' + rows[key] + '\n').join('')
   if (predictions !== readFileSync(join(root, 'verification/decisions.txt'), 'utf8'))
     throw failure('Rust predictions diverged from Lean. Review verification/decisions.txt.')
   if (!/^[01]{64}$/.test(rows.release) || !/^[01]{128}$/.test(rows.moves) ||

@@ -294,6 +294,7 @@ mod tests {
             progress: Progress::default().track(usage, work),
         };
         sink.on_event(&TraceEvent::ThinkingStarted {
+            context: Default::default(),
             card_id: "pilot".into(),
             model: "test".into(),
             turn: 1,

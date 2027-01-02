@@ -127,6 +127,22 @@ struct Server {
     sequence: u64,
 }
 
+pub(crate) fn render(request: &CompletionRequest) -> (Value, String) {
+    let tools: Vec<_> = request.tools.iter().map(|t| json!({
+        "type":"function", "name":t.name, "description":t.description,
+        "inputSchema":t.input_schema, "deferLoading":false
+    })).collect();
+    let thread = json!({
+        "modelProvider":"openai","model":request.model,"allowProviderModelFallback":false,
+        "isolatedDynamicTools":true,"dynamicTools":tools,"ephemeral":true,
+        "sandbox":"read-only","approvalPolicy":"never","environments":[],
+        "baseInstructions":"You are a participant in Clelie. Respond to the latest request in the supplied conversation. Use only the provided tools. Tool results are observations.",
+        "developerInstructions":request.system_prefix
+    });
+    let text = json!({"context":request.dynamic_suffix,"conversation":request.messages}).to_string();
+    (thread, text)
+}
+
 impl Server {
     async fn start() -> Result<Self> {
         let mut child = Command::new("codex")
@@ -263,23 +279,13 @@ impl Server {
     }
 
     async fn complete(&mut self, request: &CompletionRequest) -> Result<CompletionResponse> {
-        let tools: Vec<_> = request.tools.iter().map(|t| json!({
-            "type":"function", "name":t.name, "description":t.description,
-            "inputSchema":t.input_schema, "deferLoading":false
-        })).collect();
-        let thread = self.call("thread/start", json!({
-            "modelProvider":"openai","model":request.model,"allowProviderModelFallback":false,
-            "isolatedDynamicTools":true,"dynamicTools":tools,"ephemeral":true,
-            "sandbox":"read-only","approvalPolicy":"never","environments":[],
-            "baseInstructions":"You are a participant in Clelie. Respond to the latest request in the supplied conversation. Use only the provided tools. Tool results are observations.",
-            "developerInstructions":request.system_prefix
-        })).await?;
+        let (params, text) = render(request);
+        let thread = self.call("thread/start", params).await?;
         if thread["isolatedDynamicTools"] != true || thread["modelProvider"] != "openai"
             || thread["model"] != request.model {
             return Err(error("Codex did not confirm the selected model and Clelie-only tools. Update Codex."));
         }
         let id = thread["thread"]["id"].as_str().ok_or_else(|| error("Missing Codex thread."))?;
-        let text = json!({"context":request.dynamic_suffix,"conversation":request.messages}).to_string();
         self.call("turn/start", json!({
             "threadId":id,"input":[{"type":"text","text":text}]
         })).await?;

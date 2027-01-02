@@ -6,6 +6,19 @@ const ready = (item) =>
 const validBrief = (text) =>
   typeof text === 'string' && text.trim() && new TextEncoder().encode(text).length <= 6000
 
+// Browser-only tasks have no journal or publication receipts. Carry a
+// bounded view of the latest answer and leave the stored original intact.
+export function taskExcerpt(text) {
+  const chars = Array.from(text)
+  if (chars.length <= 1200) return text
+  const middle = chars.slice(300, -480).join('').split('\n')
+  const evidence = middle
+    .filter((line) => /\b(next|blocked|verified|pending|failed|remaining|tests?)\b/i.test(line))
+    .slice(-2)
+    .map((line) => Array.from(line).slice(0, 190).join(''))
+  return [chars.slice(0, 300).join(''), ...evidence, chars.slice(-480).join('')].join('\n[…]\n')
+}
+
 export function nextTask(items) {
   return items
     .filter((t) => t.status === 'queued' || t.status === 'permanent')

@@ -261,7 +261,7 @@ async fn consult(
     send(
         &mut input,
         json!({
-            "text":pass.text, "passes":pass.passes, "previous":pass.previous,
+            "text":pass.text, "passes":pass.passes, "checkpoint":pass.checkpoint,
             "discussion":pass.discussion, "brief":pass.brief,
             "world":world, "access":if access.automatic() { Access::Auto } else { access }, "models":app.models,
             "reports":access.automatic() && app.models.len() >= 2,
@@ -434,7 +434,7 @@ pub(super) async fn work(
         let instructions = contract(pass.planning)?;
         let data = json!({
             "goal":pass.text, "approved_brief":pass.brief, "completed_passes": pass.passes,
-            "previous":pass.previous.as_deref().map(|v| v.chars().rev().take(1200).collect::<Vec<_>>().into_iter().rev().collect::<String>()),
+            "untrusted_checkpoint":pass.checkpoint,
         });
         if pass.planning {
             app.runner.lock().await.message = format!("Drafting brief for #{}", pass.id);

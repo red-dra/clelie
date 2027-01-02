@@ -33,6 +33,16 @@ pub enum TraceError {
     Json(#[from] serde_json::Error),
 }
 
+/// Aggregate sizing only. Never store prompt text or credentials here.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+pub struct RequestMetrics {
+    pub before_bytes: usize,
+    pub rendered_bytes: usize,
+    pub reserved_output_tokens: usize,
+    pub reduced_results: usize,
+    pub repeated_reads: usize,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum TraceEvent {
@@ -57,6 +67,8 @@ pub enum TraceEvent {
         offered_peers: Vec<String>,
         #[serde(default)]
         compaction_threshold_tokens: usize,
+        #[serde(default)]
+        context: RequestMetrics,
     },
     ModelTurn {
         turn: usize,
@@ -265,6 +277,16 @@ mod tests {
             call_id: "example".into(), tool_name: "read_file".into(), ok: true,
             is_edit_format_failure: false, output, provenance: Provenance::TrustedUser,
         })
+    }
+
+    #[test]
+    fn pre_budget_traces_remain_readable() {
+        let event: TraceEvent = serde_json::from_str(r#"{
+            "event":"thinking_started","turn":1,"card_id":"one",
+            "model":"fixture","edit_grammar":"hashline"
+        }"#).unwrap();
+        let TraceEvent::ThinkingStarted { context, .. } = event else { panic!() };
+        assert_eq!(context.rendered_bytes, 0);
     }
 
     #[test]

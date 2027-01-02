@@ -23,6 +23,8 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum RouterError {
+    #[error("Required context exceeds the estimated input budget ({required} tokens, {available} available after reserving output).")]
+    ContextLimit { required: usize, available: usize },
     #[error("card error: {0}")]
     Card(#[from] CardError),
     #[error("provider error: {0}")]
@@ -41,6 +43,7 @@ impl RouterError {
     // Trace and collaboration diagnostics cannot include raw transport errors.
     fn public_reason(&self) -> String {
         match self {
+            Self::ContextLimit { .. } => self.to_string(),
             Self::Provider(error) => error.public_reason(),
             Self::MissingProvider(_) => "Model provider unavailable".into(),
             Self::InvalidCrewReply(_) => "Invalid final answer after a tool-free correction".into(),
@@ -73,6 +76,9 @@ impl SessionMemory {
     /// tool transcript, partial claims or provider error body as an answer.
     pub(crate) fn remember(&mut self, task: &str, result: Result<&RunOutcome, &RouterError>) {
         let reply = match result {
+            // A rejected input must not poison all subsequent requests. Keep
+            // existing history and external restrictions exactly as they are.
+            Err(RouterError::ContextLimit { .. }) => return,
             Ok(out) => out.stop_reason().unwrap_or_else(|| out.final_response.clone()),
             Err(RouterError::Provider(_) | RouterError::MissingProvider(_)) =>
                 "Clelie stopped before completing this request because the model provider failed.".into(),
@@ -557,20 +563,17 @@ impl PolymorphicInnerLoop {
                 )?;
             }
             let consulting = discussion.consulting();
+            let reads = if self.world_tools.is_some() {
+                crate::window::repeated_task_reads(&active.messages)
+            } else {
+                0
+            };
             let consultation_wrap_up = discussion.should_summarize(remaining);
             let capabilities = if consulting { &inspection } else { &self.capabilities };
-            let wrap_up = remaining == Some(0) && cumulative_tool_calls > 0;
+            let wrap_up = (remaining == Some(0) && cumulative_tool_calls > 0) || reads >= 3;
             let mut repairing = false;
             let (resp, offer) = loop {
                 projector.set_edit_grammar(active.grammar);
-                ContextEngine::compact_history(
-                    &active.card,
-                    &mut active.messages,
-                    &active.task,
-                    &prior_history,
-                    &mut active.dropped,
-                );
-
                 let est_tokens: usize = active.messages.iter().map(Message::estimated_tokens).sum();
                 projector.set_paradigm(self.select_paradigm(
                     &active.card,
@@ -607,6 +610,9 @@ impl PolymorphicInnerLoop {
                     tools: projected_tools,
                     max_tokens: active.card.context_budget.max_output_tokens.max(MIN_RESPONSE_TOKENS),
                 };
+                if reads >= 2 {
+                    req.system_prefix.push_str("\nThe same task read returned identical evidence. Use that evidence now. If more is needed, request a different field or range.");
+                }
                 let offer = discussion.offer(&active.card, &mut req, remaining);
                 if consultation_wrap_up {
                     req.tools.retain(|tool| tool.canonical == CanonicalTool::Team);
@@ -634,17 +640,22 @@ impl PolymorphicInnerLoop {
                     }
                 }
 
+                let estimate = active.window.prepare(&active.card, &active.boundary, &mut req, reads);
                 tracer.record(TraceEvent::ThinkingStarted {
+                    context: estimate.metrics,
                     turn,
                     card_id: active.card.id.clone(),
                     model: active.card.model_name.clone(),
                     edit_grammar: projector.edit_grammar(),
-                    estimated_context_tokens: est_tokens,
+                    estimated_context_tokens: estimate.input,
                     offered_peers: offer.peers(),
-                    compaction_threshold_tokens: active.card.compaction_threshold_tokens(),
+                    compaction_threshold_tokens: estimate.threshold,
                 })?;
 
-                let stream_res = self.request_turn(&active.card, &req, true).await;
+                let stream_res = match estimate.check() {
+                    Ok(()) => self.request_turn(&active.card, &req, true).await,
+                    Err(error) => Err(error),
+                };
                 // The provider may resolve between cancellation polls, including
                 // when its connection closes at the same time as Ctrl+C.
                 if self.is_cancelled() {
@@ -652,6 +663,7 @@ impl PolymorphicInnerLoop {
                 }
                 match stream_res {
                     Ok(r) => {
+                        active.window.observe(&estimate, r.usage.input_tokens);
                         if (self.world_tools.is_some() || clelie_providers::deepseek::applies(&active.card))
                             && round::needs_repair(&r, wrap_up || repairing)
                         {
@@ -860,7 +872,9 @@ impl PolymorphicInnerLoop {
                         ) => tools.execute(auth_proof).await,
                         _ => Self::execute_blocking(&projector, auth_proof),
                     };
-                    if consulting && result.ok {
+                    // Task reads have their own result-aware check. The general
+                    // consultation guard only compares names and arguments.
+                    if consulting && result.ok && call.tool_name != "read_task" {
                         discussion.inspected(&call);
                     }
                     if result.provenance.is_tainted() {
@@ -1038,6 +1052,7 @@ impl PolymorphicInnerLoop {
                                         })?;
 
                                         active.card = next_card;
+                                        active.window = crate::window::WorkingSet::new(prior_history.len());
                                         if carry_over == CarryOverFormat::StructuredFailureBrief {
                                             let (new_prefix, new_boundary) =
                                                 ContextEngine::build_immutable_prefix_with_boundary(
@@ -1058,7 +1073,6 @@ impl PolymorphicInnerLoop {
                                             active.messages = rebuilt;
                                             active.prefix = new_prefix;
                                             active.boundary = new_boundary;
-                                            active.dropped = 0;
                                         } else {
                                             active.messages.push(Message::user(wrapped_goals));
                                             let (new_prefix, same_boundary) =

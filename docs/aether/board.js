@@ -297,9 +297,11 @@ export class UsagePanel {
     }
   }
 
-  static count(meter, value) {
+  static count(meter, value, label) {
     if (!meter || meter.turns === meter.missing) return '—'
-    return (meter.estimated ? '≈' : '') + value.toLocaleString() + (meter.missing ? '+' : '')
+    const missing = label === 'Output' ? meter.missing : meter.missing_input ?? meter.missing
+    if (missing === meter.turns && !value) return '—'
+    return (meter.estimated ? '≈' : '') + value.toLocaleString() + (missing ? '+' : '')
   }
 
   static meter(label, used, limit, estimated = false) {
@@ -354,7 +356,7 @@ export class UsagePanel {
     $('tokenTotals').innerHTML = counts
       .map(
         ([label, value]) =>
-          `<div><b>${label === 'Cached' && total.unknownCache ? '—' : UsagePanel.count(total, value)}</b>${label}</div>`,
+          `<div><b>${label === 'Cached' && total.unknownCache ? '—' : UsagePanel.count(total, value, label)}</b>${label}</div>`,
       )
       .join('')
     const stats = [
