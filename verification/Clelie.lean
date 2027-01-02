@@ -35,6 +35,11 @@ theorem oldestFirst (ta tb : Nat) :
     pick 1 1 ta tb true = if ta ≤ tb then 1 else 2 := by
   simp [pick, eligible]
 
+theorem permanentReady (other ta tb : Nat) :
+    pick 1 other ta tb true ≠ 0 ∧ pick other 1 ta tb true ≠ 0 := by
+  simp [pick, eligible]
+  grind
+
 -- Merge is terminal for a PR. A map has one entry per pull number.
 def record (merged observed : Bool) := merged || observed
 def point (merged author : Bool) : Nat := if merged && author then 1 else 0
@@ -128,6 +133,7 @@ open Clelie
 #print axioms quarantine
 #print axioms queueFirst
 #print axioms oldestFirst
+#print axioms permanentReady
 #print axioms onceMerged
 #print axioms noCredit
 #print axioms checkedRelease

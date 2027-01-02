@@ -10,9 +10,24 @@ import { specify, completePlan } from '../distribution/studio/specification.mjs'
 import { inspect, confirmCrew, confirmManual, publicChecks, requireEvidence } from '../distribution/studio/evidence.mjs'
 import { proofs, permit, parseProof } from '../distribution/studio/formal.mjs'
 import { validate } from '../distribution/studio/validate.mjs'
+import { nextTask } from '../docs/aether/tasks.js'
 
 const rules = selectArea('rules')
 const harmless = [[{ find: 'spark trail', replace: 'spark path' }]]
+
+test('the browser selects the same ready work as Lean, regardless of a prior cooldown', () => {
+  const states = ['queued', 'permanent', 'paused', 'archived', 'done', 'review', 'open']
+  const expected = proofs().pick
+  assert.equal(expected.length, 882)
+  // The second half covers the active worker, which always includes permanent tasks.
+  for (let n = 441; n < expected.length; ++n) {
+    const items = [1, 2].map((id, i) => ({
+      id, status: states[Math.floor(n / 7 ** i) % 7],
+      last_pass: Math.floor(n / (49 * 3 ** i)) % 3, available: Number.MAX_SAFE_INTEGER,
+    }))
+    assert.equal(nextTask(items.reverse())?.id || 0, Number(expected[n]), 'case ' + n)
+  }
+})
 
 test('the kernel checks all expected theorems and refuses placeholders and missing tools', () => {
   assert.equal(proofs().activate.length, 576)

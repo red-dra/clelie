@@ -9,6 +9,12 @@ const http = require('node:http')
 const assert = require('node:assert/strict')
 const { once } = require('node:events')
 
+async function waitForRequest(requests, count) {
+  for (let i = 0; i < 100 && requests.length < count; ++i)
+    await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(requests.length, count)
+}
+
 const introduction = 'You decide your name, appearance, personality and interests in this world and you can change them dynamically as you choose.'
 
 const review = [
@@ -29,6 +35,7 @@ async function main() {
   const requests = [],
     errors = []
   let rejectFirst = true
+  const holdRequests = new Set()
   let releasePreview
   const holdPreview = new Promise((resolve) => {
     releasePreview = resolve
@@ -42,6 +49,9 @@ async function main() {
     for await (const chunk of req) data += chunk
     requests.push(data)
     const n = requests.length
+    // Hold real in-flight requests for cancellation, without relying on
+    // the scheduler to pause long enough to click Stop.
+    if (holdRequests.has(n)) return
     if (data.includes('delayed-job')) await new Promise((resolve) => setTimeout(resolve, 7000))
     const { model, messages } = JSON.parse(data)
     const input = messages.findLast((m) => m.role === 'user')?.content || ''
@@ -323,6 +333,8 @@ if (args === 'login --status') {
       return await verifyJoin(browser, host, d, requests)
     if (process.env.CREW_ONLY)
       return await verifyCharacters(browser, host, d, requests, releaseChoice, releasePreview)
+    if (process.env.ROTATION_ONLY)
+      return await verifyRotation(browser, host, d + '/rotation', requests, holdRequests)
     if (process.env.LIBRARY_ONLY)
       return await require('./library.cjs').verify(browser, host, d, requests, releasePreview)
     if (process.env.IDLE_ONLY) {
@@ -386,11 +398,13 @@ if (args === 'login --status') {
     await add('once', 'priority-now')
     assert.equal(requests.length, 0)
     await snap('board')
+    holdRequests.add(3)
     await page.click('[data-limit="0"]')
     await page.getByText('Checkpoint 2', { exact: false }).first().waitFor({ state: 'attached' })
     assert(requests[0].includes('priority-now'))
     assert(requests[1].includes('research'))
-    assert.equal(requests.length, 2)
+    await waitForRequest(requests, 3)
+    assert(requests[2].includes('Checkpoint 2'))
     await page.click('#workToggle')
     await page.click('#close')
     await page.click('#outputs')
@@ -401,17 +415,20 @@ if (args === 'login --status') {
     await page.click('#boardButton')
     await page.locator('#tasks article').first().waitFor()
     await page.click('[data-limit="1"]')
-    await page.getByText('Checkpoint 3', { exact: false }).first().waitFor({ state: 'attached' })
-    assert(requests[2]?.includes('Checkpoint 2'))
+    await page.getByText('Checkpoint 4', { exact: false }).first().waitFor({ state: 'attached' })
+    assert(requests[3]?.includes('Checkpoint 2'))
     await add('once', 'delayed-job')
     await add('once', 'fallback-job')
+    holdRequests.add(7)
     await page.click('[data-limit="5"]')
     const paused = page.locator('#tasks article').filter({ hasText: 'delayed-job' })
     await paused.locator('small').filter({ hasText: 'running' }).waitFor()
-    assert(requests[3]?.includes('delayed-job'))
+    assert(requests[4]?.includes('delayed-job'))
     await paused.locator('button[data-action=pause]').click()
-    await page.getByText('Checkpoint 5', { exact: false }).first().waitFor({ state: 'attached' })
-    assert(requests[4]?.includes('fallback-job'))
+    await page.getByText('Checkpoint 6', { exact: false }).first().waitFor({ state: 'attached' })
+    assert(requests[5]?.includes('fallback-job'))
+    await waitForRequest(requests, 7)
+    assert(requests[6]?.includes('Checkpoint 4'))
     await page.click('#workToggle')
     assert((await paused.textContent()).includes('paused'))
     await page.click('#close')
@@ -458,10 +475,11 @@ if (args === 'login --status') {
     await snap('phone')
     assert.deepEqual(errors, [])
     console.log(
-      'PASS model draft, priority, cooldown, saved answer, attribution, cancellation and continuation',
+      'PASS model draft, one-time priority, immediate repetition, saved answer and cancellation',
     )
     await page.close()
-    await verifyWorkerOwnership(browser, host, d + '/workers', requests)
+    await verifyWorkerOwnership(browser, host, d + '/workers', requests, holdRequests)
+    await verifyRotation(browser, host, d + '/rotation', requests, holdRequests)
     await verifyCharacters(browser, host, d, requests, releaseChoice, releasePreview)
     await verifyJoin(browser, host, d, requests)
     skipFixture = true
@@ -592,7 +610,62 @@ async function verifyIdle(browser, host, dir, requests) {
   }
 }
 
-async function verifyWorkerOwnership(browser, host, dir, requests) {
+async function verifyRotation(browser, host, dir, requests, holdRequests) {
+  const server = host('test', dir)
+  const page = await browser.newPage()
+  const before = requests.length
+  try {
+    const url = String((await once(server.stdout, 'data'))[0]).match(/http:\S+/)[0]
+    const command = async (op, args = {}) => {
+      const response = await page.request.post(url + 'board', {
+        headers: { Origin: new URL(url).origin }, data: { op, ...args },
+      })
+      const data = await response.json()
+      assert(!data.error, data.error)
+      return data
+    }
+    const wait = async (ready) => {
+      for (let i = 0; i < 100; i++) {
+        const state = await command('read')
+        if (ready(state)) return state
+        await new Promise(resolve => setTimeout(resolve, 25))
+      }
+      assert.fail('Eligible work did not advance')
+    }
+    for (const text of ['alpha-cycle', 'beta-cycle'])
+      await command('add', { mode: 'permanent', text })
+    await command('add', { mode: 'once', text: 'priority-cycle' })
+    await command('start', { limit: 5 })
+    const done = await wait(state => !state.running)
+    assert.equal(done.remaining, 0)
+    assert.equal(requests.length, before + 5)
+    assert.deepEqual(done.items.map(t => t.passes), [2, 2, 1])
+    assert(requests[before].includes('priority-cycle'))
+    assert(requests[before + 3].includes('Checkpoint ' + (before + 2)))
+    assert(requests[before + 4].includes('Checkpoint ' + (before + 3)))
+    for (const task of [1, 2]) await command('control', { task, action: 'pause' })
+    await command('add', { mode: 'permanent', text: 'guided-cycle', guided: true })
+    await command('start', { limit: null })
+    const waiting = await wait(state => state.items.at(-1).status === 'review' && !state.active)
+    assert(waiting.running)
+    assert.equal(requests.length, before + 6)
+    const { id: task, revision } = waiting.items.at(-1)
+    const { text } = await command('draft', { task, revision })
+    holdRequests.add(before + 8)
+    await command('decide', { task, revision, original: text, text: 'Continue the study', reuse: true })
+    await wait(state => state.running && state.active === task && requests.length === before + 8)
+    assert(requests.at(-1).includes('Continue the study'))
+    const stopped = await command('stop')
+    assert.equal(stopped.items.at(-1).passes, 1)
+    assert(!stopped.running)
+    console.log('PASS five consecutive passes, fair rotation, brief approval and Stop during the next pass')
+  } finally {
+    server.kill()
+    await page.close()
+  }
+}
+
+async function verifyWorkerOwnership(browser, host, dir, requests, holdRequests) {
   const servers = []
   const pages = []
   const before = requests.length
@@ -635,25 +708,27 @@ async function verifyWorkerOwnership(browser, host, dir, requests) {
       ).json()
     assert.match((await start()).error, /Another Clelie window/)
     await studio.click('[data-action=archive]')
+    holdRequests.add(before + 3)
     await add(studio, 'replacement job')
     await studio.locator('#tasks details').waitFor()
-    assert.equal(requests.length, before + 2)
+    await waitForRequest(requests, before + 3)
+    assert(requests.at(-1).includes('Checkpoint ' + (before + 2)))
     assert(requests.at(-1).includes('replacement job'))
     assert(!requests.at(-1).includes('delayed-job'))
     assert.match(
       await studio.textContent('#tasks details'),
       new RegExp('Checkpoint ' + (before + 2)),
     )
-    // The idle interval must not allow a competing worker to grab the board.
+    // The same owner keeps the lease across consecutive passes.
     assert.match((await start()).error, /Another Clelie window/)
     await owner.click('#workToggle')
     await studio.locator('#runOptions').waitFor()
-    assert.equal(requests.length, before + 2)
+    assert.equal(requests.length, before + 3)
     await studio.click('[data-limit="1"]')
     await studio.locator('#tasks small').filter({ hasText: '2 passes' }).waitFor()
-    assert.equal(requests.length, before + 3)
+    assert.equal(requests.length, before + 4)
     console.log(
-      'PASS two hosts, visible owner, discarded stale answer, replacement work, cooldown and manual handoff',
+      'PASS two hosts, discarded stale answer, continuous replacement work and manual handoff',
     )
   } finally {
     for (const page of pages) await page.close()

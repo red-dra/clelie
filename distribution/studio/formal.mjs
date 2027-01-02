@@ -10,7 +10,7 @@ export const root = fileURLToPath(new URL('../../', import.meta.url))
 export const digest = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const proof = join(root, 'verification/Clelie.lean')
 const theorems = [
-  'externalCrew', 'quarantine', 'queueFirst', 'oldestFirst', 'onceMerged', 'noCredit',
+  'externalCrew', 'quarantine', 'queueFirst', 'oldestFirst', 'permanentReady', 'onceMerged', 'noCredit',
   'checkedRelease', 'retryBound', 'cycleIff', 'cyclesBounded', 'routeOrder', 'energyCap', 'spendMax', 'blocked',
 ]
 const foundations = new Set(['propext', 'Classical.choice', 'Quot.sound'])

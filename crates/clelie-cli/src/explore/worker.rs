@@ -1,9 +1,9 @@
 //! One runner per server. The board owns priority, persistence and exclusion.
-//! The runner owns only live model execution, its budget and the idle interval.
+//! The runner owns live model execution and the requested pass budget.
 use super::*;
 use crate::crew_feed::Edit;
 use std::ops::ControlFlow::{Break, Continue};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokio::{sync::oneshot, task::JoinHandle};
 use uuid::Uuid;
 
@@ -193,7 +193,7 @@ impl Runner {
             access == library::Access::Answers || library::checkout().is_some(),
             "This host has no world library. Use answers only."
         );
-        // Exclude competing hosts before acknowledging a start, even on cooldown.
+        // Exclude competing hosts before acknowledging a start.
         let worker = board::Worker::acquire(&app.dir, app.port)?;
         self.enabled = true;
         self.remaining = limit;
@@ -220,18 +220,15 @@ async fn run(
     world: Option<&characters::WorldView>,
     worker: board::Worker,
 ) -> Result<()> {
-    let mut idle_after = Instant::now();
     let scheduler = app.runner.clone();
     loop {
         let mut runner = scheduler.lock().await;
         if let Some(next) = runner.next_crew.take().and_then(|weak| weak.upgrade()) {
             app = next;
         }
-        let idle = Instant::now() >= idle_after;
-        if let Some(pass) = worker.claim(idle)? {
+        if let Some(pass) = worker.claim(true)? {
             let id = pass.id;
             let number = pass.passes + 1;
-            let permanent = pass.permanent;
             let planning = pass.planning;
             let access = runner.access;
             runner.log.clear();
@@ -296,9 +293,6 @@ async fn run(
             } else {
                 runner.message = format!("Cancelled pass on #{}", id);
             }
-            if published && permanent && !planning {
-                idle_after = Instant::now() + Duration::from_secs(60);
-            }
             worker.set_active(None)?;
             runner.active = None;
             if !runner.enabled {
@@ -308,7 +302,10 @@ async fn run(
                 && planning
                 && !board::list(&app.dir)?
                     .iter()
-                    .any(|item| matches!(item.status, "queued" | "permanent"))
+                    .any(|item| {
+                        matches!(item.status, "queued" | "permanent")
+                            || (runner.remaining.is_none() && item.mode == board::Mode::Permanent)
+                    })
             {
                 runner.enabled = false;
                 return Ok(());
@@ -320,18 +317,15 @@ async fn run(
                     return Ok(());
                 }
             }
-        } else {
-            runner.message = if idle {
-                "Waiting for work".into()
-            } else {
-                let wait = idle_after
-                    .saturating_duration_since(Instant::now())
-                    .as_secs()
-                    + 1;
-                format!("Ready for one-time tasks · Permanent work in {wait}s")
-            };
             drop(runner);
+            // Give Stop and queued controls a turn before re-reading the
+            // board. Ready work never waits for an idle polling interval.
+            tokio::task::yield_now().await;
+        } else {
+            runner.message = "Waiting for work".into();
+            drop(runner);
+            // Another host or the CLI can change an empty queue.
+            tokio::time::sleep(Duration::from_secs(1)).await;
         }
-        tokio::time::sleep(Duration::from_secs(1)).await;
     }
 }

@@ -56,15 +56,16 @@ test('a linked riddle awards energy only once, after activation', () => {
 })
 
 import { nextTask } from '../docs/aether/tasks.js'
-test('one-time work takes priority and ready permanent jobs rotate on cooldown', () => {
-  const first = { status: 'permanent', last_pass: 1, available: 60000 }
-  const second = { status: 'permanent', last_pass: 2, available: 70000 }
+test('permanent tasks rotate immediately even with future cooldowns in older saves', () => {
+  const first = { id: 1, status: 'permanent', last_pass: 1, available: Date.now() + 60000 }
+  const second = { id: 2, status: 'permanent', last_pass: 2, available: Date.now() + 70000 }
   const once = { status: 'queued' }
   const all = [{ status: 'paused' }, second, first]
-  assert.equal(nextTask(all, 59000), undefined)
-  assert.equal(nextTask(all, 60000), first)
-  assert.equal(nextTask([...all, once], 71000), once)
-  assert.equal(nextTask(all, 71000), first)
+  assert.equal(nextTask([first]), first)
+  assert.equal(nextTask(all), first)
+  assert.equal(nextTask([...all, once]), once)
+  first.last_pass = 2
+  assert.equal(nextTask(all), first)
   first.last_pass = 3
-  assert.equal(nextTask(all, 71000), second)
+  assert.equal(nextTask(all), second)
 })

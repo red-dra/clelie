@@ -26,7 +26,7 @@ For the full project check, install Chrome and make Playwright available to Node
 | Contract | What Lean proves | Executable comparison |
 | --- | --- | --- |
 | Authorization | External crew effects and quarantined effects are denied under the modeled policy | 224 combinations of grant, tier, origin, trust and tool class against the Rust authorizer |
-| Scheduler | One-time work has priority and permanent tasks favor the oldest pass | 882 pairs of task states, pass times and scheduling settings against the Rust selector |
+| Scheduler | One-time work has priority. With permanent work enabled, a ready permanent task rules out an idle choice and the oldest pass wins between permanent tasks | 882 cases against the Rust selector and all 441 cases with permanent work enabled against the browser selector |
 | Author points | Merged status is absorbing and a non-author or unmerged PR earns zero | 144 combinations of two PR decisions and authorship against the Rust score function |
 | DeepSeek retry | Only a transient failure before any output and before a previous retry qualifies | All eight combinations of transient error, previous retry and output against the Rust decision. Separate stream and crew tests exercise classification and tool effects |
 | Publication | Approval implies valid checks and a matching revision, with independent review on automatic submissions | The host uses the 64-entry Lean table. Tests cover all rows, missing tools, stale revisions and replay |

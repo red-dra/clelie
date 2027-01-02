@@ -6,13 +6,11 @@ const ready = (item) =>
 const validBrief = (text) =>
   typeof text === 'string' && text.trim() && new TextEncoder().encode(text).length <= 6000
 
-export function nextTask(items, now) {
-  return (
-    items.find((t) => t.status === 'queued') ||
-    items
-      .filter((t) => t.status === 'permanent' && t.available <= now)
-      .sort((a, b) => a.last_pass - b.last_pass)[0]
-  )
+export function nextTask(items) {
+  return items
+    .filter((t) => t.status === 'queued' || t.status === 'permanent')
+    .sort((a, b) => (a.status === 'permanent') - (b.status === 'permanent') ||
+      a.last_pass - b.last_pass || a.id - b.id)[0]
 }
 
 export class BrowserTasks {
@@ -208,15 +206,11 @@ export class BrowserTasks {
       this.message = 'Waiting for the crew'
       return
     }
-    const now = Date.now()
-    const task = nextTask(this.state.items, now)
+    const task = nextTask(this.state.items)
     if (!task) {
-      const next = this.state.items.reduce(
-        (time, t) => (t.status === 'permanent' ? Math.min(time, t.available) : time),
-        Infinity,
-      )
-      if (next === Infinity) this.stop('Queue complete')
-      else this.message = 'Next permanent pass in ' + Math.ceil((next - now) / 1000) + 's'
+      if (this.remaining == null && this.state.items.some((t) => t.mode === 'permanent'))
+        this.message = 'Waiting for work'
+      else this.stop('Queue complete')
       return
     }
     this.active = task.id
@@ -241,7 +235,8 @@ export class BrowserTasks {
         item.status = 'review'
         this.save(next)
         this.message = 'Brief ready · Review task #' + item.id
-        if (!next.items.some((t) => ['queued', 'permanent'].includes(t.status)))
+        if (!nextTask(next.items) &&
+            (this.remaining != null || !next.items.some((t) => t.mode === 'permanent')))
           this.stop(this.message)
         return
       }
@@ -259,7 +254,7 @@ export class BrowserTasks {
         peers: reply.peers,
         last_pass: item.revision,
         passes: item.passes + 1,
-        available: Date.now() + 60000,
+        available: 0, // Keep old saves readable. Scheduling no longer uses wall time.
         status: item.mode === 'once' ? 'done' : 'permanent',
       })
       this.save(next)
@@ -271,7 +266,9 @@ export class BrowserTasks {
       if (this.running && this.remaining === 0) this.stop('Pass budget reached')
       this.progress = null
       this.active = null
-      this.provider.board.sync()
+      // Yield to Stop and other controls, even if a provider resolves
+      // synchronously. The next sync checks the lock, budget and queue.
+      setTimeout(() => this.provider.board.sync(), 0)
     }
   }
 }

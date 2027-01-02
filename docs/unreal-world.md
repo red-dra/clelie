@@ -24,7 +24,7 @@ First validate the development toolchain. On the development Mac, Xcode 27.3 was
 | --- | --- |
 | Task identity, replay, priority, rotation, claim lease and checkpoints | [Rust board](../crates/clelie-world/src/v2/board.rs) and [journal](../crates/clelie-world/src/v2.rs) |
 | Selected-model discussion and output publication | [Live Town Square](../crates/clelie-cli/src/live_world.rs) |
-| Pass limits, cooldown, cancellation and execution | [Worker](../crates/clelie-cli/src/explore/worker.rs) |
+| Pass limits, rotation, cancellation and execution | [Worker](../crates/clelie-cli/src/explore/worker.rs) |
 | Browser transport and command dispatch | [Local host](../crates/clelie-cli/src/explore/mod.rs) |
 | Interaction prompts, animation, camera and visual effects | Each rendering client |
 

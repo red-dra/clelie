@@ -22,6 +22,7 @@ window.puter={
     chat:async(messages,{model})=>{
       const text=messages.at(-1).content
       calls.push({model,messages})
+      if(window.holdCall === calls.length)await new Promise(resolve=>window.releaseCall=resolve)
       if(window.waitForModel === model)await new Promise(resolve=>window.releaseModel=resolve)
       if(window.waitForDesign)await new Promise(resolve=>window.releaseDesign=resolve)
       const content=text.includes('one design turn')?design(['one','two','three','four'].indexOf(model)):text.startsWith('You decide your name, appearance')
@@ -217,22 +218,21 @@ async function test() {
     await repeat.click()
     await page.locator('#runState').filter({ hasText: 'Waiting for the crew' }).waitFor()
     assert.equal(await page.evaluate(() => calls.length), 4)
-    await page.evaluate(() => (window.isles.characters.talking = false))
+    await page.evaluate(() => {
+      window.holdCall = 9
+      window.isles.characters.talking = false
+    })
     await page.waitForFunction(() => document.querySelectorAll('#tasks details').length === 2)
-    assert.equal(await page.evaluate(() => calls.length), 8)
-    await page
-      .locator('#runState')
-      .filter({ hasText: /Next permanent pass in \d+s · Until stopped/ })
-      .waitFor()
+    await page.waitForFunction(() => calls.length === 9)
+    assert.match(await page.innerText('#runState'), /Until stopped/)
     await page.screenshot({ path: dir + 'tasks.jpg' })
-    // Leave the board closed. Only advance the cooldown clock, so the ordinary
-    // game poll must start the next pass without another player action.
+    // Leave the board closed. Work continues on the real clock.
     await page.click('#close')
     await page.evaluate(() => {
-      const now = Date.now
-      Date.now = () => now() + 61000
+      window.holdCall = 13
+      window.releaseCall()
     })
-    await page.waitForFunction(() => calls.length === 12 && !window.aetherOnline.tasks.active)
+    await page.waitForFunction(() => calls.length === 13 && window.aetherOnline.tasks.active)
     for (const prompt of await page.evaluate(() =>
       calls.slice(8).map((c) => c.messages.at(-1).content),
     )) {
@@ -240,7 +240,10 @@ async function test() {
     }
     await page.click('#boardButton')
     await page.click('#workToggle')
-    assert.match(await page.textContent('#runState'), /Stopped/)
+    assert.match(await page.textContent('#runState'), /Stopping after the current call/)
+    await page.evaluate(() => window.releaseCall())
+    await page.locator('#runState').filter({ hasText: 'Stopped' }).waitFor()
+    assert.equal(await page.evaluate(() => calls.length), 13)
     await page.click('#tasks [data-action=pause]')
     await page.reload()
     await page.waitForFunction(() => window.isles?.ready)

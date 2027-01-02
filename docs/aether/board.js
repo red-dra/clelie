@@ -738,7 +738,7 @@ export class TaskBoard {
       'Task board',
       `
             <div id="taskLayout"><div>
-            <p>One-time tasks go first. Permanent tasks repeat while the crew is running, with a minute between passes.</p>
+            <p>One-time tasks go first. The crew rotates through permanent tasks without a break between passes.</p>
             <form id="boardForm">
                 <textarea id="taskText" placeholder="What should the crew work on?" aria-label="Task description" maxlength="1000" required></textarea>
                 <label class="reviewOption"><input type="checkbox" id="reviewFirst"> Review a brief before work starts</label>
